@@ -21,7 +21,7 @@ Se fai di nuovo doppio clic con il programma già aperto, si apre solo il browse
 *importa@una cartella comoda in cui copiare i file da importare.
 *strumenti@(da creare) i programmi aggiuntivi descritti nel capitolo 5.
 =4. Configurazione (MailArchiver.ini)
-Le righe che iniziano con punto e virgola sono commenti. Le voci principali:
+Le righe che iniziano con punto e virgola sono commenti; un commento deve stare su una riga sua (scrivere «porta = 9000 ; nota» non funziona). Nella cartella del programma scaricata da Gitea c'è il file MailArchiver.esempio.ini con tutte le voci, ognuna con il suo valore predefinito e una spiegazione: puoi copiarlo come MailArchiver.ini e togliere il punto e virgola solo alle righe che vuoi cambiare. Le voci principali:
 *[generale] porta@porta dell'interfaccia web (predefinita 8765).
 *[generale] indirizzo@127.0.0.1 = solo da questo PC; 0.0.0.0 = anche da altri PC della rete (in questo caso imposta anche password_web; utente qualsiasi).
 *[generale] apri_browser@si / no.

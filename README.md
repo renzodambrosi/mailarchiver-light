@@ -28,6 +28,11 @@ Il **manuale per l'utente** è [`Manuale MailArchiver.rtf`](Manuale%20MailArchiv
    `temp`, `importa`, poi apre il browser su http://127.0.0.1:8765.
 3. La finestra nera è il programma: **chiudila per uscire**. Contiene anche il registro (copiato in `dati\mailarchiver.log`).
 
+Tutte le impostazioni, con il valore predefinito e la spiegazione, sono in
+[`MailArchiver.esempio.ini`](MailArchiver.esempio.ini): copialo accanto all'exe come `MailArchiver.ini`
+(ogni voce è commentata, quindi valgono i predefiniti) e togli il `;` solo alle righe che vuoi cambiare.
+Un commento deve stare su una riga sua: `porta = 9000 ; nota` non funziona.
+
 Windows SmartScreen può avvisare che l'exe non è firmato: *Ulteriori informazioni → Esegui comunque*.
 
 Senza programmi aggiuntivi funzionano già: importazione, sincronizzazione IMAP, ricerca nel testo delle email e in
@@ -132,9 +137,11 @@ copiando o spostando email in INBOX o in cartelle create dal client, vengono arc
 ```ini
 [imap_deposito]
 porta = 1143
-indirizzo = 127.0.0.1   ; 0.0.0.0 per accettare altri PC della rete (connessione NON cifrata)
+; 0.0.0.0 per accettare altri PC della rete (connessione NON cifrata)
+indirizzo = 127.0.0.1
 utente = archivio
-password =              ; vuoto = generata automaticamente
+; vuoto = generata automaticamente
+password =
 ```
 
 ## 3. Compilazione
