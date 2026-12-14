@@ -1,0 +1,273 @@
+#include "filters.h"
+
+#include <chrono>
+#include <map>
+#include <set>
+#include <thread>
+
+#include "archive.h"
+#include "imap.h"
+#include "log.h"
+#include "search.h"
+#include "store.h"
+#include "util.h"
+
+namespace filters {
+
+namespace {
+
+const int BATCH = 2000;
+const size_t MAX_ACTIONS = 10;
+const std::map<std::string, std::string> LABELS = {{"assign", "Assegna a cartella"}, {"export", "Esporta in un file"},
+    {"adel", "Elimina dall'archivio locale"}, {"del", "Elimina dal server IMAP"}};
+
+json validate_action(const std::string& t, const json& p0) {
+    json p = p0.is_object() ? p0 : json::object();
+    if (t == "assign") {
+        try {
+            return {{"folder", store::norm_folder(p.value("folder", ""))}, {"exclusive", p.value("exclusive", false)}};
+        } catch (const std::exception& e) {
+            throw std::runtime_error(e.what());
+        }
+    }
+    if (t == "export") {
+        std::string f = p.value("format", "");
+        if (f == "tgz") f = "zip";
+        if (f != "mbox" && f != "zip") throw std::runtime_error("formato non valido");
+        return {{"format", f}};
+    }
+    if (t == "adel") return {{"mode", p.value("mode", "") == "full" ? "full" : "purge"}};
+    if (t == "del") {
+        int64_t aid = 0;
+        if (p.contains("account_id")) aid = p["account_id"].is_number() ? p["account_id"].get<int64_t>() : atoll(p["account_id"].get<std::string>().c_str());
+        if (!db::scalar("SELECT count(*) FROM accounts WHERE id=?", aid)) throw std::runtime_error("account IMAP non valido");
+        std::string mode = p.value("mode", "");
+        if (mode != "trash" && mode != "permanent") throw std::runtime_error("modalità non valida");
+        return {{"account_id", aid}, {"mode", mode}, {"delete_local", p.value("delete_local", false)}};
+    }
+    throw std::runtime_error("azione non valida");
+}
+
+std::string action_detail(const json& a, const std::map<int64_t, std::string>& accnames) {
+    json p = a.value("params", json::object());
+    std::string t = a.value("type", "");
+    if (t == "assign") return p.value("folder", "") + (p.value("exclusive", false) ? " (solo questa)" : "");
+    if (t == "export") return p.value("format", "") == "mbox" ? "mbox" : "EML in .zip";
+    if (t == "adel") return p.value("mode", "") == "full" ? "completa" : "solo dati (cestino locale)";
+    if (t == "del") {
+        auto it = accnames.find(p.value("account_id", int64_t(0)));
+        return (it == accnames.end() ? std::string("?") : it->second) + " · " +
+               (p.value("mode", "") == "permanent" ? "definitiva" : "cestino del server") +
+               (p.value("delete_local", false) ? " · anche dall'archivio locale" : "");
+    }
+    return "";
+}
+
+std::string describe(const json& c) {
+    static const std::map<std::string, std::string> names = {{"from", "Da"}, {"to", "A"}, {"cc", "CC"}, {"bcc", "CCN"},
+        {"subject", "Oggetto"}, {"text", "Testo"}, {"attachments", "Allegati"}, {"folder", "Cartella"}, {"any", "Ovunque"}};
+    std::vector<std::string> parts;
+    if (!c.value("q", "").empty()) parts.push_back("ovunque \"" + c.value("q", "") + "\"");
+    if (c.contains("adv") && c["adv"].is_array()) {
+        int i = 0;
+        for (auto& a : c["adv"]) {
+            std::string f = a.value("field", "");
+            auto n = names.find(f);
+            std::string s = (n == names.end() ? f : n->second) + (a.value("not", false) ? " non contiene" : " contiene") + " \"" +
+                            a.value("value", "") + "\"";
+            if (i++) s = (util::lower(a.value("op", "")) == "or" ? "O " : "E ") + s;
+            parts.push_back(s);
+        }
+    }
+    if (!c.value("date_from", "").empty() || !c.value("date_to", "").empty())
+        parts.push_back("date " + (c.value("date_from", "").empty() ? std::string("…") : c.value("date_from", "")) + " → " +
+                        (c.value("date_to", "").empty() ? std::string("…") : c.value("date_to", "")));
+    if (c.value("has_attachments", false)) parts.push_back("con allegati");
+    if (!c.value("vfolder", "").empty()) parts.push_back("cartella " + c.value("vfolder", ""));
+    return parts.empty() ? "tutte le email" : util::join(parts, " · ");
+}
+
+bool uses_content(const json& c) {
+    if (!util::trim(c.value("q", "")).empty()) return true;
+    if (c.contains("adv") && c["adv"].is_array())
+        for (auto& a : c["adv"]) {
+            std::string f = a.value("field", "");
+            if (f == "text" || f == "attachments" || f == "any") return true;
+        }
+    return false;
+}
+
+int apply_pending() {
+    json flts = db::rows("SELECT * FROM filters WHERE enabled=1 ORDER BY position, id");
+    if (flts.empty()) {
+        db::run("UPDATE emails SET filters_applied=1 WHERE id IN (SELECT id FROM emails WHERE filters_applied=0 LIMIT 20000)");
+        return db::changes();
+    }
+    bool wait_index = false;
+    for (auto& f : flts) wait_index |= uses_content(f["criteria"]);
+    std::vector<int64_t> cand;
+    {
+        auto s = db::q(std::string("SELECT e.id FROM emails e WHERE e.filters_applied=0 ") +
+                       (wait_index ? "AND NOT EXISTS (SELECT 1 FROM parts p WHERE p.email_id=e.id AND p.extract_status IN ('pending','running')) " : "") +
+                       "ORDER BY e.id LIMIT " + std::to_string(BATCH));
+        while (s.step()) cand.push_back(s.i64(0));
+    }
+    if (cand.empty()) return 0;
+    std::set<int64_t> remaining(cand.begin(), cand.end());
+    struct Enq { json f; std::vector<int64_t> ids; };
+    std::vector<Enq> todo;
+    for (auto& f : flts) {
+        if (remaining.empty()) break;
+        search::Where w;
+        try {
+            w = search::build_where(f["criteria"]);
+        } catch (const std::exception& e) {
+            LOG("filtro " << f.value("name", "") << ": criteri non validi: " << e.what());
+            continue;
+        }
+        std::string in;
+        for (auto id : remaining) { if (!in.empty()) in += ','; in += std::to_string(id); }
+        auto s = db::q("SELECT e.id FROM emails e WHERE " + w.sql + " AND e.id IN (" + in + ")");
+        for (auto& a : w.args) s.bind_json(a);
+        std::vector<int64_t> matched;
+        while (s.step()) matched.push_back(s.i64(0));
+        if (matched.empty()) continue;
+        for (auto id : matched) remaining.erase(id);
+        todo.push_back({f, matched});
+    }
+    db::Tx tx;
+    for (auto& t : todo) {
+        db::run("UPDATE filters SET matched_total = matched_total + ?, last_matched_at=? WHERE id=?", int64_t(t.ids.size()),
+                util::now(), t.f["id"].get<int64_t>());
+        if (t.f["actions"].is_array() && !t.f["actions"].empty())
+            jobs::enqueue("filter_run", {{"filter", t.f["name"]}, {"filter_id", t.f["id"]}, {"email_ids", t.ids}, {"actions", t.f["actions"]}});
+    }
+    auto up = db::q("UPDATE emails SET filters_applied=1 WHERE id=?");
+    for (auto id : cand) { up.reset(); up.args(id).exec(); }
+    tx.commit();
+    return int(cand.size());
+}
+
+}  // namespace
+
+bool is_terminal(const json& a) {
+    std::string t = a.value("type", "");
+    return t == "adel" || (t == "del" && a.value("params", json::object()).value("delete_local", false));
+}
+
+json validate_actions(const json& actions) {
+    json out = json::array();
+    if (actions.size() > MAX_ACTIONS) throw std::runtime_error("al massimo " + std::to_string(MAX_ACTIONS) + " azioni per filtro");
+    for (auto& a : actions) {
+        std::string t = a.value("type", "");
+        if (!LABELS.count(t)) throw std::runtime_error("azione non valida");
+        if (!out.empty() && is_terminal(out.back()))
+            throw std::runtime_error("dopo un'azione che elimina le email dall'archivio non si possono aggiungere altre azioni");
+        out.push_back({{"type", t}, {"params", validate_action(t, a.value("params", json::object()))}});
+    }
+    return out;
+}
+
+json clean_criteria(const json& c) {
+    json out = json::object();
+    for (auto k : {"q", "date_from", "date_to", "vfolder"})
+        if (c.contains(k) && c[k].is_string() && !c[k].get<std::string>().empty()) out[k] = c[k];
+    if (c.value("has_attachments", false)) out["has_attachments"] = true;
+    json adv = json::array();
+    if (c.contains("adv") && c["adv"].is_array())
+        for (auto& a : c["adv"])
+            if (!util::trim(a.value("value", "")).empty()) adv.push_back(a);
+    out["adv"] = adv;
+    return out;
+}
+
+json list() {
+    json rows = db::rows("SELECT * FROM filters ORDER BY position, id");
+    std::map<int64_t, std::string> accnames;
+    {
+        auto s = db::q("SELECT id, name FROM accounts");
+        while (s.step()) accnames[s.i64(0)] = s.str(1);
+    }
+    for (auto& f : rows) {
+        json acts = json::array();
+        for (auto& a : f["actions"]) {
+            json x = a;
+            auto l = LABELS.find(a.value("type", ""));
+            x["label"] = l == LABELS.end() ? a.value("type", "") : l->second;
+            x["detail"] = action_detail(a, accnames);
+            acts.push_back(x);
+        }
+        f["summary"] = describe(f["criteria"]);
+        f["can_add"] = !(acts.size() && is_terminal(acts.back()));
+        f["actions"] = acts;
+        f["enabled"] = f["enabled"].get<int64_t>() != 0;
+        if (!f["last_matched_at"].is_null()) f["last_matched_at"] = util::fmt_iso_utc(f["last_matched_at"].get<int64_t>());
+        f["created_at"] = util::fmt_iso_utc(f["created_at"].get<int64_t>());
+    }
+    return {{"filters", rows}, {"pending", db::scalar("SELECT count(*) FROM emails WHERE filters_applied=0")}};
+}
+
+std::pair<json, std::string> filter_run_job(jobs::Ctx& ctx) {
+    json base = ctx.params;
+    json actions = base.value("actions", json::array());
+    std::vector<int64_t> ids;
+    if (base.contains("criteria") && base["criteria"].is_object()) {
+        ids = search::resolve_ids(base["criteria"]);
+        ctx.log("Applica adesso: la ricerca del filtro trova " + std::to_string(ids.size()) + " email");
+    } else if (base.contains("email_ids")) {
+        for (auto& x : base["email_ids"]) ids.push_back(x.get<int64_t>());
+    }
+    if (ids.empty()) return {{{"emails", 0}}, "nessuna email corrisponde al filtro"};
+    json steps = json::array();
+    std::vector<std::string> msgs;
+    size_t i = 0;
+    try {
+        for (auto& a : actions) {
+            i++;
+            std::string t = a.value("type", "");
+            json params = a.value("params", json::object());
+            params["email_ids"] = ids;
+            params["filter"] = base.value("filter", "");
+            if (t == "export") params["prefix"] = "filtro";
+            if (t == "del") params["dry_run"] = false;
+            ctx.params = params;
+            std::string label = LABELS.count(t) ? LABELS.at(t) : t;
+            std::string head = "azione " + std::to_string(i) + "/" + std::to_string(actions.size()) + ": " + label;
+            ctx.log("--- " + head);
+            ctx.update({}, {}, head, true);
+            std::pair<json, std::string> r;
+            if (t == "assign") r = archive::assign_folder_job(ctx);
+            else if (t == "export") r = archive::export_selection_job(ctx);
+            else if (t == "adel") r = archive::archive_delete_job(ctx);
+            else if (t == "del") r = imap::delete_job(ctx);
+            else throw std::runtime_error("azione sconosciuta: " + t);
+            ctx.log(r.second);
+            steps.push_back({{"type", t}, {"result", r.first}, {"message", r.second}});
+            msgs.push_back(std::to_string(i) + ") " + r.second);
+        }
+    } catch (...) {
+        ctx.params = base;
+        throw;
+    }
+    ctx.params = base;
+    return {{{"emails", ids.size()}, {"steps", steps}}, std::to_string(ids.size()) + " email · " + util::join(msgs, " · ")};
+}
+
+void start_loop() {
+    std::thread([] {
+        while (true) {
+            try {
+                int n = apply_pending();
+                if (n) {
+                    LOG("filtri: esaminate " << n << " email nuove");
+                    continue;
+                }
+            } catch (const std::exception& e) {
+                LOG("filtri: " << e.what());
+            }
+            std::this_thread::sleep_for(std::chrono::seconds(15));
+        }
+    }).detach();
+}
+
+}  // namespace filters

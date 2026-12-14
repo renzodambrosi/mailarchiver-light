@@ -1,0 +1,22 @@
+// Operazioni sull'archivio: cartelle, eliminazione locale, esportazioni, compattazione.
+#pragma once
+#include <vector>
+
+#include "jobs.h"
+
+namespace archive {
+
+std::pair<int64_t, int64_t> purge_emails(const std::vector<int64_t>& ids);   // (email, byte liberati) - dentro Tx
+std::pair<int64_t, int64_t> delete_emails(const std::vector<int64_t>& ids);  // idem
+
+std::pair<json, std::string> archive_delete_job(jobs::Ctx& ctx);
+std::pair<json, std::string> assign_folder_job(jobs::Ctx& ctx);
+std::pair<json, std::string> move_folder_job(jobs::Ctx& ctx);
+std::pair<json, std::string> export_selection_job(jobs::Ctx& ctx);
+std::pair<json, std::string> backup_job(jobs::Ctx& ctx);
+std::pair<json, std::string> vacuum_job(jobs::Ctx& ctx);
+std::pair<json, std::string> reindex_job(jobs::Ctx& ctx);
+
+std::string safe_name(const std::string& s, size_t maxlen = 90);
+
+}  // namespace archive

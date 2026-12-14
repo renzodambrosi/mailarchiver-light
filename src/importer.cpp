@@ -1,0 +1,486 @@
+// Importazione da file e cartelle: eml, emlx, mbox (anche Google Takeout), msg, pst (readpst), zip, tar/tgz.
+#include "importer.h"
+
+#include <algorithm>
+#include <fstream>
+#include <regex>
+
+#include "config.h"
+#include "log.h"
+#include "miniz.h"
+#include "msg.h"
+#include "store.h"
+#include "util.h"
+
+namespace importer {
+
+namespace {
+
+struct Importer {
+    jobs::Ctx* ctx;
+    std::string label_root;
+    int64_t n_new = 0, n_dup = 0, n_err = 0;
+    int64_t bytes_done = 0;
+    int pending = 0;
+    std::unique_ptr<db::Tx> tx;
+
+    std::string summary() const {
+        return "nuove " + std::to_string(n_new) + ", già presenti " + std::to_string(n_dup) + ", errori " + std::to_string(n_err);
+    }
+
+    // Google Takeout: X-Gmail-Labels diventa una cartella per etichetta
+    std::vector<std::string> vfolders(const std::string& raw, const std::string& vfolder) {
+        std::string head = raw.substr(0, 16384);
+        size_t p = 0;
+        std::string val;
+        while (true) {
+            p = head.find("X-Gmail-Labels:", p);
+            if (p == std::string::npos) return {vfolder};
+            if (p == 0 || head[p - 1] == '\n') break;
+            p++;
+        }
+        size_t e = p + 15;
+        while (true) {
+            size_t nl = head.find('\n', e);
+            if (nl == std::string::npos) { val += head.substr(e); break; }
+            val += head.substr(e, nl - e);
+            if (nl + 1 < head.size() && (head[nl + 1] == ' ' || head[nl + 1] == '\t')) { e = nl + 1; continue; }
+            break;
+        }
+        val = util::to_utf8(util::trim(util::replace_all(val, "\r", "")), "utf-8");
+        std::vector<std::string> labels;
+        std::string cur;
+        bool q = false;
+        for (char c : val) {
+            if (c == '"') { q = !q; continue; }
+            if (c == ',' && !q) { labels.push_back(util::trim(cur)); cur.clear(); continue; }
+            cur += c;
+        }
+        labels.push_back(util::trim(cur));
+        std::vector<std::string> out;
+        for (auto& l : labels) if (!l.empty()) out.push_back(label_root + "/" + util::replace_all(l, "\\", "/"));
+        return out.empty() ? std::vector<std::string>{vfolder} : out;
+    }
+
+    void ingest(const std::string& raw, const std::string& vfolder, const std::string& source_path) {
+        if (raw.empty()) return;
+        std::vector<store::Location> locs;
+        for (auto& v : vfolders(raw, vfolder)) {
+            store::Location l;
+            l.vfolder = v;
+            l.source_type = "file";
+            l.source_path = source_path;
+            locs.push_back(l);
+        }
+        if (!tx) tx = std::make_unique<db::Tx>();
+        try {
+            db::exec("SAVEPOINT msg");
+            auto r = store::store_message(raw, locs);
+            db::exec("RELEASE msg");
+            (r.is_new ? n_new : n_dup)++;
+        } catch (const std::exception& e) {
+            try { db::exec("ROLLBACK TO msg; RELEASE msg"); } catch (...) {}
+            n_err++;
+            if (ctx) ctx->log("ERRORE " + source_path + ": " + e.what());
+        }
+        if (++pending >= 200) commit();
+        if (ctx) ctx->update(bytes_done, {}, summary());
+    }
+
+    void commit() {
+        if (tx) { tx->commit(); tx.reset(); }
+        pending = 0;
+    }
+};
+
+const std::vector<std::string> EML_EXT = {".eml", ".email", ".mht", ".rfc822"};
+const std::vector<std::string> MBOX_EXT = {".mbox", ".mbx", ".mbs"};
+
+bool has_ext(const std::string& low, const std::vector<std::string>& exts) {
+    for (auto& e : exts) if (util::iends(low, e)) return true;
+    return false;
+}
+
+std::string head_of(const fs::path& p, size_t n) {
+    std::ifstream f(p, std::ios::binary);
+    std::string s(n, '\0');
+    f.read(s.data(), (std::streamsize)n);
+    s.resize(size_t(f.gcount()));
+    return s;
+}
+
+bool looks_like_eml(const fs::path& p) {
+    std::string h = head_of(p, 2048);
+    if (h.rfind("From ", 0) == 0 || h.empty()) return false;
+    static const std::regex HDR("^[A-Za-z0-9-]{1,76}:[ \t]?.*");
+    int checked = 0;
+    for (auto& line : util::split(h, '\n')) {
+        std::string l = line;
+        if (!l.empty() && l.back() == '\r') l.pop_back();
+        if (l.empty()) break;
+        if (checked >= 3) break;
+        if (l[0] == ' ' || l[0] == '\t') { checked++; continue; }
+        if (!std::regex_match(l, HDR)) return false;
+        checked++;
+    }
+    return checked > 0;
+}
+
+// mbox (mboxrd): i messaggi iniziano con "From " dopo una riga vuota
+template <class Emit>
+void iter_mbox(std::istream& in, Emit&& emit, const std::function<void(int64_t)>& progress) {
+    std::string buf, line;
+    bool started = false, prev_blank = true;
+    auto finish = [&] {
+        if (buf.size() >= 4 && buf.compare(buf.size() - 4, 4, "\r\n\r\n") == 0) buf.resize(buf.size() - 2);
+        else if (buf.size() >= 2 && buf.compare(buf.size() - 2, 2, "\n\n") == 0) buf.resize(buf.size() - 1);
+        emit(buf);
+        buf.clear();
+    };
+    while (std::getline(in, line)) {
+        bool had_nl = !in.eof();
+        if (had_nl) line += '\n';
+        if (line.rfind("From ", 0) == 0 && (prev_blank || !started)) {
+            if (started) { finish(); progress((int64_t)in.tellg()); }
+            started = true;
+            prev_blank = false;
+            continue;
+        }
+        if (started) {
+            // mboxrd: ">From " -> "From ", ">>From " -> ">From "
+            size_t k = 0;
+            while (k < line.size() && line[k] == '>') k++;
+            if (k > 0 && line.compare(k, 5, "From ") == 0) line.erase(0, 1);
+            buf += line;
+        }
+        prev_blank = line == "\n" || line == "\r\n";
+    }
+    if (started && !buf.empty()) finish();
+}
+
+std::string read_emlx(const fs::path& p) {
+    std::string data;
+    util::read_file(p, data);
+    size_t nl = data.find('\n');
+    if (nl == std::string::npos) return data;
+    size_t n = (size_t)atoll(data.substr(0, nl).c_str());
+    return data.substr(nl + 1, n);
+}
+
+// ---------------------------------------------------------------- archivi
+bool inside(const fs::path& base, const fs::path& p) {
+    auto rel = p.lexically_normal().lexically_relative(base.lexically_normal());
+    return !rel.empty() && *rel.begin() != "..";
+}
+
+void extract_zip(const fs::path& zip, const fs::path& dest, jobs::Ctx* ctx) {
+    mz_zip_archive za{};
+    std::string zp = util::path_u8(zip);
+    // miniz apre i file con fopen: per i nomi Unicode si legge con le API wide e si apre dalla memoria se piccolo,
+    // altrimenti tramite FILE* aperto con _wfopen
+    FILE* f = _wfopen(zip.wstring().c_str(), L"rb");
+    if (!f) throw std::runtime_error("impossibile aprire " + zp);
+    _fseeki64(f, 0, SEEK_END);
+    auto size = _ftelli64(f);
+    _fseeki64(f, 0, SEEK_SET);
+    if (!mz_zip_reader_init_cfile(&za, f, (mz_uint64)size, 0)) { fclose(f); throw std::runtime_error("zip non valido: " + zp); }
+    mz_uint n = mz_zip_reader_get_num_files(&za);
+    for (mz_uint i = 0; i < n; i++) {
+        mz_zip_archive_file_stat st;
+        if (!mz_zip_reader_file_stat(&za, i, &st) || st.m_is_directory) continue;
+        std::string name = st.m_filename;
+        // i nomi senza flag UTF-8 sono spesso in CP437/1252
+        if (!(st.m_bit_flag & (1 << 11)) && !util::valid_utf8(name)) name = util::to_utf8(name, "cp850");
+        fs::path target = (dest / util::u8path(util::replace_all(name, "\\", "/"))).lexically_normal();
+        if (!inside(dest, target)) continue;
+        std::error_code ec;
+        fs::create_directories(target.parent_path(), ec);
+        FILE* out = _wfopen(target.wstring().c_str(), L"wb");
+        if (!out) continue;
+        bool ok = mz_zip_reader_extract_to_cfile(&za, i, out, 0);
+        fclose(out);
+        if (!ok && ctx) ctx->log("zip: impossibile estrarre " + name);
+    }
+    mz_zip_reader_end(&za);
+    fclose(f);
+}
+
+// Lettura a flusso di un file, eventualmente compresso con gzip (anche più membri concatenati)
+class Reader {
+public:
+    explicit Reader(const fs::path& p) {
+        f_ = _wfopen(p.wstring().c_str(), L"rb");
+        if (!f_) throw std::runtime_error("impossibile aprire " + util::path_u8(p));
+        unsigned char m[2] = {0, 0};
+        size_t n = fread(m, 1, 2, f_);
+        _fseeki64(f_, 0, SEEK_SET);
+        gz_ = n == 2 && m[0] == 0x1f && m[1] == 0x8b;
+        if (gz_) start_member();
+    }
+    ~Reader() {
+        if (gz_ && init_) mz_inflateEnd(&zs_);
+        if (f_) fclose(f_);
+    }
+    // legge esattamente n byte (meno solo a fine file)
+    size_t read(char* out, size_t n) {
+        size_t got = 0;
+        while (got < n) {
+            size_t r = gz_ ? read_gz(out + got, n - got) : fread(out + got, 1, n - got, f_);
+            if (r == 0) break;
+            got += r;
+        }
+        return got;
+    }
+    void skip(size_t n) {
+        char buf[65536];
+        while (n) {
+            size_t k = read(buf, std::min(n, sizeof buf));
+            if (!k) break;
+            n -= k;
+        }
+    }
+
+private:
+    FILE* f_ = nullptr;
+    bool gz_ = false, init_ = false, eof_ = false;
+    mz_stream zs_{};
+    unsigned char in_[1 << 16];
+
+    void fill() {
+        if (zs_.avail_in == 0) {
+            size_t k = fread(in_, 1, sizeof in_, f_);
+            zs_.next_in = in_;
+            zs_.avail_in = (unsigned)k;
+        }
+    }
+    int getb() {
+        fill();
+        if (!zs_.avail_in) return -1;
+        zs_.avail_in--;
+        return *zs_.next_in++;
+    }
+    bool start_member() {
+        if (init_) { mz_inflateEnd(&zs_); init_ = false; }
+        int a = getb(), b = getb();
+        if (a != 0x1f || b != 0x8b) return false;
+        getb();  // metodo
+        int flg = getb();
+        for (int i = 0; i < 6; i++) getb();
+        if (flg & 4) { int xl = getb(); xl |= getb() << 8; for (int i = 0; i < xl; i++) getb(); }
+        if (flg & 8) while (getb() > 0) {}
+        if (flg & 16) while (getb() > 0) {}
+        if (flg & 2) { getb(); getb(); }
+        if (mz_inflateInit2(&zs_, -MZ_DEFAULT_WINDOW_BITS) != MZ_OK) return false;
+        init_ = true;
+        return true;
+    }
+    size_t read_gz(char* out, size_t n) {
+        while (!eof_) {
+            fill();
+            zs_.next_out = (unsigned char*)out;
+            zs_.avail_out = (unsigned)std::min<size_t>(n, 1 << 30);
+            int r = mz_inflate(&zs_, MZ_NO_FLUSH);
+            size_t produced = std::min<size_t>(n, 1 << 30) - zs_.avail_out;
+            if (r == MZ_STREAM_END) {
+                for (int i = 0; i < 8; i++) getb();  // CRC + dimensione
+                fill();
+                if (!zs_.avail_in || !start_member()) eof_ = true;
+                if (produced) return produced;
+                continue;
+            }
+            if (r != MZ_OK && r != MZ_BUF_ERROR) throw std::runtime_error("archivio gzip danneggiato");
+            if (produced) return produced;
+            if (r == MZ_BUF_ERROR && zs_.avail_in == 0 && feof(f_)) { eof_ = true; break; }
+        }
+        return 0;
+    }
+};
+
+// tar (anche .tar.gz/.tgz) a flusso: formati ustar, gnu (nomi lunghi) e pax (path=)
+void extract_tar(const fs::path& file, const fs::path& dest, jobs::Ctx* ctx) {
+    Reader rd(file);
+    char h[512];
+    std::string longname;
+    while (rd.read(h, 512) == 512) {
+        if (h[0] == 0) break;
+        std::string name(h, strnlen(h, 100));
+        std::string prefix(h + 345, strnlen(h + 345, 155));
+        size_t size = (size_t)strtoull(std::string(h + 124, 12).c_str(), nullptr, 8);
+        char type = h[156];
+        size_t padded = (size + 511) / 512 * 512;
+        if (type == 'L' || type == 'x') {
+            std::string content(size, '\0');
+            rd.read(content.data(), size);
+            rd.skip(padded - size);
+            if (type == 'L') longname = std::string(content.c_str());
+            else {
+                size_t p = content.find(" path=");
+                if (p != std::string::npos) {
+                    size_t e = content.find('\n', p);
+                    longname = content.substr(p + 6, e - p - 6);
+                }
+            }
+            continue;
+        }
+        if (!longname.empty()) { name = longname; longname.clear(); }
+        else if (!prefix.empty()) name = prefix + "/" + name;
+        fs::path target = (dest / util::u8path(name)).lexically_normal();
+        if ((type != '0' && type != '\0') || !inside(dest, target)) { rd.skip(padded); continue; }
+        std::error_code ec;
+        fs::create_directories(target.parent_path(), ec);
+        FILE* out = _wfopen(target.wstring().c_str(), L"wb");
+        if (!out && ctx) ctx->log("tar: impossibile estrarre " + name);
+        size_t left = size;
+        char buf[65536];
+        while (left) {
+            size_t k = rd.read(buf, std::min(left, sizeof buf));
+            if (!k) break;
+            if (out) fwrite(buf, 1, k, out);
+            left -= k;
+        }
+        if (out) fclose(out);
+        rd.skip(padded - size);
+        if (ctx) ctx->check_cancel();
+    }
+}
+
+void import_path(Importer& imp, const fs::path& path, const std::string& vfolder);
+
+void import_pst(Importer& imp, const fs::path& fp, const std::string& vfolder) {
+    if (settings.readpst.empty())
+        throw std::runtime_error("per i file PST serve readpst.exe (vedi manuale, sezione PST) oppure converti il PST in mbox");
+    util::TempDir tmp(settings.work_dir);
+    if (imp.ctx) imp.ctx->log("converto PST " + util::path_u8(fp) + " con readpst");
+    std::string out;
+    int rc = util::run_process({util::path_u8(settings.readpst), "-e", "-D", "-8", "-b", "-q", "-t", "e", "-o",
+                                util::path_u8(tmp.path), util::path_u8(fp)}, out, 24 * 3600);
+    if (rc != 0) throw std::runtime_error("readpst: " + util::truncate_utf8(out, 500));
+    std::string name = util::path_u8(fp.stem());
+    int64_t base = imp.bytes_done;
+    std::error_code ec;
+    std::vector<fs::path> files;
+    for (auto it = fs::recursive_directory_iterator(tmp.path, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+        if (it->is_regular_file(ec)) files.push_back(it->path());
+    std::sort(files.begin(), files.end());
+    for (auto& p : files) {
+        auto rel = p.parent_path().lexically_relative(tmp.path);
+        std::string vf = vfolder + "/" + name + (rel.empty() || rel == "." ? "" : "/" + util::replace_all(util::path_u8(rel), "\\", "/"));
+        std::string data;
+        util::read_file(p, data);
+        if (data.rfind("From ", 0) == 0) {
+            std::istringstream in(data);
+            iter_mbox(in, [&](const std::string& raw) { imp.ingest(raw, vf, util::path_u8(fp)); }, [](int64_t) {});
+        } else {
+            imp.ingest(data, vf, util::path_u8(fp));
+        }
+        if (imp.ctx) imp.ctx->check_cancel();
+    }
+    imp.bytes_done = base;
+}
+
+void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) {
+    std::string name = util::path_u8(fp.filename());
+    std::string low = util::lower(name);
+    std::error_code ec;
+    int64_t size = (int64_t)fs::file_size(fp, ec);
+    if (ec) size = 0;
+    std::string src = util::path_u8(fp);
+    try {
+        if (util::iends(low, ".zip") || util::iends(low, ".tgz") || util::iends(low, ".tar.gz") || util::iends(low, ".tar")) {
+            imp.commit();
+            util::TempDir tmp(settings.work_dir);
+            if (imp.ctx) imp.ctx->log("estraggo archivio " + src);
+            if (util::iends(low, ".zip")) extract_zip(fp, tmp.path, imp.ctx);
+            else extract_tar(fp, tmp.path, imp.ctx);
+            int64_t base = imp.bytes_done;
+            std::string stem = name.substr(0, name.find('.'));
+            import_path(imp, tmp.path, vfolder + "/" + (stem.empty() ? "archivio" : stem));
+            imp.commit();
+            imp.bytes_done = base;
+        } else if (util::iends(low, ".pst") || util::iends(low, ".ost")) {
+            imp.commit();
+            import_pst(imp, fp, vfolder);
+        } else if (util::iends(low, ".msg")) {
+            std::string data;
+            util::read_file(fp, data);
+            imp.ingest(msg::to_eml(data), vfolder, src);
+        } else if (util::iends(low, ".emlx")) {
+            imp.ingest(read_emlx(fp), vfolder, src);
+        } else if (has_ext(low, MBOX_EXT) || head_of(fp, 5) == "From ") {
+            std::string base_name = name;
+            for (auto& e : MBOX_EXT) if (util::iends(base_name, e)) base_name = base_name.substr(0, base_name.size() - e.size());
+            std::string vf = vfolder + "/" + base_name;
+            int64_t base = imp.bytes_done;
+            std::ifstream in(fp, std::ios::binary);
+            iter_mbox(in, [&](const std::string& raw) {
+                imp.ingest(raw, vf, src);
+                if (imp.ctx) imp.ctx->check_cancel();
+            }, [&](int64_t pos) { if (pos > 0) imp.bytes_done = base + pos; });
+            imp.bytes_done = base;
+        } else if (has_ext(low, EML_EXT) || looks_like_eml(fp)) {
+            std::string data;
+            util::read_file(fp, data);
+            imp.ingest(data, vfolder, src);
+        } else {
+            if (imp.ctx) imp.ctx->log("ignorato (formato non riconosciuto): " + src);
+        }
+    } catch (const jobs::Cancelled&) {
+        throw;
+    } catch (const std::exception& e) {
+        imp.n_err++;
+        if (imp.ctx) imp.ctx->log("ERRORE " + src + ": " + e.what());
+    }
+    imp.bytes_done += size;
+    if (imp.ctx) imp.ctx->update(imp.bytes_done, {}, imp.summary());
+}
+
+void import_path(Importer& imp, const fs::path& path, const std::string& vfolder) {
+    std::error_code ec;
+    if (!fs::is_directory(path, ec)) { import_file(imp, path, vfolder); return; }
+    // file della cartella, poi sottocartelle (ordinati)
+    std::vector<fs::path> files, dirs;
+    for (auto& e : fs::directory_iterator(path, fs::directory_options::skip_permission_denied, ec)) {
+        if (e.is_directory(ec)) dirs.push_back(e.path());
+        else if (e.is_regular_file(ec)) files.push_back(e.path());
+    }
+    std::sort(files.begin(), files.end());
+    std::sort(dirs.begin(), dirs.end());
+    for (auto& f : files) {
+        if (imp.ctx) imp.ctx->check_cancel();
+        import_file(imp, f, vfolder);
+    }
+    for (auto& d : dirs) import_path(imp, d, vfolder + "/" + util::path_u8(d.filename()));
+}
+
+int64_t walk_size(const fs::path& p) {
+    std::error_code ec;
+    if (fs::is_regular_file(p, ec)) return (int64_t)fs::file_size(p, ec);
+    int64_t total = 0;
+    for (auto it = fs::recursive_directory_iterator(p, fs::directory_options::skip_permission_denied, ec);
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+        if (it->is_regular_file(ec)) total += (int64_t)it->file_size(ec);
+    return total;
+}
+
+}  // namespace
+
+std::pair<json, std::string> run_import_job(jobs::Ctx& ctx) {
+    fs::path path = util::u8path(ctx.params.at("path").get<std::string>());
+    std::string vfolder = ctx.params.value("vfolder", "");
+    if (vfolder.empty()) vfolder = "Import/" + util::path_u8(path.filename());
+    std::error_code ec;
+    if (!fs::exists(path, ec)) throw std::runtime_error("percorso inesistente: " + util::path_u8(path));
+    ctx.update(0, walk_size(path), "avvio", true);
+    Importer imp{&ctx, ctx.params.value("explicit_vfolder", false) ? vfolder : "Gmail"};
+    try {
+        import_path(imp, path, vfolder);
+        imp.commit();
+    } catch (...) {
+        try { imp.commit(); } catch (...) {}
+        throw;
+    }
+    ctx.update(ctx.total ? *ctx.total : 0, {}, {}, true);
+    return {{{"new", imp.n_new}, {"duplicates", imp.n_dup}, {"errors", imp.n_err}}, imp.summary()};
+}
+
+}  // namespace importer

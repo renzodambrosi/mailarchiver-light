@@ -1,0 +1,891 @@
+#include "web.h"
+
+#include <winsock2.h>
+
+#include <mutex>
+#include <thread>
+
+#include "httplib.h"
+
+#include "archive.h"
+#include "config.h"
+#include "db.h"
+#include "extract.h"
+#include "filters.h"
+#include "imap.h"
+#include "jobs.h"
+#include "log.h"
+#include "mime.h"
+#include "search.h"
+#include "store.h"
+#include "ui_data.h"
+#include "util.h"
+
+namespace web {
+
+namespace {
+
+httplib::Server* g_svr = nullptr;
+
+struct HttpError : std::runtime_error {
+    int status;
+    HttpError(int s, const std::string& m) : std::runtime_error(m), status(s) {}
+};
+
+// I campi *_at (epoch) diventano date ISO per l'interfaccia
+void iso_dates(json& j) {
+    if (j.is_array()) {
+        for (auto& x : j) iso_dates(x);
+    } else if (j.is_object()) {
+        for (auto it = j.begin(); it != j.end(); ++it) {
+            const std::string& k = it.key();
+            if (k.size() > 3 && k.compare(k.size() - 3, 3, "_at") == 0 && it->is_number_integer())
+                *it = util::fmt_iso_utc(it->get<int64_t>());
+            else if (it->is_structured() && k != "params" && k != "criteria" && k != "actions")
+                iso_dates(*it);
+        }
+    }
+}
+
+void send_json(httplib::Response& res, json j, int status = 200) {
+    iso_dates(j);
+    res.status = status;
+    res.set_content(j.dump(-1, ' ', false, json::error_handler_t::replace), "application/json; charset=utf-8");
+}
+
+json body(const httplib::Request& req) {
+    if (req.body.empty()) return json::object();
+    json j = json::parse(req.body, nullptr, false);
+    if (j.is_discarded()) throw HttpError(400, "JSON non valido");
+    return j;
+}
+
+int64_t id_param(const httplib::Request& req, int idx = 1) { return std::stoll(req.matches[idx].str()); }
+
+std::string qparam(const httplib::Request& req, const char* k, const std::string& def = "") {
+    return req.has_param(k) ? req.get_param_value(k) : def;
+}
+
+using H = std::function<void(const httplib::Request&, httplib::Response&)>;
+
+H wrap(H h) {
+    return [h](const httplib::Request& req, httplib::Response& res) {
+        try {
+            h(req, res);
+        } catch (const HttpError& e) {
+            send_json(res, {{"detail", e.what()}}, e.status);
+        } catch (const std::invalid_argument& e) {
+            send_json(res, {{"detail", e.what()}}, 400);
+        } catch (const std::exception& e) {
+            std::string m = e.what();
+            int st = m.find("cestino locale") != std::string::npos ? 410 : m.find("inesistente") != std::string::npos ? 404 : 500;
+            send_json(res, {{"detail", m}}, st);
+        }
+    };
+}
+
+std::string content_disposition(const std::string& disp, const std::string& filename) {
+    std::string ascii;
+    for (unsigned char c : filename) ascii += (c < 0x20 || c >= 0x7f || c == '"' || c == '\\') ? '_' : char(c);
+    return disp + "; filename=\"" + ascii + "\"; filename*=UTF-8''" + util::url_encode(filename);
+}
+
+// ---------------------------------------------------------------- ricerca e statistiche
+json index_progress() {
+    static std::mutex mu;
+    static int64_t cache_at = 0;
+    static json cache;
+    std::lock_guard<std::mutex> g(mu);
+    if (cache.is_null() || util::now() - cache_at > 10) {
+        cache = json::object();
+        auto s = db::q("SELECT extract_status, count(*), sum(ocr) FROM parts WHERE extract_status <> 'none' GROUP BY 1");
+        while (s.step()) cache[s.str(0)] = {{"n", s.i64(1)}, {"ocr", s.null(2) ? 0 : s.i64(2)}};
+        cache_at = util::now();
+    }
+    auto g2 = [&](const char* k) { return cache.contains(k) ? cache[k]["n"].get<int64_t>() : int64_t(0); };
+    int64_t pending = db::scalar("SELECT count(*) FROM parts WHERE extract_status='pending'");
+    int64_t running = db::scalar("SELECT count(*) FROM parts WHERE extract_status='running'");
+    int64_t last5 = db::scalar("SELECT count(*) FROM parts WHERE extracted_at > ?", util::now() - 300);
+    json current = db::rows("SELECT p.filename, p.content_type, p.size, e.subject FROM parts p JOIN emails e ON e.id=p.email_id "
+                            "WHERE p.extract_status='running' ORDER BY p.id LIMIT 10");
+    int64_t done = g2("done"), skipped = g2("skipped"), errors = g2("error");
+    int64_t finished = done + skipped + errors, total = finished + pending + running;
+    int64_t ocr = 0;
+    for (auto& [k, v] : cache.items()) ocr += v["ocr"].get<int64_t>();
+    double rate = last5 / 5.0;
+    json eta = nullptr;
+    if (rate > 0 && pending + running) eta = int64_t((pending + running) / rate + 0.5);
+    return {{"total", total}, {"finished", finished}, {"done", done}, {"skipped", skipped}, {"errors", errors},
+            {"pending", pending}, {"running", running}, {"ocr", ocr},
+            {"percent", total ? std::round(1000.0 * finished / total) / 10.0 : 100.0},
+            {"rate_per_min", std::round(rate * 10) / 10.0}, {"eta_minutes", eta}, {"current", current}};
+}
+
+json folders_list() {
+    json rows = db::rows("SELECT l.vfolder, count(DISTINCT l.email_id) AS n FROM email_locations l JOIN emails e ON e.id=l.email_id "
+                         "AND e.purged_at IS NULL WHERE l.hidden=0 GROUP BY l.vfolder");
+    std::set<std::string> have;
+    for (auto& r : rows) have.insert(r["vfolder"].get<std::string>());
+    auto s = db::q("SELECT path FROM folders");
+    while (s.step())
+        if (!have.count(s.str(0))) rows.push_back({{"vfolder", s.str(0)}, {"n", 0}});
+    std::vector<json> v(rows.begin(), rows.end());
+    std::sort(v.begin(), v.end(), [](const json& a, const json& b) {
+        return util::lower(a["vfolder"].get<std::string>()) < util::lower(b["vfolder"].get<std::string>());
+    });
+    return {{"folders", v}, {"trash", db::scalar("SELECT count(*) FROM emails WHERE purged_at IS NOT NULL")},
+            {"total", db::scalar("SELECT count(*) FROM emails WHERE purged_at IS NULL")}};
+}
+
+// ---------------------------------------------------------------- dettaglio email
+json headers_list(const std::vector<mime::Header>& hs) {
+    json out = json::array();
+    for (auto& h : hs) out.push_back({{"name", h.name}, {"value", util::sanitize_utf8(mime::hdecode(h.value))}});
+    return out;
+}
+
+json email_detail(int64_t id) {
+    json e = db::row("SELECT id, message_id, date, subject, from_addr, to_addrs, cc_addrs, bcc_addrs, reply_to, attachments, "
+                     "raw_size, raw_sha256, lang, seen, flagged, imported_at, purged_at, preview FROM emails WHERE id=?", id);
+    if (e.is_null()) throw HttpError(404, "email inesistente");
+    e["date"] = e["date"].is_null() ? json(nullptr) : json(util::fmt_local(e["date"].get<int64_t>(), true));
+    e["seen"] = e["seen"].get<int64_t>() != 0;
+    e["flagged"] = e["flagged"].get<int64_t>() != 0;
+    e["purged"] = !e["purged_at"].is_null();
+    json parts = db::rows("SELECT id, path, 'leaf' AS kind, content_type, filename, disposition, content_id, size, is_attachment, "
+                          "extract_status, extract_method, extract_error, text_lang, ocr, substr(text_content, 1, 200000) AS text "
+                          "FROM parts WHERE email_id=? ORDER BY id", id);
+    for (auto& p : parts) {
+        p["is_attachment"] = p["is_attachment"].get<int64_t>() != 0;
+        p["ocr"] = p["ocr"].get<int64_t>() != 0;
+    }
+    json locs = db::rows("SELECT l.vfolder, l.source_type, l.source_path, a.name AS account, l.folder, l.uid, l.remote_deleted_at, "
+                         "l.hidden FROM email_locations l LEFT JOIN accounts a ON a.id=l.account_id WHERE email_id=? ORDER BY l.id", id);
+    for (auto& l : locs) {
+        l["hidden"] = l["hidden"].get<int64_t>() != 0;
+        if (l["folder"].is_string()) l["folder"] = imap::utf7_decode(l["folder"].get<std::string>());
+    }
+    if (!e["purged"].get<bool>()) {
+        std::string raw = store::load_raw(id);
+        mime::Part root = mime::parse(raw);
+        e["headers"] = headers_list(root.headers);
+        // il corpo è indicizzato direttamente: per le parti corpo si mostra il testo
+        for (auto& p : parts) {
+            if (p["text"].is_null() && p["extract_status"] == "done") {
+                std::string path = p["path"].get<std::string>();
+                root.walk([&](const mime::Part& x) {
+                    if (x.kind == mime::Part::Leaf && x.path == path && x.content_type.rfind("text/", 0) == 0) {
+                        std::string t = mime::part_text(raw, x);
+                        if (x.content_type == "text/html") t = util::html_to_text(t);
+                        p["text"] = util::truncate_utf8(util::sanitize_utf8(t), 200000);
+                    }
+                });
+            }
+        }
+    } else {
+        auto s = db::q("SELECT purged_headers FROM emails WHERE id=?", id);
+        std::string h;
+        if (s.step() && !s.null(0) && util::inflate(s.blob(0), h)) e["headers"] = headers_list(mime::parse_headers(h));
+        else e["headers"] = json::array();
+    }
+    e["parts"] = parts;
+    e["locations"] = locs;
+    if (!e["seen"].get<bool>()) db::run("UPDATE emails SET seen=1 WHERE id=?", id);
+    return e;
+}
+
+std::string linkify(const std::string& escaped) {
+    std::string out;
+    size_t i = 0;
+    while (i < escaped.size()) {
+        size_t a = escaped.find("http", i);
+        if (a == std::string::npos) { out.append(escaped, i, std::string::npos); break; }
+        bool ok = escaped.compare(a, 7, "http://") == 0 || escaped.compare(a, 8, "https://") == 0;
+        if (!ok) { out.append(escaped, i, a - i + 4); i = a + 4; continue; }
+        size_t e = a;
+        while (e < escaped.size() && !isspace((unsigned char)escaped[e]) && escaped[e] != '<' && escaped.compare(e, 6, "&quot;") != 0) e++;
+        out.append(escaped, i, a - i);
+        std::string url = escaped.substr(a, e - a);
+        out += "<a href=\"" + url + "\" target=\"_blank\" rel=\"noopener\">" + url + "</a>";
+        i = e;
+    }
+    return out;
+}
+
+// sostituisce src="cid:..." con l'indirizzo della parte
+std::string replace_cids(const std::string& html, const std::map<std::string, std::string>& cmap) {
+    std::string out;
+    out.reserve(html.size());
+    size_t i = 0;
+    while (true) {
+        size_t a = i;
+        size_t found = std::string::npos;
+        while ((a = html.find_first_of("cC", a)) != std::string::npos) {
+            if (util::istarts(std::string_view(html).substr(a), "cid:")) {
+                // deve seguire src= o background= (con eventuali spazi e virgolette)
+                size_t b = a;
+                if (b > 0 && (html[b - 1] == '"' || html[b - 1] == '\'')) b--;
+                while (b > 0 && isspace((unsigned char)html[b - 1])) b--;
+                if (b > 0 && html[b - 1] == '=') {
+                    b--;
+                    while (b > 0 && isspace((unsigned char)html[b - 1])) b--;
+                    std::string before = util::lower(html.substr(b >= 10 ? b - 10 : 0, b >= 10 ? 10 : b));
+                    if (util::iends(before, "src") || util::iends(before, "background")) { found = a; break; }
+                }
+            }
+            a++;
+        }
+        if (found == std::string::npos) { out.append(html, i, std::string::npos); break; }
+        size_t e = found;
+        while (e < html.size() && html[e] != '"' && html[e] != '\'' && html[e] != '>' && !isspace((unsigned char)html[e])) e++;
+        std::string key = html.substr(found, e - found);
+        out.append(html, i, found - i);
+        auto it = cmap.find(key);
+        if (it == cmap.end()) it = cmap.find("cid:<" + key.substr(4) + ">");
+        if (it == cmap.end()) it = cmap.find(util::url_decode(key));
+        out += it == cmap.end() ? key : it->second;
+        i = e;
+    }
+    return out;
+}
+
+void email_html(int64_t id, bool remote, httplib::Response& res) {
+    json e = db::row("SELECT purged_at, preview FROM emails WHERE id=?", id);
+    if (e.is_null()) throw HttpError(404, "email inesistente");
+    if (!e["purged_at"].is_null()) {
+        res.set_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
+        res.set_content("<meta charset=\"utf-8\"><div style=\"font-family:system-ui,sans-serif;color:#555;padding:16px\">"
+                        "<p><b>Email nel cestino locale.</b> Allegati e contenuto sono stati eliminati per liberare spazio; "
+                        "restano i dati per riconoscerla e per non riscaricarla dal server.</p><p style=\"color:#888\">Anteprima: " +
+                            util::html_escape(e.value("preview", "")) + "…</p></div>",
+                        "text/html; charset=utf-8");
+        return;
+    }
+    std::string raw = store::load_raw(id);
+    mime::Part root = mime::parse(raw);
+    auto [plain, html] = mime::body_parts(root);
+    std::string out;
+    if (html) {
+        std::map<std::string, std::string> cmap;
+        root.walk([&](const mime::Part& n) {
+            if (n.kind != mime::Part::Leaf) return;
+            std::string url = "/api/emails/" + std::to_string(id) + "/parts/" + (n.path.empty() ? "1" : n.path) + "?inline=1";
+            if (!n.content_id.empty()) cmap["cid:" + n.content_id] = url;
+            if (!n.content_location.empty()) cmap[n.content_location] = url;
+        });
+        out = replace_cids(util::sanitize_utf8(mime::part_text(raw, *html)), cmap);
+        if (util::lower(out.substr(0, 4096)).find("<meta charset") == std::string::npos) out = "<meta charset=\"utf-8\">" + out;
+    } else if (plain) {
+        out = "<meta charset=\"utf-8\"><pre style=\"white-space:pre-wrap;font-family:system-ui,sans-serif;font-size:14px\">" +
+              linkify(util::html_escape(util::sanitize_utf8(mime::part_text(raw, *plain)))) + "</pre>";
+    } else {
+        out = "<meta charset=\"utf-8\"><p style=\"font-family:sans-serif;color:#888\">(nessun corpo testuale)</p>";
+    }
+    std::string img = remote ? "* data: blob:" : "'self' data:";
+    res.set_header("Content-Security-Policy", "default-src 'none'; img-src " + img + "; style-src 'unsafe-inline' " +
+                                                  (remote ? "*" : "") + "; font-src data:; base-uri 'none'; form-action 'none'");
+    res.set_header("X-Content-Type-Options", "nosniff");
+    res.set_content(out, "text/html; charset=utf-8");
+}
+
+void email_part(int64_t id, const std::string& path, bool inline_, httplib::Response& res) {
+    std::string raw = store::load_raw(id);
+    mime::Part root = mime::parse(raw);
+    const mime::Part* found = nullptr;
+    root.walk([&](const mime::Part& p) {
+        if (!found && p.kind == mime::Part::Leaf && (p.path == path || (p.path.empty() && path == "1"))) found = &p;
+    });
+    if (!found) throw HttpError(404, "parte inesistente");
+    std::string data = mime::part_bytes(raw, *found);
+    std::string ct = found->content_type.empty() ? "application/octet-stream" : found->content_type;
+    std::string fn = found->filename.empty() ? "parte-" + path : found->filename;
+    bool safe = inline_ && ((ct.rfind("image/", 0) == 0 && ct != "image/svg+xml") || ct == "application/pdf" || ct == "text/plain");
+    if (ct.rfind("text/", 0) == 0 && !found->charset.empty()) ct += "; charset=" + found->charset;
+    res.set_header("Content-Disposition", content_disposition(safe ? "inline" : "attachment", fn));
+    res.set_header("X-Content-Type-Options", "nosniff");
+    res.set_header("Content-Security-Policy", "default-src 'none'; img-src 'self'");
+    res.set_content(data, safe ? ct : "application/octet-stream");
+}
+
+// ---------------------------------------------------------------- importazione
+struct Root { std::string id, label; fs::path path; };
+
+std::vector<Root> import_roots() {
+    std::vector<Root> out;
+    for (auto& r : settings.import_roots) out.push_back({r.id, r.label, r.path});
+    return out;
+}
+
+fs::path resolve_import(const std::string& root_id, const std::string& rel) {
+    for (auto& r : import_roots()) {
+        if (r.id != root_id) continue;
+        std::error_code ec;
+        fs::path base = fs::weakly_canonical(r.path, ec);
+        std::string clean = util::replace_all(rel, "\\", "/");
+        while (!clean.empty() && clean[0] == '/') clean.erase(0, 1);
+        fs::path p = fs::weakly_canonical(base / util::u8path(clean), ec);
+        std::wstring b = base.wstring(), q = p.wstring();
+        auto low = [](std::wstring s) { for (auto& c : s) c = towlower(c); return s; };
+        b = low(b);
+        q = low(q);
+        if (!b.empty() && b.back() != L'\\') b += L'\\';
+        if (q + L"\\" != b && q.rfind(b, 0) != 0) throw HttpError(400, "percorso non valido");
+        return p;
+    }
+    throw HttpError(404, "cartella di import non configurata");
+}
+
+// ---------------------------------------------------------------- account
+const std::map<std::string, std::pair<std::string, int>> PROVIDERS = {{"gmail", {"imap.gmail.com", 993}},
+                                                                     {"office365", {"outlook.office365.com", 993}}};
+
+json public_account(json a) {
+    json d = json::object();
+    for (auto k : {"id", "name", "provider", "host", "port", "username", "auth_type", "folders_exclude", "last_sync_at",
+                   "last_error", "created_at"})
+        d[k] = a[k];
+    for (auto k : {"use_ssl", "tls_verify", "enabled"}) d[k] = a[k].get<int64_t>() != 0;
+    d["has_password"] = !a["secret_enc"].is_null();
+    d["authorized"] = !a["oauth_enc"].is_null();
+    return d;
+}
+
+struct AccVals { std::string host; int port; std::string auth_type; };
+
+AccVals acc_values(const json& r) {
+    std::string prov = r.value("provider", "generic");
+    auto p = PROVIDERS.find(prov);
+    std::string host = r.contains("host") && r["host"].is_string() ? util::trim(r["host"].get<std::string>()) : "";
+    if (host.empty() && p != PROVIDERS.end()) host = p->second.first;
+    if (host.empty()) throw HttpError(400, "host obbligatorio");
+    int port = r.contains("port") && r["port"].is_number() ? r["port"].get<int>() : 0;
+    if (!port) port = p != PROVIDERS.end() ? p->second.second : 993;
+    std::string at = r.value("auth_type", "password");
+    if (at == "oauth2_ms" && prov != "office365") at = "password";
+    return {host, port, at};
+}
+
+std::string jstr(const json& j, const char* k) {
+    return j.contains(k) && j[k].is_string() ? j[k].get<std::string>() : std::string();
+}
+
+bool has_selection(const json& b) {
+    return (b.contains("email_ids") && b["email_ids"].is_array() && !b["email_ids"].empty()) ||
+           (b.contains("search") && b["search"].is_object());
+}
+
+// ---------------------------------------------------------------- esportazioni
+bool export_name_ok(const std::string& n) {
+    if (n.find('/') != std::string::npos || n.find('\\') != std::string::npos || n.find("..") != std::string::npos) return false;
+    return n.rfind("mailarchive-", 0) == 0 || n.rfind("selezione-", 0) == 0 || n.rfind("filtro-", 0) == 0;
+}
+
+void serve_file(httplib::Response& res, const fs::path& p, const std::string& mime_type, const std::string& name) {
+    std::error_code ec;
+    uint64_t size = fs::file_size(p, ec);
+    if (ec) throw HttpError(404, "file inesistente");
+    res.set_header("Content-Disposition", content_disposition("attachment", name));
+    auto path = std::make_shared<fs::path>(p);
+    res.set_content_provider(size, mime_type, [path](size_t offset, size_t length, httplib::DataSink& sink) {
+        FILE* f = _wfopen(path->wstring().c_str(), L"rb");
+        if (!f) return false;
+        _fseeki64(f, (long long)offset, SEEK_SET);
+        std::vector<char> buf(std::min<size_t>(length, 1 << 20));
+        size_t n = fread(buf.data(), 1, buf.size(), f);
+        fclose(f);
+        if (n == 0) return false;
+        sink.write(buf.data(), n);
+        return true;
+    });
+}
+
+void setup(httplib::Server& svr) {
+    // protezione facoltativa con password (Basic)
+    if (!settings.web_password.empty()) {
+        svr.set_pre_routing_handler([](const httplib::Request& req, httplib::Response& res) {
+            std::string a = req.get_header_value("Authorization");
+            if (util::istarts(a, "Basic ")) {
+                std::string d = util::b64_decode(a.substr(6));
+                size_t c = d.find(':');
+                if (c != std::string::npos && d.substr(c + 1) == settings.web_password) return httplib::Server::HandlerResponse::Unhandled;
+            }
+            res.status = 401;
+            res.set_header("WWW-Authenticate", "Basic realm=\"Mail Archiver\"");
+            res.set_content("autenticazione richiesta", "text/plain; charset=utf-8");
+            return httplib::Server::HandlerResponse::Handled;
+        });
+    }
+
+    // pagine
+    auto serve_ui = [](const std::string& path, httplib::Response& res) {
+        for (const UiFile* f = UI_FILES; f->path; f++) {
+            if (path == f->path) {
+                res.set_content(reinterpret_cast<const char*>(f->data), f->size, f->mime);
+                res.set_header("Cache-Control", "no-cache");
+                return true;
+            }
+        }
+        return false;
+    };
+    svr.Get("/", [serve_ui](const httplib::Request&, httplib::Response& res) { serve_ui("/index.html", res); });
+    svr.Get(R"(/static/(.+))", [serve_ui](const httplib::Request& req, httplib::Response& res) {
+        if (!serve_ui("/" + req.matches[1].str(), res)) res.status = 404;
+    });
+
+    // ricerca
+    svr.Post("/api/search", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        try {
+            send_json(res, search::search(b, qparam(req, "count", "1") != "0"));
+        } catch (const std::exception& e) {
+            throw HttpError(400, std::string("ricerca non valida: ") + e.what());
+        }
+    }));
+    svr.Post("/api/search/count", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        try {
+            send_json(res, {{"total", search::count(b)}});
+        } catch (const std::exception& e) {
+            throw HttpError(400, std::string("ricerca non valida: ") + e.what());
+        }
+    }));
+    svr.Get("/api/stats", wrap([](const httplib::Request&, httplib::Response& res) {
+        std::error_code ec;
+        fs::path dbp = settings.data_dir / L"archivio.sqlite";
+        fs::path wal = settings.data_dir / L"archivio.sqlite-wal";
+        int64_t dbb = int64_t(fs::file_size(dbp, ec));
+        uint64_t w = fs::file_size(wal, ec);
+        if (!ec) dbb += int64_t(w);
+        send_json(res, {{"emails", db::scalar("SELECT count(*) FROM emails WHERE purged_at IS NULL")},
+                        {"trash", db::scalar("SELECT count(*) FROM emails WHERE purged_at IS NOT NULL")},
+                        {"raw_bytes", db::scalar("SELECT coalesce(sum(raw_size),0) FROM emails WHERE purged_at IS NULL")},
+                        {"pending", db::scalar("SELECT count(*) FROM parts WHERE extract_status='pending'")},
+                        {"running", db::scalar("SELECT count(*) FROM parts WHERE extract_status='running'")},
+                        {"errors", db::scalar("SELECT count(*) FROM parts WHERE extract_status='error'")},
+                        {"db_bytes", dbb}});
+    }));
+    svr.Get("/api/index/progress", wrap([](const httplib::Request&, httplib::Response& res) { send_json(res, index_progress()); }));
+    svr.Get("/api/index/errors", wrap([](const httplib::Request& req, httplib::Response& res) {
+        int64_t limit = std::max<int64_t>(1, std::min<int64_t>(std::stoll(qparam(req, "limit", "500")), 5000));
+        json rows = db::rows("SELECT p.id, p.email_id, p.path, p.filename, p.content_type, p.size, p.extract_error, e.subject, e.from_addr, "
+                             "e.date FROM parts p JOIN emails e ON e.id=p.email_id WHERE p.extract_status='error' ORDER BY p.id DESC LIMIT ?",
+                             limit);
+        for (auto& r : rows) {
+            r["category"] = extract::error_category(r.value("extract_error", ""));
+            if (r["date"].is_number()) r["date"] = util::fmt_iso_utc(r["date"].get<int64_t>());
+        }
+        send_json(res, rows);
+    }));
+    svr.Get("/api/folders", wrap([](const httplib::Request&, httplib::Response& res) { send_json(res, folders_list()); }));
+
+    // email
+    svr.Get(R"(/api/emails/(\d+))", wrap([](const httplib::Request& req, httplib::Response& res) { send_json(res, email_detail(id_param(req))); }));
+    svr.Get(R"(/api/emails/(\d+)/html)", wrap([](const httplib::Request& req, httplib::Response& res) {
+        email_html(id_param(req), qparam(req, "remote", "0") == "1", res);
+    }));
+    svr.Get(R"(/api/emails/(\d+)/eml)", wrap([](const httplib::Request& req, httplib::Response& res) {
+        int64_t id = id_param(req);
+        std::string raw = store::load_raw(id);
+        std::string subj = db::row("SELECT subject FROM emails WHERE id=?", id).value("subject", "");
+        res.set_header("Content-Disposition", content_disposition("attachment", std::to_string(id) + "-" + archive::safe_name(subj.empty() ? "email" : subj, 80) + ".eml"));
+        res.set_content(raw, "message/rfc822");
+    }));
+    svr.Get(R"(/api/emails/(\d+)/source)", wrap([](const httplib::Request& req, httplib::Response& res) {
+        std::string raw = store::load_raw(id_param(req));
+        res.set_header("X-Content-Type-Options", "nosniff");
+        res.set_content(util::valid_utf8(raw) ? raw : util::to_utf8(raw, "windows-1252"), "text/plain; charset=utf-8");
+    }));
+    svr.Get(R"(/api/emails/(\d+)/parts/([^/]+))", wrap([](const httplib::Request& req, httplib::Response& res) {
+        email_part(id_param(req), util::url_decode(req.matches[2].str()), qparam(req, "inline", "0") == "1", res);
+    }));
+    svr.Post("/api/emails/flags", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        db::Tx tx;
+        for (auto& x : b.value("ids", json::array())) {
+            int64_t id = x.get<int64_t>();
+            if (b.contains("seen") && b["seen"].is_boolean()) db::run("UPDATE emails SET seen=? WHERE id=?", b["seen"].get<bool>(), id);
+            if (b.contains("flagged") && b["flagged"].is_boolean()) db::run("UPDATE emails SET flagged=? WHERE id=?", b["flagged"].get<bool>(), id);
+        }
+        tx.commit();
+        send_json(res, {{"ok", true}});
+    }));
+
+    // importazione
+    svr.Get("/api/import/roots", wrap([](const httplib::Request&, httplib::Response& res) {
+        json out = json::array();
+        for (auto& r : import_roots()) out.push_back({{"id", r.id}, {"label", r.label}});
+        send_json(res, out);
+    }));
+    svr.Get("/api/import/browse", wrap([](const httplib::Request& req, httplib::Response& res) {
+        std::string rel = qparam(req, "path");
+        fs::path p = resolve_import(qparam(req, "root"), rel);
+        std::error_code ec;
+        if (!fs::is_directory(p, ec)) throw HttpError(400, "non è una cartella");
+        std::vector<json> out;
+        for (auto it = fs::directory_iterator(p, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::directory_iterator();
+             it.increment(ec)) {
+            std::error_code e2;
+            std::wstring fnw = it->path().filename().wstring();
+            DWORD attr = GetFileAttributesW(it->path().wstring().c_str());
+            if (attr != INVALID_FILE_ATTRIBUTES && (attr & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) continue;
+            bool dir = it->is_directory(e2);
+            json x = {{"name", util::narrow(fnw)}, {"dir", dir}, {"size", nullptr}};
+            if (!dir) x["size"] = int64_t(it->file_size(e2));
+            out.push_back(x);
+        }
+        std::sort(out.begin(), out.end(), [](const json& a, const json& b) {
+            if (a["dir"] != b["dir"]) return a["dir"].get<bool>();
+            return util::lower(a["name"].get<std::string>()) < util::lower(b["name"].get<std::string>());
+        });
+        std::string clean = util::replace_all(rel, "\\", "/");
+        while (!clean.empty() && clean.front() == '/') clean.erase(0, 1);
+        while (!clean.empty() && clean.back() == '/') clean.pop_back();
+        send_json(res, {{"path", clean}, {"entries", out}});
+    }));
+    svr.Post("/api/import/path", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        std::string root = jstr(b, "root"), rel = jstr(b, "path");
+        fs::path p = resolve_import(root, rel);
+        std::error_code ec;
+        if (!fs::exists(p, ec)) throw HttpError(404, "percorso inesistente");
+        std::string label;
+        for (auto& r : import_roots()) if (r.id == root) label = r.label;
+        std::string clean = util::replace_all(rel, "\\", "/");
+        while (!clean.empty() && clean.back() == '/') clean.pop_back();
+        std::string base = clean.empty() ? util::path_u8(fs::path(util::u8path(label)).filename()) : clean.substr(clean.rfind('/') + 1);
+        std::string vf = jstr(b, "vfolder");
+        bool explicit_ = !util::trim(vf).empty();
+        vf = explicit_ ? store::norm_folder(vf) : "Import/" + (base.empty() ? std::string("file") : base);
+        int64_t jid = jobs::enqueue("import_path", {{"path", util::path_u8(p)}, {"vfolder", vf}, {"explicit_vfolder", explicit_},
+                                                     {"display", label + "/" + clean}});
+        send_json(res, {{"job_id", jid}});
+    }));
+
+    // account IMAP
+    svr.Get("/api/accounts", wrap([](const httplib::Request&, httplib::Response& res) {
+        json out = json::array();
+        for (auto& a : db::rows("SELECT * FROM accounts ORDER BY name")) out.push_back(public_account(a));
+        send_json(res, out);
+    }));
+    svr.Post("/api/accounts", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        auto v = acc_values(b);
+        std::string name = util::trim(jstr(b, "name")), user = util::trim(jstr(b, "username")), pw = jstr(b, "password");
+        if (name.empty() || user.empty()) throw HttpError(400, "nome e utente sono obbligatori");
+        if (db::scalar("SELECT count(*) FROM accounts WHERE name=?", name)) throw HttpError(400, "esiste già un account con questo nome");
+        db::run("INSERT INTO accounts(name, provider, host, port, use_ssl, tls_verify, username, auth_type, secret_enc, folders_exclude, "
+                "enabled, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                name, b.value("provider", "generic"), v.host, v.port, b.value("use_ssl", true), b.value("tls_verify", true), user,
+                v.auth_type, pw.empty() ? std::optional<std::string>() : std::optional<std::string>(util::dpapi_protect(pw)),
+                jstr(b, "folders_exclude"), b.value("enabled", true), util::now());
+        send_json(res, public_account(db::row("SELECT * FROM accounts WHERE id=?", db::last_id())));
+    }));
+    svr.Put(R"(/api/accounts/(\d+))", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        int64_t id = id_param(req);
+        auto v = acc_values(b);
+        db::run("UPDATE accounts SET name=?, provider=?, host=?, port=?, use_ssl=?, tls_verify=?, username=?, auth_type=?, "
+                "folders_exclude=?, enabled=? WHERE id=?",
+                util::trim(jstr(b, "name")), b.value("provider", "generic"), v.host, v.port, b.value("use_ssl", true),
+                b.value("tls_verify", true), util::trim(jstr(b, "username")), v.auth_type, jstr(b, "folders_exclude"),
+                b.value("enabled", true), id);
+        if (!jstr(b, "password").empty()) db::run("UPDATE accounts SET secret_enc=? WHERE id=?", util::dpapi_protect(jstr(b, "password")), id);
+        send_json(res, {{"ok", true}});
+    }));
+    svr.Delete(R"(/api/accounts/(\d+))", wrap([](const httplib::Request& req, httplib::Response& res) {
+        db::run("DELETE FROM accounts WHERE id=?", id_param(req));
+        send_json(res, {{"ok", true}});
+    }));
+    svr.Post(R"(/api/accounts/(\d+)/test)", wrap([](const httplib::Request& req, httplib::Response& res) {
+        try {
+            send_json(res, {{"ok", true}, {"folders", imap::test_account(imap::load_account(id_param(req)))}});
+        } catch (const std::exception& e) {
+            send_json(res, {{"ok", false}, {"error", e.what()}});
+        }
+    }));
+    svr.Post(R"(/api/accounts/(\d+)/sync)", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        json params = {{"account_id", id_param(req)}};
+        for (auto k : {"date_from", "date_to"}) {
+            std::string v = jstr(b, k);
+            if (v.empty()) continue;
+            int64_t t;
+            if (!util::parse_iso(v, t)) throw HttpError(400, "data non valida: " + v);
+            params[k] = v;
+        }
+        send_json(res, {{"job_id", jobs::enqueue("imap_sync", params)}});
+    }));
+    svr.Post(R"(/api/accounts/(\d+)/delete)", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        if (!has_selection(b) && jstr(b, "date_from").empty() && jstr(b, "date_to").empty())
+            throw HttpError(400, "specificare email selezionate, una ricerca o un intervallo di date");
+        std::string mode = b.value("mode", "trash");
+        if (mode != "trash" && mode != "permanent") throw HttpError(400, "modalità non valida");
+        b["account_id"] = id_param(req);
+        if (b.contains("search") && b["search"].is_object()) b["selection_count"] = search::resolve_ids(b["search"]).size();
+        send_json(res, {{"job_id", jobs::enqueue("imap_delete", b)}});
+    }));
+    svr.Post(R"(/api/accounts/(\d+)/oauth/start)", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json d;
+        try {
+            d = imap::ms_device_start(id_param(req));
+        } catch (const std::exception& e) {
+            throw HttpError(400, e.what());
+        }
+        send_json(res, {{"user_code", d["user_code"]}, {"verification_uri", d["verification_uri"]}, {"device_code", d["device_code"]},
+                        {"interval", d.value("interval", 5)}, {"message", d.value("message", "")}});
+    }));
+    svr.Post(R"(/api/accounts/(\d+)/oauth/poll)", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        json r = imap::ms_device_poll(id_param(req), jstr(b, "device_code"));
+        if (r["status"] == "error") throw HttpError(400, r.value("error", "errore"));
+        if (r["status"] == "ok") db::run("UPDATE accounts SET last_error=NULL WHERE id=?", id_param(req));
+        send_json(res, {{"done", r["status"] == "ok"}});
+    }));
+    svr.Post(R"(/api/accounts/(\d+)/oauth/authorize)", wrap([](const httplib::Request&, httplib::Response&) {
+        throw HttpError(400, "in questa versione si usa l'accesso con codice: premi \"Usa un codice\"");
+    }));
+
+    // archivio locale
+    svr.Post("/api/archive/count", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        int64_t n = 0;
+        if (b.contains("email_ids") && b["email_ids"].is_array() && !b["email_ids"].empty()) n = int64_t(b["email_ids"].size());
+        else if (b.contains("search") && b["search"].is_object()) n = int64_t(search::resolve_ids(b["search"]).size());
+        send_json(res, {{"count", n}});
+    }));
+    svr.Post("/api/archive/delete", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        std::string mode = jstr(b, "mode");
+        if (mode != "purge" && mode != "full") throw HttpError(400, "modalità non valida");
+        if (!has_selection(b)) throw HttpError(400, "nessuna email selezionata");
+        send_json(res, {{"job_id", jobs::enqueue("archive_delete", b)}});
+    }));
+    svr.Post("/api/archive/export", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        std::string f = jstr(b, "format");
+        if (f != "mbox" && f != "tgz" && f != "zip") throw HttpError(400, "formato non valido");
+        if (!has_selection(b)) throw HttpError(400, "nessuna email selezionata");
+        send_json(res, {{"job_id", jobs::enqueue("export_selection", b)}});
+    }));
+    svr.Post("/api/folders", wrap([](const httplib::Request& req, httplib::Response& res) {
+        std::string p = store::norm_folder(jstr(body(req), "path"));
+        db::run("INSERT OR IGNORE INTO folders(path, created_at) VALUES (?,?)", p, util::now());
+        send_json(res, {{"path", p}});
+    }));
+    svr.Delete("/api/folders", wrap([](const httplib::Request& req, httplib::Response& res) {
+        std::string p = qparam(req, "path");
+        int64_t n = db::scalar("SELECT count(*) FROM email_locations l JOIN emails e ON e.id=l.email_id AND e.purged_at IS NULL "
+                               "WHERE l.hidden=0 AND (l.vfolder=?1 OR substr(l.vfolder,1,?2)=?3)", p, int64_t(p.size() + 1), p + "/");
+        if (n) throw HttpError(409, "la cartella contiene " + std::to_string(n) + " email: si possono eliminare solo cartelle vuote");
+        json del = db::rows("DELETE FROM folders WHERE path=?1 OR substr(path,1,?2)=?3 RETURNING path", p, int64_t(p.size() + 1), p + "/");
+        json out = json::array();
+        for (auto& r : del) out.push_back(r["path"]);
+        send_json(res, {{"deleted", out}});
+    }));
+    svr.Post("/api/folders/move", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        std::string src = store::norm_folder(jstr(b, "src")), dst = store::norm_folder(jstr(b, "dst"));
+        if (dst == src || dst.rfind(src + "/", 0) == 0) throw HttpError(400, "non si può spostare una cartella dentro sé stessa");
+        send_json(res, {{"job_id", jobs::enqueue("move_folder", {{"src", src}, {"dst", dst}})}});
+    }));
+    svr.Post("/api/folders/assign", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        b["folder"] = store::norm_folder(jstr(b, "folder"));
+        if (!has_selection(b)) throw HttpError(400, "nessuna email selezionata");
+        send_json(res, {{"job_id", jobs::enqueue("assign_folder", b)}});
+    }));
+    svr.Post("/api/vacuum", wrap([](const httplib::Request&, httplib::Response& res) { send_json(res, {{"job_id", jobs::enqueue("vacuum")}}); }));
+
+    // filtri
+    svr.Get("/api/filters", wrap([](const httplib::Request&, httplib::Response& res) { send_json(res, filters::list()); }));
+    svr.Post("/api/filters", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        std::string name = util::trim(jstr(b, "name"));
+        if (name.empty()) throw HttpError(400, "nome mancante");
+        json crit = filters::clean_criteria(b.value("criteria", json::object()));
+        try {
+            search::count(crit);
+        } catch (const std::exception& e) {
+            throw HttpError(400, std::string("ricerca non valida: ") + e.what());
+        }
+        db::run("INSERT INTO filters(name, position, criteria, created_at) VALUES (?, (SELECT coalesce(max(position),0)+1 FROM filters), ?, ?)",
+                name, crit.dump(), util::now());
+        send_json(res, {{"id", db::last_id()}});
+    }));
+    svr.Put(R"(/api/filters/(\d+))", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        int64_t id = id_param(req);
+        if (!db::scalar("SELECT count(*) FROM filters WHERE id=?", id)) throw HttpError(404, "filtro inesistente");
+        if (b.contains("name") && b["name"].is_string()) {
+            std::string n = util::trim(b["name"].get<std::string>());
+            if (n.empty()) throw HttpError(400, "nome mancante");
+            db::run("UPDATE filters SET name=? WHERE id=?", n, id);
+        }
+        if (b.contains("enabled") && b["enabled"].is_boolean()) db::run("UPDATE filters SET enabled=? WHERE id=?", b["enabled"].get<bool>(), id);
+        send_json(res, {{"ok", true}});
+    }));
+    auto set_actions = [](int64_t fid, const std::function<void(json&)>& change) {
+        db::Tx tx;
+        json f = db::row("SELECT actions FROM filters WHERE id=?", fid);
+        if (f.is_null()) throw HttpError(404, "filtro inesistente");
+        json acts = f["actions"].is_array() ? f["actions"] : json::array();
+        change(acts);
+        try {
+            acts = filters::validate_actions(acts);
+        } catch (const HttpError&) {
+            throw;
+        } catch (const std::exception& e) {
+            throw HttpError(400, e.what());
+        }
+        db::run("UPDATE filters SET actions=? WHERE id=?", acts.dump(), fid);
+        tx.commit();
+    };
+    svr.Post(R"(/api/filters/(\d+)/actions)", wrap([set_actions](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        set_actions(id_param(req), [&](json& a) { a.push_back({{"type", jstr(b, "type")}, {"params", b.value("params", json::object())}}); });
+        send_json(res, {{"ok", true}});
+    }));
+    svr.Delete(R"(/api/filters/(\d+)/actions/(\d+))", wrap([set_actions](const httplib::Request& req, httplib::Response& res) {
+        size_t idx = std::stoul(req.matches[2].str());
+        set_actions(id_param(req), [&](json& a) {
+            if (idx >= a.size()) throw HttpError(404, "azione inesistente");
+            a.erase(a.begin() + idx);
+        });
+        send_json(res, {{"ok", true}});
+    }));
+    svr.Post(R"(/api/filters/(\d+)/apply)", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json f = db::row("SELECT * FROM filters WHERE id=?", id_param(req));
+        if (f.is_null()) throw HttpError(404, "filtro inesistente");
+        if (!f["actions"].is_array() || f["actions"].empty()) throw HttpError(400, "il filtro non ha azioni da applicare");
+        send_json(res, {{"job_id", jobs::enqueue("filter_run", {{"filter", f["name"]}, {"filter_id", f["id"]}, {"criteria", f["criteria"]},
+                                                                {"actions", f["actions"]}, {"apply_now", true}})}});
+    }));
+    svr.Post(R"(/api/filters/(\d+)/move)", wrap([](const httplib::Request& req, httplib::Response& res) {
+        int64_t fid = id_param(req);
+        std::string dir = jstr(body(req), "dir");
+        std::vector<int64_t> ids;
+        {
+            auto s = db::q("SELECT id FROM filters ORDER BY position, id");
+            while (s.step()) ids.push_back(s.i64(0));
+        }
+        auto it = std::find(ids.begin(), ids.end(), fid);
+        if (it == ids.end()) throw HttpError(404, "filtro inesistente");
+        long i = long(it - ids.begin()), j = dir == "up" ? i - 1 : i + 1;
+        if (j >= 0 && j < long(ids.size())) {
+            std::swap(ids[i], ids[j]);
+            db::Tx tx;
+            for (size_t k = 0; k < ids.size(); k++) db::run("UPDATE filters SET position=? WHERE id=?", int64_t(k + 1), ids[k]);
+            tx.commit();
+        }
+        send_json(res, {{"ok", true}});
+    }));
+    svr.Delete(R"(/api/filters/(\d+))", wrap([](const httplib::Request& req, httplib::Response& res) {
+        db::run("DELETE FROM filters WHERE id=?", id_param(req));
+        send_json(res, {{"ok", true}});
+    }));
+
+    // lavori
+    svr.Get("/api/jobs", wrap([](const httplib::Request& req, httplib::Response& res) {
+        int64_t limit = std::max<int64_t>(1, std::min<int64_t>(std::stoll(qparam(req, "limit", "50")), 1000));
+        send_json(res, db::rows("SELECT id, type, params, status, progress, total, message, result, created_at, started_at, finished_at "
+                                "FROM jobs ORDER BY id DESC LIMIT ?", limit));
+    }));
+    svr.Post("/api/jobs/clean", wrap([](const httplib::Request& req, httplib::Response& res) {
+        std::string what = jstr(body(req), "what");
+        if (what == "done") db::run("DELETE FROM jobs WHERE status IN ('done','cancelled')");
+        else if (what == "error") db::run("DELETE FROM jobs WHERE status='error'");
+        else throw HttpError(400, "valore non valido");
+        send_json(res, {{"deleted", db::changes()}});
+    }));
+    svr.Get(R"(/api/jobs/(\d+))", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json j = db::row("SELECT * FROM jobs WHERE id=?", id_param(req));
+        if (j.is_null()) throw HttpError(404, "lavoro inesistente");
+        send_json(res, j);
+    }));
+    svr.Post(R"(/api/jobs/(\d+)/cancel)", wrap([](const httplib::Request& req, httplib::Response& res) {
+        int64_t id = id_param(req);
+        db::run("UPDATE jobs SET status='cancelled', finished_at=? WHERE id=? AND status='queued'", util::now(), id);
+        db::run("UPDATE jobs SET cancel_requested=1 WHERE id=? AND status='running'", id);
+        send_json(res, {{"ok", true}});
+    }));
+
+    // esportazioni
+    svr.Post("/api/export", wrap([](const httplib::Request&, httplib::Response& res) { send_json(res, {{"job_id", jobs::enqueue("export")}}); }));
+    svr.Get("/api/exports", wrap([](const httplib::Request&, httplib::Response& res) {
+        std::vector<json> out;
+        std::error_code ec;
+        for (auto it = fs::directory_iterator(settings.export_dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+            std::string n = util::path_u8(it->path().filename());
+            std::error_code e2;
+            if (it->is_regular_file(e2) && export_name_ok(n)) out.push_back({{"name", n}, {"size", int64_t(it->file_size(e2))}});
+        }
+        std::sort(out.begin(), out.end(), [](const json& a, const json& b) { return a["name"].get<std::string>() > b["name"].get<std::string>(); });
+        send_json(res, out);
+    }));
+    svr.Get(R"(/api/exports/([^/]+))", wrap([](const httplib::Request& req, httplib::Response& res) {
+        std::string n = util::url_decode(req.matches[1].str());
+        if (!export_name_ok(n)) throw HttpError(404, "file inesistente");
+        std::string mt = util::iends(n, ".zip") ? "application/zip" : util::iends(n, ".mbox") ? "application/mbox" : "application/octet-stream";
+        serve_file(res, settings.export_dir / util::u8path(n), mt, n);
+    }));
+    svr.Delete(R"(/api/exports/([^/]+))", wrap([](const httplib::Request& req, httplib::Response& res) {
+        std::string n = util::url_decode(req.matches[1].str());
+        if (!export_name_ok(n)) throw HttpError(404, "file inesistente");
+        std::error_code ec;
+        fs::remove(settings.export_dir / util::u8path(n), ec);
+        send_json(res, {{"ok", true}});
+    }));
+    svr.Post("/api/exports/import", wrap([](const httplib::Request&, httplib::Response&) {
+        throw HttpError(400, "per ripristinare una copia completa chiudi il programma e sostituisci dati\\archivio.sqlite (vedi manuale)");
+    }));
+    svr.Post("/api/reindex", wrap([](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, {{"job_id", jobs::enqueue("reindex", {{"only_errors", qparam(req, "only_errors") == "true"}})}});
+    }));
+    svr.Post("/api/imap/enabled", wrap([](const httplib::Request&, httplib::Response&) {
+        throw HttpError(400, "il server IMAP di deposito non è disponibile nella versione Windows");
+    }));
+    svr.Get("/api/config", wrap([](const httplib::Request&, httplib::Response& res) {
+        json tools = json::object();
+        for (auto& [k, v] : settings.tools_status()) tools[k] = v.empty() ? json(nullptr) : json(v);
+        send_json(res, {{"lang_priority", settings.lang_priority}, {"ocr_enabled", settings.ocr_enabled}, {"tz", "locale"},
+                        {"dedup_mode", settings.dedup_mode}, {"ms_oauth", !settings.ms_client_id.empty()}, {"ms_redirect_uri", ""},
+                        {"imap_enabled", false}, {"imap_running", false}, {"imap_available", false}, {"windows", true},
+                        {"tools", tools}, {"ini_path", util::path_u8(settings.ini_path)}, {"data_dir", util::path_u8(settings.data_dir)},
+                        {"export_dir", util::path_u8(settings.export_dir)}});
+    }));
+}
+
+}  // namespace
+
+bool run(const std::function<void()>& on_ready) {
+    httplib::Server svr;
+    g_svr = &svr;
+    svr.new_task_queue = [] { return new httplib::ThreadPool(8); };
+    svr.set_payload_max_length(64u * 1024 * 1024);
+    setup(svr);
+    svr.set_exception_handler([](const httplib::Request&, httplib::Response& res, std::exception_ptr ep) {
+        try {
+            if (ep) std::rethrow_exception(ep);
+        } catch (const std::exception& e) {
+            send_json(res, {{"detail", e.what()}}, 500);
+        } catch (...) {
+            send_json(res, {{"detail", "errore interno"}}, 500);
+        }
+    });
+    if (!svr.bind_to_port(settings.bind, settings.port)) {
+        LOG("ERRORE: impossibile usare la porta " << settings.port << " su " << settings.bind
+            << " (è già in uso? cambia 'porta' in MailArchiver.ini)");
+        return false;
+    }
+    std::thread([on_ready] { on_ready(); }).detach();
+    bool ok = svr.listen_after_bind();
+    g_svr = nullptr;
+    return ok;
+}
+
+void stop() {
+    if (g_svr) g_svr->stop();
+}
+
+}  // namespace web

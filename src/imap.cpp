@@ -1,0 +1,943 @@
+#include "imap.h"
+
+#include <winsock2.h>
+
+#include <algorithm>
+#include <map>
+#include <set>
+
+#include <curl/curl.h>
+
+#include "config.h"
+#include "db.h"
+#include "log.h"
+#include "store.h"
+#include "util.h"
+#include "archive.h"
+#include "mime.h"
+#include "search.h"
+
+namespace imap {
+
+void global_init() { curl_global_init(CURL_GLOBAL_ALL); }
+
+// ---------------------------------------------------------------- UTF-7 modificato (RFC 3501)
+std::string utf7_decode(const std::string& s) {
+    std::wstring out;
+    size_t i = 0;
+    while (i < s.size()) {
+        if (s[i] != '&') { out += wchar_t((unsigned char)s[i]); i++; continue; }
+        size_t e = s.find('-', i + 1);
+        if (e == std::string::npos) { out += util::widen(s.substr(i)); break; }
+        if (e == i + 1) { out += L'&'; i = e + 1; continue; }
+        std::string b = util::replace_all(s.substr(i + 1, e - i - 1), ",", "/");
+        std::string bytes = util::b64_decode(b);
+        for (size_t k = 0; k + 1 < bytes.size(); k += 2) out += wchar_t((unsigned char)bytes[k] << 8 | (unsigned char)bytes[k + 1]);
+        i = e + 1;
+    }
+    return util::narrow(out);
+}
+
+namespace {
+
+std::string quote(const std::string& s) {
+    std::string r = "\"";
+    for (char c : s) {
+        if (c == '"' || c == '\\') r += '\\';
+        r += c;
+    }
+    return r + "\"";
+}
+
+// ---------------------------------------------------------------- connessione
+class Conn {
+public:
+    ~Conn() { close(); }
+
+    void connect(const Account& a) {
+        c_ = curl_easy_init();
+        if (!c_) throw std::runtime_error("curl non disponibile");
+        std::string url = std::string(a.use_ssl ? "https://" : "http://") + a.host + ":" + std::to_string(a.port) + "/";
+        curl_easy_setopt(c_, CURLOPT_URL, url.c_str());
+        curl_easy_setopt(c_, CURLOPT_CONNECT_ONLY, 1L);
+        curl_easy_setopt(c_, CURLOPT_SSL_ENABLE_ALPN, 0L);
+        curl_easy_setopt(c_, CURLOPT_PROXY, "");
+        curl_easy_setopt(c_, CURLOPT_CONNECTTIMEOUT, 30L);
+        curl_easy_setopt(c_, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_REVOKE_BEST_EFFORT);
+        if (!a.tls_verify) {
+            curl_easy_setopt(c_, CURLOPT_SSL_VERIFYPEER, 0L);
+            curl_easy_setopt(c_, CURLOPT_SSL_VERIFYHOST, 0L);
+        }
+        char err[CURL_ERROR_SIZE] = {0};
+        curl_easy_setopt(c_, CURLOPT_ERRORBUFFER, err);
+        CURLcode r = curl_easy_perform(c_);
+        if (r != CURLE_OK) throw std::runtime_error(std::string("connessione a ") + a.host + ": " + (err[0] ? err : curl_easy_strerror(r)));
+        curl_easy_getinfo(c_, CURLINFO_ACTIVESOCKET, &sock_);
+    }
+
+    void close() {
+        if (c_) { curl_easy_cleanup(c_); c_ = nullptr; }
+    }
+
+    void send(const std::string& data) {
+        size_t off = 0;
+        while (off < data.size()) {
+            size_t n = 0;
+            CURLcode r = curl_easy_send(c_, data.data() + off, data.size() - off, &n);
+            if (r == CURLE_AGAIN) { wait(false); continue; }
+            if (r != CURLE_OK) throw std::runtime_error(std::string("invio IMAP: ") + curl_easy_strerror(r));
+            off += n;
+        }
+    }
+
+    std::string readline() {
+        while (true) {
+            size_t p = buf_.find("\r\n", pos_);
+            if (p != std::string::npos) {
+                std::string line = buf_.substr(pos_, p - pos_);
+                pos_ = p + 2;
+                compact();
+                return line;
+            }
+            fill();
+        }
+    }
+
+    std::string readn(size_t n) {
+        while (buf_.size() - pos_ < n) fill();
+        std::string s = buf_.substr(pos_, n);
+        pos_ += n;
+        compact();
+        return s;
+    }
+
+private:
+    CURL* c_ = nullptr;
+    curl_socket_t sock_ = CURL_SOCKET_BAD;
+    std::string buf_;
+    size_t pos_ = 0;
+
+    void compact() {
+        if (pos_ > (1 << 20)) { buf_.erase(0, pos_); pos_ = 0; }
+    }
+    void wait(bool for_read) {
+        fd_set fs;
+        FD_ZERO(&fs);
+        FD_SET(sock_, &fs);
+        timeval tv{300, 0};
+        int r = select(0, for_read ? &fs : nullptr, for_read ? nullptr : &fs, nullptr, &tv);
+        if (r == 0) throw std::runtime_error("tempo scaduto in attesa del server IMAP");
+        if (r < 0) throw std::runtime_error("errore di rete");
+    }
+    void fill() {
+        char tmp[65536];
+        while (true) {
+            size_t n = 0;
+            CURLcode r = curl_easy_recv(c_, tmp, sizeof tmp, &n);
+            if (r == CURLE_AGAIN) { wait(true); continue; }
+            if (r != CURLE_OK) throw std::runtime_error(std::string("ricezione IMAP: ") + curl_easy_strerror(r));
+            if (n == 0) throw std::runtime_error("connessione chiusa dal server");
+            buf_.append(tmp, n);
+            return;
+        }
+    }
+};
+
+// Risposta: testo con i letterali sostituiti da \x01N\x01 e letterali a parte
+struct Resp {
+    std::string text;
+    std::vector<std::string> lits;
+};
+
+// ---------------------------------------------------------------- analisi delle liste IMAP
+struct Tok {
+    enum T { Atom, Str, List, Nil } t = Atom;
+    std::string s;
+    std::vector<Tok> list;
+};
+
+class Parser {
+public:
+    Parser(const Resp& r, size_t start = 0) : r_(r), i_(start) {}
+    bool eof() { skip(); return i_ >= r_.text.size(); }
+    Tok next() {
+        skip();
+        Tok t;
+        const std::string& s = r_.text;
+        if (i_ >= s.size()) return t;
+        char c = s[i_];
+        if (c == '(') {
+            i_++;
+            t.t = Tok::List;
+            while (true) {
+                skip();
+                if (i_ >= s.size()) break;
+                if (s[i_] == ')') { i_++; break; }
+                t.list.push_back(next());
+            }
+            return t;
+        }
+        if (c == '"') {
+            i_++;
+            t.t = Tok::Str;
+            while (i_ < s.size() && s[i_] != '"') {
+                if (s[i_] == '\\' && i_ + 1 < s.size()) i_++;
+                t.s += s[i_++];
+            }
+            i_++;
+            return t;
+        }
+        if (c == '\x01') {
+            size_t e = s.find('\x01', i_ + 1);
+            size_t idx = (size_t)atoi(s.substr(i_ + 1, e - i_ - 1).c_str());
+            i_ = e + 1;
+            t.t = Tok::Str;
+            if (idx < r_.lits.size()) t.s = r_.lits[idx];
+            return t;
+        }
+        // atomo, eventualmente con [sezione] (BODY[] / BODY[HEADER])
+        size_t st = i_;
+        int br = 0;
+        while (i_ < s.size()) {
+            char d = s[i_];
+            if (d == '[') br++;
+            else if (d == ']') br--;
+            else if (!br && (d == ' ' || d == '(' || d == ')')) break;
+            i_++;
+        }
+        t.s = s.substr(st, i_ - st);
+        if (util::iequals(t.s, "NIL")) t.t = Tok::Nil;
+        return t;
+    }
+
+private:
+    const Resp& r_;
+    size_t i_;
+    void skip() { while (i_ < r_.text.size() && r_.text[i_] == ' ') i_++; }
+};
+
+struct Folder {
+    std::string raw, name, delim;
+    std::set<std::string> flags;
+};
+
+struct FetchItem {
+    int64_t uid = 0;
+    std::vector<std::string> flags, labels;
+    std::optional<int64_t> internal_date;
+    std::string body;
+    bool has_body = false;
+    int64_t gm_msgid = 0;
+};
+
+bool parse_internaldate(const std::string& s, int64_t& out) {
+    // "17-Jul-1996 02:44:25 -0700"
+    std::string t = util::replace_all(s, "-", " ");
+    // il segno del fuso è stato perso: lo si ricava dall'originale
+    size_t sp = s.rfind(' ');
+    if (sp == std::string::npos) return false;
+    std::string tz = s.substr(sp + 1);
+    std::string base = s.substr(0, sp);
+    base = util::replace_all(base, "-", " ");
+    return util::parse_rfc2822_date(base + " " + tz, out);
+}
+
+std::string imap_date(int64_t t) {
+    static const char* M[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    time_t tt = (time_t)t;
+    struct tm g;
+    gmtime_s(&g, &tt);
+    char b[32];
+    snprintf(b, sizeof b, "%d-%s-%04d", g.tm_mday, M[g.tm_mon], g.tm_year + 1900);
+    return b;
+}
+
+class Client {
+public:
+    explicit Client(Account a) : acc_(std::move(a)) {
+        is_gmail_ = acc_.provider == "gmail" || util::iends(acc_.host, "gmail.com") || util::iends(acc_.host, "googlemail.com");
+    }
+
+    void connect() {
+        conn_.connect(acc_);
+        std::string greet = conn_.readline();
+        if (greet.rfind("* OK", 0) != 0 && greet.rfind("* PREAUTH", 0) != 0) throw std::runtime_error("risposta inattesa dal server: " + greet);
+        if (acc_.auth_type == "oauth2_ms") {
+            std::string token = access_token();
+            std::string sasl = util::b64_encode("user=" + acc_.username + "\x01" + "auth=Bearer " + token + "\x01\x01");
+            auto r = command("AUTHENTICATE XOAUTH2", {}, &sasl);
+            if (!r.ok) throw std::runtime_error("accesso OAuth2 rifiutato: " + r.status);
+        } else {
+            auto r = command("LOGIN " + astring(acc_.username) + " " + astring(acc_.password));
+            if (!r.ok) throw std::runtime_error("accesso rifiutato: " + r.status);
+        }
+        auto c = command("CAPABILITY");
+        for (auto& u : c.untagged)
+            if (u.text.rfind("* CAPABILITY", 0) == 0)
+                for (auto& x : util::split(u.text.substr(12), ' ')) if (!x.empty()) caps_.insert(util::lower(x));
+    }
+
+    bool has_cap(const std::string& c) const { return caps_.count(util::lower(c)) > 0; }
+
+    // SELECT in lettura/scrittura
+    int64_t select_rw(const std::string& raw) {
+        auto r = command("SELECT " + quote(raw));
+        if (!r.ok) throw std::runtime_error("selezione di " + raw + " fallita: " + r.status);
+        selected_ = true;
+        int64_t uv = 0;
+        for (auto& u : r.untagged) {
+            size_t p = u.text.find("[UIDVALIDITY ");
+            if (p != std::string::npos) uv = atoll(u.text.c_str() + p + 13);
+        }
+        return uv;
+    }
+
+    // comando che deve riuscire
+    void must(const std::string& cmd) {
+        auto r = command(cmd);
+        if (!r.ok) throw std::runtime_error(cmd.substr(0, cmd.find(' ', 4)) + " fallita: " + r.status);
+    }
+
+    void expunge_uids(const std::string& uidset) {
+        must("UID STORE " + uidset + " +FLAGS.SILENT (\\Deleted)");
+        if (has_cap("UIDPLUS")) must("UID EXPUNGE " + uidset);
+        else must("EXPUNGE");
+    }
+
+    ~Client() {
+        try { if (selected_) command("CLOSE"); command("LOGOUT"); } catch (...) {}
+    }
+
+    std::vector<Folder> folders() {
+        auto r = command("LIST \"\" \"*\"");
+        if (!r.ok) throw std::runtime_error("LIST fallita: " + r.status);
+        std::vector<Folder> out;
+        for (auto& u : r.untagged) {
+            if (u.text.rfind("* LIST ", 0) != 0) continue;
+            Parser p(u, 7);
+            Tok flags = p.next(), delim = p.next(), name = p.next();
+            Folder f;
+            for (auto& x : flags.list) f.flags.insert(util::lower(x.s));
+            f.delim = delim.t == Tok::Nil ? "/" : delim.s;
+            if (f.delim.empty()) f.delim = "/";
+            f.raw = name.s;
+            f.name = util::valid_utf8(f.raw) && f.raw.find('&') == std::string::npos ? f.raw : utf7_decode(f.raw);
+            out.push_back(f);
+        }
+        return out;
+    }
+
+    int64_t select(const std::string& raw) {
+        auto r = command("EXAMINE " + quote(raw));
+        if (!r.ok) throw std::runtime_error("selezione di " + raw + " fallita: " + r.status);
+        selected_ = true;
+        int64_t uv = 0;
+        for (auto& u : r.untagged) {
+            size_t p = u.text.find("[UIDVALIDITY ");
+            if (p != std::string::npos) uv = atoll(u.text.c_str() + p + 13);
+        }
+        return uv;
+    }
+
+    std::vector<int64_t> uid_search(const std::string& criteria) {
+        auto r = command("UID SEARCH " + criteria);
+        if (!r.ok) throw std::runtime_error("SEARCH fallita: " + r.status);
+        std::vector<int64_t> out;
+        for (auto& u : r.untagged) {
+            if (u.text.rfind("* SEARCH", 0) != 0) continue;
+            for (auto& x : util::split(u.text.substr(8), ' ')) if (!x.empty()) out.push_back(atoll(x.c_str()));
+        }
+        return out;
+    }
+
+    std::vector<FetchItem> fetch(const std::vector<int64_t>& uids, const std::string& items) {
+        std::vector<FetchItem> out;
+        if (uids.empty()) return out;
+        std::string set;
+        for (size_t i = 0; i < uids.size(); i++) { if (i) set += ','; set += std::to_string(uids[i]); }
+        auto r = command("UID FETCH " + set + " " + items);
+        if (!r.ok) throw std::runtime_error("FETCH fallita: " + r.status);
+        for (auto& u : r.untagged) {
+            size_t p = u.text.find(" FETCH (");
+            if (u.text.rfind("* ", 0) != 0 || p == std::string::npos) continue;
+            Parser ps(u, p + 7);
+            Tok lst = ps.next();
+            FetchItem it;
+            for (size_t k = 0; k + 1 < lst.list.size(); k += 2) {
+                std::string key = util::lower(lst.list[k].s);
+                const Tok& v = lst.list[k + 1];
+                if (key == "uid") it.uid = atoll(v.s.c_str());
+                else if (key == "flags") for (auto& x : v.list) it.flags.push_back(x.s);
+                else if (key == "x-gm-labels") for (auto& x : v.list) it.labels.push_back(utf7_decode(x.s));
+                else if (key == "x-gm-msgid") it.gm_msgid = atoll(v.s.c_str());
+                else if (key == "internaldate") { int64_t d; if (parse_internaldate(v.s, d)) it.internal_date = d; }
+                else if (key.rfind("body[", 0) == 0 || key == "rfc822") { it.body = v.s; it.has_body = v.t != Tok::Nil; }
+            }
+            if (it.uid) out.push_back(std::move(it));
+        }
+        return out;
+    }
+
+    bool is_gmail() const { return is_gmail_; }
+
+private:
+    Account acc_;
+    Conn conn_;
+    int tag_ = 0;
+    bool is_gmail_ = false, selected_ = false;
+    std::set<std::string> caps_;
+
+    struct Result {
+        bool ok = false;
+        std::string status;
+        std::vector<Resp> untagged;
+    };
+
+    std::string astring(const std::string& s) {
+        for (unsigned char c : s) if (c >= 0x80 || c < 0x20) return "\x02" + s + "\x03";  // letterale (gestito in command)
+        return quote(s);
+    }
+
+    Resp read_resp() {
+        Resp r;
+        while (true) {
+            std::string line = conn_.readline();
+            // letterale {n} alla fine della riga
+            if (!line.empty() && line.back() == '}') {
+                size_t b = line.rfind('{');
+                if (b != std::string::npos) {
+                    size_t n = (size_t)atoll(line.c_str() + b + 1);
+                    r.text += line.substr(0, b) + "\x01" + std::to_string(r.lits.size()) + "\x01";
+                    r.lits.push_back(conn_.readn(n));
+                    continue;
+                }
+            }
+            r.text += line;
+            return r;
+        }
+    }
+
+    // Esegue un comando. Gli argomenti marcati \x02 sono inviati come letterali; sasl: risposta a "+ "
+    Result command(const std::string& cmd, const std::vector<std::string>& = {}, const std::string* sasl = nullptr) {
+        std::string tag = "A" + std::to_string(++tag_);
+        // spezza sui letterali
+        std::vector<std::string> pieces;
+        std::string cur = tag + " ";
+        size_t i = 0;
+        while (i < cmd.size()) {
+            if (cmd[i] == '\x02') {
+                size_t e = cmd.find('\x03', i);
+                std::string lit = cmd.substr(i + 1, e == std::string::npos ? std::string::npos : e - i - 1);
+                cur += "{" + std::to_string(lit.size()) + "}\r\n";
+                pieces.push_back(cur);
+                cur = lit;
+                i = e == std::string::npos ? cmd.size() : e + 1;
+                continue;
+            }
+            cur += cmd[i++];
+        }
+        if (sasl) {
+            cur += "\r\n";
+            conn_.send(cur);
+        } else {
+            for (auto& p : pieces) {
+                conn_.send(p);
+                std::string cont = conn_.readline();
+                if (cont.rfind("+", 0) != 0) throw std::runtime_error("il server ha rifiutato il comando: " + cont);
+            }
+            conn_.send(cur + "\r\n");
+        }
+        Result res;
+        while (true) {
+            Resp r = read_resp();
+            if (r.text.rfind("+", 0) == 0) {
+                conn_.send(sasl ? *sasl + "\r\n" : std::string("\r\n"));
+                sasl = nullptr;
+                continue;
+            }
+            if (r.text.rfind(tag + " ", 0) == 0) {
+                std::string st = r.text.substr(tag.size() + 1);
+                res.ok = st.rfind("OK", 0) == 0;
+                res.status = st;
+                return res;
+            }
+            res.untagged.push_back(std::move(r));
+        }
+    }
+
+    std::string access_token();
+};
+
+bool excluded(const Account& a, const Folder& f) {
+    if (f.flags.count("\\noselect") || f.flags.count("\\nonexistent")) return true;
+    std::vector<std::string> ex;
+    for (auto& x : util::split(a.folders_exclude, ',')) if (!util::trim(x).empty()) ex.push_back(util::trim(x));
+    for (auto& x : settings.imap_exclude_folders) ex.push_back(x);
+    for (auto& e : ex) {
+        if (e[0] == '\\' && f.flags.count(util::lower(e))) return true;
+        if (util::iequals(e, f.name)) return true;
+    }
+    return false;
+}
+
+const Folder* all_mail(const std::vector<Folder>& fs) {
+    for (auto& f : fs) if (f.flags.count("\\all")) return &f;
+    for (auto& f : fs) {
+        std::string l = util::lower(f.name);
+        if (l == "[gmail]/all mail" || l == "[gmail]/tutti i messaggi" || l == "[google mail]/all mail") return &f;
+    }
+    return nullptr;
+}
+
+const std::map<std::string, std::string> GMAIL_LABELS = {{"\\inbox", "INBOX"}, {"\\sent", "Inviata"}, {"\\draft", "Bozze"},
+    {"\\important", "Importanti"}, {"\\starred", "Speciali"}, {"\\trash", "Cestino"}, {"\\spam", "Spam"}};
+
+// ---------------------------------------------------------------- HTTP (OAuth)
+size_t write_cb(char* p, size_t s, size_t n, void* ud) {
+    ((std::string*)ud)->append(p, s * n);
+    return s * n;
+}
+
+json http_post_form(const std::string& url, const std::string& body) {
+    CURL* c = curl_easy_init();
+    std::string out;
+    curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(c, CURLOPT_POSTFIELDS, body.c_str());
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, write_cb);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, &out);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 60L);
+    curl_easy_setopt(c, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_REVOKE_BEST_EFFORT);
+    CURLcode r = curl_easy_perform(c);
+    curl_easy_cleanup(c);
+    if (r != CURLE_OK) throw std::runtime_error(std::string("richiesta a Microsoft fallita: ") + curl_easy_strerror(r));
+    json j = json::parse(out, nullptr, false);
+    if (j.is_discarded()) throw std::runtime_error("risposta non valida da Microsoft");
+    return j;
+}
+
+const char* MS_SCOPE = "https://outlook.office.com/IMAP.AccessAsUser.All offline_access";
+
+std::string Client::access_token() {
+    json tok = acc_.oauth;
+    if (!tok.is_object() || !tok.contains("access_token"))
+        throw std::runtime_error("account non autorizzato: esegui l'accesso Microsoft dalla pagina Account IMAP");
+    if (tok.value("expires_at", int64_t(0)) < util::now() + 60) {
+        if (settings.ms_client_id.empty()) throw std::runtime_error("client_id Microsoft non configurato nel file .ini");
+        json r = http_post_form("https://login.microsoftonline.com/" + settings.ms_tenant + "/oauth2/v2.0/token",
+                                "client_id=" + util::url_encode(settings.ms_client_id) + "&grant_type=refresh_token&refresh_token=" +
+                                    util::url_encode(tok.value("refresh_token", "")) + "&scope=" + util::url_encode(MS_SCOPE));
+        if (!r.contains("access_token")) throw std::runtime_error("rinnovo del token Microsoft fallito: " + r.value("error_description", r.dump()));
+        if (!r.contains("refresh_token")) r["refresh_token"] = tok.value("refresh_token", "");
+        r["expires_at"] = util::now() + r.value("expires_in", 3600);
+        tok = r;
+        db::run("UPDATE accounts SET oauth_enc=? WHERE id=?", util::dpapi_protect(tok.dump()), acc_.id);
+        acc_.oauth = tok;
+    }
+    return tok["access_token"].get<std::string>();
+}
+
+}  // namespace
+
+Account load_account(int64_t id) {
+    auto s = db::q("SELECT id, name, provider, host, port, use_ssl, tls_verify, username, auth_type, secret_enc, oauth_enc, "
+                   "folders_exclude FROM accounts WHERE id=?", id);
+    if (!s.step()) throw std::runtime_error("account " + std::to_string(id) + " inesistente");
+    Account a;
+    a.id = s.i64(0); a.name = s.str(1); a.provider = s.str(2); a.host = s.str(3); a.port = (int)s.i64(4);
+    a.use_ssl = s.i64(5); a.tls_verify = s.i64(6); a.username = s.str(7); a.auth_type = s.str(8);
+    if (!s.null(9)) a.password = util::dpapi_unprotect(s.str(9));
+    if (!s.null(10)) a.oauth = json::parse(util::dpapi_unprotect(s.str(10)), nullptr, false);
+    a.folders_exclude = s.str(11);
+    return a;
+}
+
+std::vector<std::string> test_account(const Account& a) {
+    Client c(a);
+    c.connect();
+    std::vector<std::string> out;
+    for (auto& f : c.folders()) out.push_back(f.name);
+    return out;
+}
+
+std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
+    Account acc = load_account(ctx.params.at("account_id").get<int64_t>());
+    std::optional<int64_t> dt_from, dt_to;
+    int64_t t;
+    if (ctx.params.contains("date_from") && ctx.params["date_from"].is_string() && util::parse_iso(ctx.params["date_from"].get<std::string>(), t)) dt_from = t;
+    if (ctx.params.contains("date_to") && ctx.params["date_to"].is_string() && util::parse_iso(ctx.params["date_to"].get<std::string>(), t)) dt_to = t + 59;
+    if (dt_from && dt_to && *dt_from > *dt_to) throw std::runtime_error("la data iniziale è successiva a quella finale");
+    bool ranged = dt_from || dt_to;
+    if (ranged)
+        ctx.log("intervallo (data di ricezione sul server): " + (dt_from ? util::fmt_local(*dt_from) : std::string("inizio")) + " → " +
+                (dt_to ? util::fmt_local(*dt_to) : std::string("oggi")));
+    int64_t n_new = 0, n_dup = 0, n_err = 0, processed = 0;
+    try {
+        Client cl(acc);
+        cl.connect();
+        auto folders = cl.folders();
+        std::vector<Folder> targets;
+        if (cl.is_gmail()) {
+            if (auto am = all_mail(folders)) {
+                targets.push_back(*am);
+                ctx.log("Gmail: sincronizzo solo '" + am->name + "' (le etichette diventano cartelle)");
+            }
+        }
+        if (targets.empty())
+            for (auto& f : folders) if (!excluded(acc, f)) targets.push_back(f);
+
+        std::string crit = "ALL";
+        if (ranged) {
+            crit.clear();
+            if (dt_from) crit += "SINCE " + imap_date(*dt_from - 86400);
+            if (dt_to) crit += std::string(crit.empty() ? "" : " ") + "BEFORE " + imap_date(*dt_to + 2 * 86400);
+        }
+        struct Plan { Folder f; int64_t uv; std::vector<int64_t> uids; };
+        std::vector<Plan> plan;
+        int64_t total = 0;
+        for (auto& f : targets) {
+            ctx.check_cancel();
+            int64_t uv = cl.select(f.raw);
+            auto server = cl.uid_search(crit);
+            std::set<int64_t> known;
+            {
+                auto s = db::q("SELECT uid FROM email_locations WHERE account_id=? AND folder=? AND uidvalidity=? AND uid IS NOT NULL",
+                               acc.id, f.raw, uv);
+                while (s.step()) known.insert(s.i64(0));
+            }
+            std::vector<int64_t> uids;
+            for (auto u : server) if (!known.count(u)) uids.push_back(u);
+            std::sort(uids.begin(), uids.end());
+            if (ranged && !uids.empty()) {
+                std::vector<int64_t> keep;
+                for (size_t i = 0; i < uids.size(); i += 500) {
+                    std::vector<int64_t> chunk(uids.begin() + i, uids.begin() + std::min(uids.size(), i + 500));
+                    for (auto& it : cl.fetch(chunk, "(UID INTERNALDATE)"))
+                        if (it.internal_date && (!dt_from || *it.internal_date >= *dt_from) && (!dt_to || *it.internal_date <= *dt_to))
+                            keep.push_back(it.uid);
+                }
+                std::sort(keep.begin(), keep.end());
+                uids = keep;
+            }
+            total += (int64_t)uids.size();
+            plan.push_back({f, uv, uids});
+        }
+        ctx.update(0, total, std::to_string(total) + " messaggi da scaricare", true);
+        std::string items = std::string("(UID FLAGS INTERNALDATE BODY.PEEK[]") + (cl.is_gmail() ? " X-GM-LABELS)" : ")");
+        for (auto& p : plan) {
+            cl.select(p.f.raw);
+            ctx.log("cartella " + p.f.name + ": " + std::to_string(p.uids.size()) + " nuovi");
+            for (size_t i = 0; i < p.uids.size(); i += 25) {
+                ctx.check_cancel();
+                std::vector<int64_t> chunk(p.uids.begin() + i, p.uids.begin() + std::min(p.uids.size(), i + 25));
+                auto fetched = cl.fetch(chunk, items);
+                db::Tx tx;
+                for (auto& it : fetched) {
+                    if (!it.has_body) continue;
+                    std::vector<std::string> vfs;
+                    if (cl.is_gmail() && !it.labels.empty()) {
+                        for (auto& l : it.labels) {
+                            auto m = GMAIL_LABELS.find(util::lower(l));
+                            vfs.push_back(acc.name + "/" + (m == GMAIL_LABELS.end() ? l : m->second));
+                        }
+                    } else if (cl.is_gmail()) {
+                        vfs.push_back(acc.name + "/Archivio");
+                    } else {
+                        vfs.push_back(acc.name + "/" + util::replace_all(p.f.name, p.f.delim, "/"));
+                    }
+                    std::vector<store::Location> locs;
+                    for (auto& v : vfs) {
+                        store::Location l;
+                        l.vfolder = v;
+                        l.source_type = "imap";
+                        l.account_id = acc.id;
+                        l.folder = p.f.raw;
+                        l.uidvalidity = p.uv;
+                        l.uid = it.uid;
+                        l.internal_date = it.internal_date;
+                        locs.push_back(l);
+                    }
+                    bool seen = std::find(it.flags.begin(), it.flags.end(), "\\Seen") != it.flags.end();
+                    bool flagged = std::find(it.flags.begin(), it.flags.end(), "\\Flagged") != it.flags.end();
+                    try {
+                        db::exec("SAVEPOINT msg");
+                        auto r = store::store_message(it.body, locs, it.internal_date, seen, flagged);
+                        db::exec("RELEASE msg");
+                        (r.is_new ? n_new : n_dup)++;
+                    } catch (const std::exception& e) {
+                        try { db::exec("ROLLBACK TO msg; RELEASE msg"); } catch (...) {}
+                        n_err++;
+                        ctx.log("ERRORE uid " + std::to_string(it.uid) + " in " + p.f.name + ": " + e.what());
+                    }
+                }
+                db::run("INSERT INTO account_folders(account_id, name, uidvalidity, last_uid) VALUES (?,?,?,?) "
+                        "ON CONFLICT(account_id, name) DO UPDATE SET uidvalidity=excluded.uidvalidity, "
+                        "last_uid=max(CASE WHEN account_folders.uidvalidity=excluded.uidvalidity THEN account_folders.last_uid ELSE 0 END, excluded.last_uid)",
+                        acc.id, p.f.raw, p.uv, chunk.back());
+                tx.commit();
+                processed += (int64_t)chunk.size();
+                ctx.update(processed, {}, "nuove " + std::to_string(n_new) + ", già presenti " + std::to_string(n_dup) + ", errori " + std::to_string(n_err));
+            }
+        }
+        db::run("UPDATE accounts SET last_sync_at=?, last_error=NULL WHERE id=?", util::now(), acc.id);
+    } catch (const jobs::Cancelled&) {
+        throw;
+    } catch (const std::exception& e) {
+        db::run("UPDATE accounts SET last_error=? WHERE id=?", util::truncate_utf8(e.what(), 1000), acc.id);
+        throw;
+    }
+    std::string msg = "nuove " + std::to_string(n_new) + ", già presenti " + std::to_string(n_dup) + ", errori " + std::to_string(n_err);
+    return {{{"new", n_new}, {"duplicates", n_dup}, {"errors", n_err}}, msg};
+}
+
+// ---------------------------------------------------------------- OAuth2 Microsoft (device code)
+json ms_device_start(int64_t account_id) {
+    (void)account_id;
+    if (settings.ms_client_id.empty()) throw std::runtime_error("imposta client_id nella sezione [microsoft] del file MailArchiver.ini");
+    json r = http_post_form("https://login.microsoftonline.com/" + settings.ms_tenant + "/oauth2/v2.0/devicecode",
+                            "client_id=" + util::url_encode(settings.ms_client_id) + "&scope=" + util::url_encode(MS_SCOPE));
+    if (!r.contains("device_code")) throw std::runtime_error(r.value("error_description", r.dump()));
+    return r;
+}
+
+json ms_device_poll(int64_t account_id, const std::string& device_code) {
+    json r = http_post_form("https://login.microsoftonline.com/" + settings.ms_tenant + "/oauth2/v2.0/token",
+                            "grant_type=urn:ietf:params:oauth:grant-type:device_code&client_id=" + util::url_encode(settings.ms_client_id) +
+                                "&device_code=" + util::url_encode(device_code));
+    if (r.contains("access_token")) {
+        r["expires_at"] = util::now() + r.value("expires_in", 3600);
+        db::run("UPDATE accounts SET oauth_enc=?, auth_type='oauth2_ms' WHERE id=?", util::dpapi_protect(r.dump()), account_id);
+        return {{"status", "ok"}};
+    }
+    std::string err = r.value("error", "");
+    if (err == "authorization_pending" || err == "slow_down") return {{"status", "pending"}};
+    return {{"status", "error"}, {"error", r.value("error_description", err)}};
+}
+
+// ---------------------------------------------------------------- cancellazione dal server delle email archiviate
+namespace {
+
+const Folder* trash_folder(const std::vector<Folder>& fs) {
+    static const std::set<std::string> names = {"trash", "deleted items", "deleted messages", "posta eliminata", "cestino",
+                                                "elementi eliminati", "[gmail]/trash", "[gmail]/cestino"};
+    for (auto& f : fs) if (f.flags.count("\\trash")) return &f;
+    for (auto& f : fs) {
+        std::string l = util::lower(f.name);
+        std::string last = l.substr(l.rfind(f.delim.empty() ? "/" : f.delim) == std::string::npos ? 0 : l.rfind(f.delim) + f.delim.size());
+        if (names.count(l) || names.count(last)) return &f;
+    }
+    return nullptr;
+}
+
+std::string uidset(const std::vector<int64_t>& v, size_t a, size_t b) {
+    std::string s;
+    for (size_t i = a; i < b && i < v.size(); i++) { if (i > a) s += ','; s += std::to_string(v[i]); }
+    return s;
+}
+
+struct Target { int64_t id; std::string msgid, sha; bool purged; };
+
+}  // namespace
+
+std::pair<json, std::string> delete_job(jobs::Ctx& ctx) {
+    json p = ctx.params;
+    bool dry = p.value("dry_run", true);
+    std::string mode = p.value("mode", "trash");
+    bool delete_local = p.value("delete_local", false);
+    Account acc = load_account(p.at("account_id").get<int64_t>());
+    std::string df = p.contains("date_from") && p["date_from"].is_string() ? p["date_from"].get<std::string>() : "";
+    std::string dt = p.contains("date_to") && p["date_to"].is_string() ? p["date_to"].get<std::string>() : "";
+    std::vector<int64_t> ids;
+    if ((p.contains("email_ids") && p["email_ids"].is_array() && !p["email_ids"].empty()) || (p.contains("search") && p["search"].is_object()))
+        ids = search::resolve_target_ids(p);
+    else if (!df.empty() || !dt.empty()) {
+        json crit = {{"date_from", df}, {"date_to", dt}};
+        auto a = search::resolve_ids(crit);
+        crit["trash"] = true;
+        auto b = search::resolve_ids(crit);
+        ids = a;
+        ids.insert(ids.end(), b.begin(), b.end());
+    } else throw std::runtime_error("nessun criterio di selezione");
+    std::vector<Target> targets;
+    {
+        auto s = db::q("SELECT id, coalesce(msgid_norm,''), raw_sha256, purged_at IS NOT NULL FROM emails WHERE id=?");
+        for (int64_t id : ids) {
+            s.reset();
+            s.args(id);
+            if (s.step()) targets.push_back({s.i64(0), s.str(1), s.str(2), s.i64(3) != 0});
+        }
+    }
+    ctx.log(std::to_string(targets.size()) + " email archiviate selezionate (modalità " + (dry ? std::string("SIMULAZIONE") : mode) + ")");
+    if (targets.empty()) return {{{"matched", 0}, {"folders", json::object()}}, "nessuna email selezionata"};
+    int64_t purged = 0;
+    for (auto& t : targets) purged += t.purged;
+    if (purged) ctx.log(std::to_string(purged) + " email sono nel cestino locale (solo dati): vengono riconosciute tramite Message-ID/hash e cancellate anche dal server");
+    // sicurezza: si cancella solo ciò che è ricostruibile integralmente dall'archivio
+    if (!dry) {
+        std::vector<Target> ok;
+        for (size_t i = 0; i < targets.size(); i++) {
+            if (targets[i].purged || store::verify_email(targets[i].id)) ok.push_back(targets[i]);
+            else ctx.log("email " + std::to_string(targets[i].id) + " NON verificata: esclusa dalla cancellazione");
+            if (i % 200 == 0) ctx.update({}, {}, "verifica integrità archivio " + std::to_string(i) + "/" + std::to_string(targets.size()));
+        }
+        targets = ok;
+    }
+    std::map<std::string, int64_t> by_msgid, by_sha;
+    for (auto& t : targets) {
+        if (!t.msgid.empty()) by_msgid.emplace(t.msgid, t.id);
+        else by_sha[t.sha] = t.id;
+    }
+    struct Known { int64_t email_id; std::string folder; int64_t uv, uid; };
+    std::vector<Known> known;
+    {
+        auto s = db::q("SELECT email_id, folder, coalesce(uidvalidity,0), uid FROM email_locations WHERE account_id=? AND email_id=? "
+                       "AND uid IS NOT NULL AND remote_deleted_at IS NULL");
+        for (auto& t : targets) {
+            s.reset();
+            s.args(acc.id, t.id);
+            while (s.step()) known.push_back({s.i64(0), s.str(1), s.i64(2), s.i64(3)});
+        }
+    }
+    json result = {{"folders", json::object()}, {"matched", 0}, {"deleted", 0}, {"dry_run", dry}, {"mode", mode},
+                   {"delete_local", delete_local}, {"purged_selected", purged}};
+    std::set<int64_t> matched_emails;
+    int64_t matched_total = 0, deleted_total = 0;
+    {
+        Client cl(acc);
+        cl.connect();
+        auto folders = cl.folders();
+        const Folder* trash = trash_folder(folders);
+        std::vector<Folder> scan;
+        const Folder* am = cl.is_gmail() ? all_mail(folders) : nullptr;
+        if (am) scan.push_back(*am);
+        else
+            for (auto& f : folders)
+                if (!f.flags.count("\\noselect") && !f.flags.count("\\nonexistent") && !(mode == "trash" && trash && f.raw == trash->raw))
+                    scan.push_back(f);
+        if (!dry && (mode == "trash" || cl.is_gmail()) && !trash)
+            throw std::runtime_error("cartella Cestino non trovata sul server: usa la modalità 'definitiva'");
+        ctx.update(0, int64_t(scan.size()), {}, true);
+        for (size_t fi = 0; fi < scan.size(); fi++) {
+            ctx.check_cancel();
+            const Folder& f = scan[fi];
+            int64_t uv = cl.select(f.raw);
+            std::set<int64_t> cand;
+            if (!df.empty() || !dt.empty()) {
+                std::string recv, sent;
+                int64_t t0;
+                if (!df.empty() && util::parse_iso(df, t0)) {
+                    recv += "SINCE " + imap_date(t0 - 2 * 86400);
+                    sent += "SENTSINCE " + imap_date(t0 - 2 * 86400);
+                }
+                if (!dt.empty() && util::parse_iso(dt, t0)) {
+                    recv += std::string(recv.empty() ? "" : " ") + "BEFORE " + imap_date(t0 + 3 * 86400);
+                    sent += std::string(sent.empty() ? "" : " ") + "SENTBEFORE " + imap_date(t0 + 3 * 86400);
+                }
+                for (auto u : cl.uid_search(recv.empty() ? "ALL" : recv)) cand.insert(u);
+                try {
+                    for (auto u : cl.uid_search(sent.empty() ? "ALL" : sent)) cand.insert(u);
+                } catch (const std::exception& e) {
+                    ctx.log(std::string("SENTSINCE non supportato dal server (") + e.what() + "): uso solo la data di ricezione");
+                }
+            } else if (by_msgid.size() > 150 || !by_sha.empty()) {
+                for (auto u : cl.uid_search("ALL")) cand.insert(u);
+            } else {
+                for (auto& [mid, _] : by_msgid) {
+                    std::string q = util::replace_all(mid, "\"", "");
+                    auto r = cl.is_gmail() ? cl.uid_search("X-GM-RAW " + quote("rfc822msgid:" + q))
+                                           : cl.uid_search("HEADER Message-ID " + quote(q));
+                    cand.insert(r.begin(), r.end());
+                }
+            }
+            for (auto& k : known) if (k.folder == f.raw && k.uv == uv) cand.insert(k.uid);
+            if (cand.empty()) { ctx.update(int64_t(fi + 1)); continue; }
+            struct Match { int64_t uid, email_id, gm; };
+            std::vector<Match> matches;
+            std::vector<int64_t> cl_uids(cand.begin(), cand.end());
+            std::string items = std::string("(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]") + (cl.is_gmail() ? " X-GM-MSGID)" : ")");
+            for (size_t i = 0; i < cl_uids.size(); i += 500) {
+                std::vector<int64_t> chunk(cl_uids.begin() + i, cl_uids.begin() + std::min(cl_uids.size(), i + 500));
+                for (auto& it : cl.fetch(chunk, items)) {
+                    std::string mid;
+                    auto hs = mime::parse_headers(it.body);
+                    for (auto& h : hs) if (util::iequals(h.name, "Message-ID")) { mid = mime::normalize_msgid(&h.value); break; }
+                    if (!mid.empty()) {
+                        auto m = by_msgid.find(mid);
+                        if (m != by_msgid.end()) matches.push_back({it.uid, m->second, it.gm_msgid});
+                    } else if (!by_sha.empty()) {
+                        auto full = cl.fetch({it.uid}, "(UID BODY.PEEK[])");
+                        if (!full.empty() && full[0].has_body) {
+                            auto m = by_sha.find(util::sha256_hex(full[0].body));
+                            if (m != by_sha.end()) matches.push_back({it.uid, m->second, it.gm_msgid});
+                        }
+                    }
+                }
+            }
+            if (matches.empty()) { ctx.update(int64_t(fi + 1)); continue; }
+            result["folders"][f.name] = matches.size();
+            matched_total += int64_t(matches.size());
+            for (auto& m : matches) matched_emails.insert(m.email_id);
+            ctx.log(f.name + ": " + std::to_string(matches.size()) + " messaggi corrispondenti all'archivio");
+            if (!dry) {
+                cl.select_rw(f.raw);
+                std::vector<int64_t> uids;
+                for (auto& m : matches) uids.push_back(m.uid);
+                size_t done = 0;
+                for (size_t i = 0; i < uids.size(); i += 200) {
+                    std::string set = uidset(uids, i, i + 200);
+                    if (mode == "trash" || cl.is_gmail()) {
+                        if (cl.has_cap("MOVE")) cl.must("UID MOVE " + set + " " + quote(trash->raw));
+                        else {
+                            cl.must("UID COPY " + set + " " + quote(trash->raw));
+                            cl.expunge_uids(set);
+                        }
+                    } else {
+                        cl.expunge_uids(set);
+                    }
+                    done += std::min<size_t>(200, uids.size() - i);
+                    ctx.log(f.name + ": rimossi " + std::to_string(done) + "/" + std::to_string(uids.size()));
+                }
+                if (cl.is_gmail() && mode == "permanent" && trash) {
+                    cl.select_rw(trash->raw);
+                    std::vector<int64_t> tuids;
+                    for (auto& m : matches)
+                        if (m.gm) for (auto u : cl.uid_search("X-GM-MSGID " + std::to_string(m.gm))) tuids.push_back(u);
+                    for (size_t i = 0; i < tuids.size(); i += 200) cl.expunge_uids(uidset(tuids, i, i + 200));
+                    ctx.log("Gmail: svuotati " + std::to_string(tuids.size()) + " messaggi dal Cestino");
+                }
+                deleted_total += int64_t(done);
+                db::Tx tx;
+                auto up = db::q("UPDATE email_locations SET remote_deleted_at=? WHERE account_id=? AND folder=? AND uid=?");
+                for (auto u : uids) { up.reset(); up.args(util::now(), acc.id, f.raw, u).exec(); }
+                tx.commit();
+            }
+            ctx.update(int64_t(fi + 1));
+        }
+    }
+    result["matched"] = matched_total;
+    result["deleted"] = deleted_total;
+    int64_t found = int64_t(matched_emails.size());
+    int64_t not_found = int64_t(targets.size()) - found;
+    result["emails_found"] = found;
+    result["emails_not_found"] = not_found;
+    int64_t local_deleted = 0;
+    if (delete_local && !dry && found) {
+        std::vector<int64_t> v(matched_emails.begin(), matched_emails.end());
+        db::Tx tx;
+        local_deleted = archive::delete_emails(v).first;
+        tx.commit();
+        result["local_deleted"] = local_deleted;
+        ctx.log("eliminate definitivamente anche dall'archivio locale: " + std::to_string(local_deleted) + " email");
+    }
+    std::string msg = std::string(dry ? "Simulazione: " : "") + std::to_string(matched_total) + " messaggi sul server corrispondono a " +
+                      std::to_string(found) + " email archiviate; " + std::to_string(not_found) + " non trovate sul server";
+    if (!dry) {
+        msg += "; cancellati " + std::to_string(deleted_total);
+        if (delete_local) msg += "; eliminate dall'archivio locale " + std::to_string(local_deleted) + " (le non trovate sul server restano)";
+    } else if (delete_local) {
+        msg += "; con la conferma verranno eliminate per sempre anche dall'archivio locale " + std::to_string(found) + " email";
+    }
+    if (purged) msg += "; " + std::to_string(purged) + " della selezione sono nel cestino locale";
+    return {result, msg};
+}
+
+}  // namespace imap

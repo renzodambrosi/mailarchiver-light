@@ -1,0 +1,343 @@
+#include "archive.h"
+
+#include <cstdio>
+#include <set>
+
+#include "config.h"
+#include "db.h"
+#include "mime.h"
+#include "miniz.h"
+#include "search.h"
+#include "store.h"
+#include "util.h"
+
+namespace archive {
+
+namespace {
+
+const size_t BATCH = 200;
+
+std::string id_list(const std::vector<int64_t>& ids) {
+    std::string s;
+    for (size_t i = 0; i < ids.size(); i++) { if (i) s += ','; s += std::to_string(ids[i]); }
+    return s;
+}
+
+std::set<std::string> blob_refs(const std::string& in) {
+    std::set<std::string> out;
+    auto s = db::q("SELECT sha256 FROM email_blobs WHERE email_id IN (" + in + ")");
+    while (s.step()) out.insert(s.str(0));
+    return out;
+}
+
+int64_t gc_blobs(const std::set<std::string>& shas) {
+    int64_t freed = 0;
+    auto chk = db::q("SELECT size FROM blobs WHERE sha256=? AND NOT EXISTS (SELECT 1 FROM email_blobs WHERE sha256=?)");
+    auto del = db::q("DELETE FROM blobs WHERE sha256=?");
+    for (auto& sha : shas) {
+        chk.reset();
+        chk.args(sha, sha);
+        if (!chk.step()) continue;
+        freed += chk.i64(0);
+        chk.reset();
+        del.reset();
+        del.args(sha).exec();
+    }
+    return freed;
+}
+
+std::string ts_name() {
+    time_t t = time(nullptr);
+    struct tm lt;
+    localtime_s(&lt, &t);
+    char b[32];
+    strftime(b, sizeof b, "%Y%m%d-%H%M%S", &lt);
+    return b;
+}
+
+std::string esc_like_prefix(const std::string& v) { return v + "/"; }
+
+}  // namespace
+
+std::string safe_name(const std::string& s, size_t maxlen) {
+    std::string r;
+    for (unsigned char c : s) {
+        if (c < 0x20 || std::string("\\/:*?\"<>|").find(char(c)) != std::string::npos) {
+            if (r.empty() || r.back() != '_') r += '_';
+        } else r += char(c);
+    }
+    r = util::trim(r);
+    while (!r.empty() && (r.back() == '.' || r.back() == ' ')) r.pop_back();
+    while (!r.empty() && (r.front() == '.' || r.front() == ' ')) r.erase(0, 1);
+    r = util::truncate_utf8(r, maxlen);
+    while (!r.empty() && (r.back() == '.' || r.back() == ' ')) r.pop_back();
+    return r.empty() ? "senza oggetto" : r;
+}
+
+std::pair<int64_t, int64_t> purge_emails(const std::vector<int64_t>& ids) {
+    if (ids.empty()) return {0, 0};
+    std::string in = id_list(ids);
+    auto shas = blob_refs(in);
+    std::vector<int64_t> done;
+    {
+        auto s = db::q("SELECT id FROM emails WHERE id IN (" + in + ") AND purged_at IS NULL");
+        while (s.step()) done.push_back(s.i64(0));
+    }
+    for (int64_t id : done) {
+        std::string hdrs;
+        try {
+            std::string raw = store::load_raw(id);
+            size_t p = raw.find("\r\n\r\n");
+            size_t q = raw.find("\n\n");
+            size_t e = std::min(p == std::string::npos ? raw.size() : p + 2, q == std::string::npos ? raw.size() : q + 1);
+            hdrs = raw.substr(0, e);
+        } catch (...) {}
+        auto e = db::row("SELECT subject, from_addr, to_addrs, cc_addrs, bcc_addrs, reply_to, attachments FROM emails WHERE id=?", id);
+        db::run("UPDATE emails SET purged_at=?, purged_headers=?, skel=NULL, segs=NULL WHERE id=?", util::now(),
+                util::deflate(hdrs), id);
+        // indice: restano solo intestazioni e nomi degli allegati
+        db::run("DELETE FROM body_fts WHERE rowid=?", id);
+        std::string hdr_text;
+        for (auto& k : {"subject", "from_addr", "to_addrs", "cc_addrs", "bcc_addrs", "reply_to", "attachments"})
+            hdr_text += e.value(k, std::string()) + "\n";
+        db::run("INSERT INTO body_fts(rowid, hdr, body) VALUES (?,?,'')", id, hdr_text);
+        auto ps = db::q("SELECT id FROM parts WHERE email_id=? AND text_content IS NOT NULL", id);
+        while (ps.step()) db::run("DELETE FROM parts_fts WHERE rowid=?", ps.i64(0));
+        db::run("DELETE FROM parts WHERE email_id=?", id);
+        db::run("DELETE FROM email_blobs WHERE email_id=?", id);
+    }
+    return {int64_t(done.size()), gc_blobs(shas)};
+}
+
+std::pair<int64_t, int64_t> delete_emails(const std::vector<int64_t>& ids) {
+    if (ids.empty()) return {0, 0};
+    std::string in = id_list(ids);
+    auto shas = blob_refs(in);
+    {
+        auto ps = db::q("SELECT id FROM parts WHERE email_id IN (" + in + ") AND text_content IS NOT NULL");
+        while (ps.step()) db::run("DELETE FROM parts_fts WHERE rowid=?", ps.i64(0));
+    }
+    db::run("DELETE FROM body_fts WHERE rowid IN (" + in + ")");
+    db::run("DELETE FROM emails WHERE id IN (" + in + ")");
+    int64_t n = db::changes();
+    return {n, gc_blobs(shas)};
+}
+
+std::pair<json, std::string> archive_delete_job(jobs::Ctx& ctx) {
+    std::string mode = ctx.params.value("mode", "");
+    if (mode != "purge" && mode != "full") throw std::runtime_error("modalità non valida");
+    auto ids = search::resolve_target_ids(ctx.params);
+    ctx.update(0, int64_t(ids.size()), {}, true);
+    int64_t done = 0, freed = 0;
+    for (size_t i = 0; i < ids.size(); i += BATCH) {
+        ctx.check_cancel();
+        std::vector<int64_t> chunk(ids.begin() + i, ids.begin() + std::min(ids.size(), i + BATCH));
+        db::Tx tx;
+        auto [n, b] = mode == "purge" ? purge_emails(chunk) : delete_emails(chunk);
+        tx.commit();
+        done += n;
+        freed += b;
+        ctx.update(int64_t(std::min(ids.size(), i + BATCH)), {}, std::to_string(done) + " email elaborate");
+    }
+    char mb[32];
+    snprintf(mb, sizeof mb, "%.1f", freed / 1048576.0);
+    std::string what = mode == "purge" ? "spostate nel cestino locale (solo dati)" : "eliminate completamente";
+    return {{{"emails", done}, {"freed_bytes", freed}, {"mode", mode}},
+            std::to_string(done) + " email " + what + "; liberati " + mb + " MB di allegati/contenuti"};
+}
+
+std::pair<json, std::string> assign_folder_job(jobs::Ctx& ctx) {
+    std::string folder = store::norm_folder(ctx.params.value("folder", ""));
+    bool exclusive = ctx.params.value("exclusive", false);
+    auto ids = search::resolve_target_ids(ctx.params);
+    ctx.update(0, int64_t(ids.size()), {}, true);
+    db::run("INSERT OR IGNORE INTO folders(path, created_at) VALUES (?,?)", folder, util::now());
+    for (size_t i = 0; i < ids.size(); i += 1000) {
+        ctx.check_cancel();
+        std::vector<int64_t> chunk(ids.begin() + i, ids.begin() + std::min(ids.size(), i + 1000));
+        std::string in = id_list(chunk);
+        db::Tx tx;
+        auto ins = db::q("INSERT OR IGNORE INTO email_locations (email_id, vfolder, source_type, source_path, created_at) "
+                         "VALUES (?,?,'manual','assegnata manualmente',?)");
+        for (int64_t id : chunk) { ins.reset(); ins.args(id, folder, util::now()).exec(); }
+        db::run("UPDATE email_locations SET hidden=0 WHERE email_id IN (" + in + ") AND vfolder=? AND hidden=1", folder);
+        if (exclusive) db::run("UPDATE email_locations SET hidden=1 WHERE email_id IN (" + in + ") AND vfolder<>? AND hidden=0", folder);
+        tx.commit();
+        ctx.update(int64_t(std::min(ids.size(), i + 1000)));
+    }
+    return {{{"emails", ids.size()}, {"folder", folder}, {"exclusive", exclusive}},
+            std::to_string(ids.size()) + " email assegnate a " + folder + (exclusive ? " (tolte dalle altre cartelle)" : "")};
+}
+
+std::pair<json, std::string> move_folder_job(jobs::Ctx& ctx) {
+    std::string src = store::norm_folder(ctx.params.value("src", ""));
+    std::string dst = store::norm_folder(ctx.params.value("dst", ""));
+    if (dst == src || dst.rfind(src + "/", 0) == 0) throw std::runtime_error("non si può spostare una cartella dentro sé stessa");
+    ctx.update(0, 1, "sposto " + src + " in " + dst, true);
+    std::string pre = esc_like_prefix(src);
+    int64_t plen = int64_t(pre.size()), slen = int64_t(src.size());
+    // condizione "è src o una sua sottocartella" su una colonna
+    auto under = [&](const std::string& col) { return "(" + col + " = ?1 OR substr(" + col + ", 1, ?3) = ?2)"; };
+    std::string newpath = "(?4 || substr(s.vfolder, ?5 + 1))";
+    db::Tx tx;
+    db::run("UPDATE email_locations AS t SET hidden = (t.hidden AND s.hidden) FROM email_locations AS s WHERE " + under("s.vfolder") +
+            " AND t.email_id = s.email_id AND t.vfolder = " + newpath +
+            " AND coalesce(t.account_id,0) = coalesce(s.account_id,0) AND coalesce(t.folder,'') = coalesce(s.folder,'')"
+            " AND coalesce(t.uid,0) = coalesce(s.uid,0)", src, pre, plen, dst, slen);
+    db::run("DELETE FROM email_locations AS s WHERE " + under("s.vfolder") +
+            " AND EXISTS (SELECT 1 FROM email_locations t WHERE t.email_id = s.email_id AND t.vfolder = " + newpath +
+            " AND coalesce(t.account_id,0) = coalesce(s.account_id,0) AND coalesce(t.folder,'') = coalesce(s.folder,'')"
+            " AND coalesce(t.uid,0) = coalesce(s.uid,0))", src, pre, plen, dst, slen);
+    db::run("UPDATE email_locations SET vfolder = (?4 || substr(vfolder, ?5 + 1)) WHERE " + under("vfolder"), src, pre, plen, dst, slen);
+    int64_t n = db::changes();
+    db::run("INSERT OR IGNORE INTO folders(path, created_at) SELECT (?4 || substr(path, ?5 + 1)), ?6 FROM folders WHERE " + under("path"),
+            src, pre, plen, dst, slen, util::now());
+    db::run("DELETE FROM folders WHERE " + under("path"), src, pre, plen);
+    db::run("UPDATE folder_moves SET dst = (?4 || substr(dst, ?5 + 1)) WHERE " + under("dst"), src, pre, plen, dst, slen);
+    db::run("INSERT INTO folder_moves(src, dst, created_at) VALUES (?,?,?) ON CONFLICT(src) DO UPDATE SET dst=excluded.dst, "
+            "created_at=excluded.created_at", src, dst, util::now());
+    db::run("DELETE FROM folder_moves WHERE src = dst");
+    tx.commit();
+    ctx.update(1, {}, {}, true);
+    return {{{"src", src}, {"dst", dst}, {"locations", n}},
+            "cartella " + src + " spostata in " + dst + " (" + std::to_string(n) + " collocazioni aggiornate)"};
+}
+
+std::pair<json, std::string> export_selection_job(jobs::Ctx& ctx) {
+    std::string fmt = ctx.params.value("format", "");
+    if (fmt == "tgz") fmt = "zip";
+    if (fmt != "mbox" && fmt != "zip") throw std::runtime_error("formato non valido");
+    std::error_code ec;
+    fs::create_directories(settings.export_dir, ec);
+    auto ids = search::resolve_target_ids(ctx.params);
+    ctx.update(0, int64_t(ids.size()), {}, true);
+    std::string prefix = "selezione";
+    if (ctx.params.value("prefix", "") == "filtro") prefix = "filtro-" + util::replace_all(safe_name(ctx.params.value("filter", ""), 40), " ", "_");
+    std::string name = prefix + "-" + ts_name() + "." + fmt;
+    fs::path final_p = settings.export_dir / util::u8path(name);
+    fs::path tmp = settings.export_dir / util::u8path("." + name + ".part");
+    int64_t n = 0, skipped = 0;
+    FILE* f = _wfopen(tmp.wstring().c_str(), L"wb");
+    if (!f) throw std::runtime_error("impossibile scrivere nella cartella delle esportazioni: " + util::path_u8(settings.export_dir));
+    mz_zip_archive za{};
+    bool zip = fmt == "zip";
+    if (zip && !mz_zip_writer_init_cfile(&za, f, 0)) { fclose(f); throw std::runtime_error("creazione zip fallita"); }
+    std::set<std::string> used;
+    try {
+        for (size_t i = 0; i < ids.size(); i += BATCH) {
+            ctx.check_cancel();
+            for (size_t k = i; k < std::min(ids.size(), i + BATCH); k++) {
+                int64_t id = ids[k];
+                auto m = db::row("SELECT e.date, e.subject, e.from_addr, e.purged_at, (SELECT l.vfolder FROM email_locations l "
+                                 "WHERE l.email_id=e.id AND l.hidden=0 ORDER BY l.id LIMIT 1) AS vfolder FROM emails e WHERE e.id=?", id);
+                if (m.is_null()) continue;
+                if (!m["purged_at"].is_null()) { skipped++; continue; }
+                std::string raw = store::load_raw(id);
+                int64_t d = m["date"].is_null() ? util::now() : m["date"].get<int64_t>();
+                if (!zip) {
+                    std::string sender = "MAILER-DAEMON";
+                    auto addrs = mime::parse_addresses(m.value("from_addr", ""));
+                    if (!addrs.empty() && !addrs[0].second.empty()) sender = util::replace_all(addrs[0].second, " ", "_");
+                    time_t tt = (time_t)d;
+                    struct tm g;
+                    gmtime_s(&g, &tt);
+                    char db_[64];
+                    strftime(db_, sizeof db_, "%a %b %d %H:%M:%S %Y", &g);
+                    std::string out = "From " + sender + " " + db_ + "\n";
+                    // mboxrd: ">" davanti alle righe che iniziano con ">*From "
+                    size_t pos = 0;
+                    while (pos < raw.size()) {
+                        size_t e = raw.find('\n', pos);
+                        size_t end = e == std::string::npos ? raw.size() : e + 1;
+                        size_t j = pos;
+                        while (j < end && raw[j] == '>') j++;
+                        if (raw.compare(j, 5, "From ") == 0) out += '>';
+                        out.append(raw, pos, end - pos);
+                        pos = end;
+                    }
+                    if (raw.empty() || raw.back() != '\n') out += '\n';
+                    out += '\n';
+                    fwrite(out.data(), 1, out.size(), f);
+                } else {
+                    std::string vf = m["vfolder"].is_null() ? "Archivio" : m["vfolder"].get<std::string>();
+                    std::vector<std::string> segs;
+                    for (auto& x : util::split(vf, '/')) segs.push_back(safe_name(x, 60));
+                    std::string base = util::join(segs, "/") + "/" + util::replace_all(util::fmt_local(d), ":", "") + " - " +
+                                       safe_name(m.value("subject", ""));
+                    std::string fn = base + ".eml";
+                    for (int c = 2; used.count(fn); c++) fn = base + " (" + std::to_string(c) + ").eml";
+                    used.insert(fn);
+                    if (!mz_zip_writer_add_mem(&za, fn.c_str(), raw.data(), raw.size(), MZ_DEFAULT_COMPRESSION))
+                        throw std::runtime_error("scrittura zip fallita");
+                }
+                n++;
+            }
+            ctx.update(int64_t(std::min(ids.size(), i + BATCH)), {}, "esportate " + std::to_string(n));
+        }
+        if (zip) {
+            mz_zip_writer_finalize_archive(&za);
+            mz_zip_writer_end(&za);
+        }
+        fclose(f);
+        f = nullptr;
+        fs::rename(tmp, final_p);
+    } catch (...) {
+        if (zip) mz_zip_writer_end(&za);
+        if (f) fclose(f);
+        fs::remove(tmp, ec);
+        throw;
+    }
+    std::string msg = "creato " + name + ": " + std::to_string(n) + " email";
+    if (skipped) msg += " (" + std::to_string(skipped) + " nel cestino locale escluse: non hanno più il contenuto)";
+    return {{{"file", name}, {"emails", n}, {"skipped_purged", skipped}, {"size", int64_t(fs::file_size(final_p, ec))}}, msg};
+}
+
+// Copia completa e coerente del database (si può fare con l'applicazione in uso)
+std::pair<json, std::string> backup_job(jobs::Ctx& ctx) {
+    std::error_code ec;
+    fs::create_directories(settings.export_dir, ec);
+    std::string name = "mailarchive-" + ts_name() + ".sqlite";
+    fs::path p = settings.export_dir / util::u8path(name);
+    ctx.update(0, 1, "copia del database in corso…", true);
+    db::run("VACUUM INTO ?", util::path_u8(p));
+    ctx.update(1, {}, {}, true);
+    int64_t size = int64_t(fs::file_size(p, ec));
+    char mb[32];
+    snprintf(mb, sizeof mb, "%.1f", size / 1048576.0);
+    return {{{"file", name}, {"size", size}}, "creato " + name + " (" + mb + " MB)"};
+}
+
+std::pair<json, std::string> vacuum_job(jobs::Ctx& ctx) {
+    std::error_code ec;
+    fs::path dbp = settings.data_dir / L"archivio.sqlite";
+    int64_t before = int64_t(fs::file_size(dbp, ec));
+    ctx.update(0, 2, "ottimizzo gli indici di ricerca…", true);
+    db::exec("INSERT INTO body_fts(body_fts) VALUES('optimize'); INSERT INTO parts_fts(parts_fts) VALUES('optimize');"
+             "INSERT INTO hdr_fts(hdr_fts) VALUES('optimize');");
+    ctx.update(1, {}, "compatto il database…", true);
+    db::exec("VACUUM");
+    db::exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    int64_t after = int64_t(fs::file_size(dbp, ec));
+    ctx.update(2, {}, {}, true);
+    char mb[32];
+    snprintf(mb, sizeof mb, "%.1f", std::max<int64_t>(0, before - after) / 1048576.0);
+    return {{{"before", before}, {"after", after}}, std::string("database compattato: liberati ") + mb + " MB su disco"};
+}
+
+std::pair<json, std::string> reindex_job(jobs::Ctx& ctx) {
+    bool only_errors = ctx.params.value("only_errors", false);
+    db::Tx tx;
+    if (only_errors) {
+        db::run("UPDATE parts SET extract_status='pending', extract_error=NULL WHERE extract_status='error'");
+    } else {
+        auto s = db::q("SELECT id FROM parts WHERE text_content IS NOT NULL AND is_body=0");
+        while (s.step()) db::run("DELETE FROM parts_fts WHERE rowid=?", s.i64(0));
+        db::run("UPDATE parts SET extract_status='pending', extract_error=NULL, text_content=NULL, extracted_at=NULL "
+                "WHERE is_body=0 AND extract_status IN ('done','error','skipped') AND content_type NOT LIKE 'multipart/%'");
+    }
+    int64_t n = db::changes();
+    tx.commit();
+    return {{{"parts", n}}, std::to_string(n) + " allegati rimessi in coda per l'indicizzazione"};
+}
+
+}  // namespace archive

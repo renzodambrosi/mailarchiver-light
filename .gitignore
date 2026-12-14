@@ -1,0 +1,10 @@
+build/
+temp/
+dati/
+esportazioni/
+importa/
+third_party/curl-src/
+*.o
+MailArchiver.ini
+# l'eseguibile compilato si tiene nel repository
+!dist/MailArchiver.exe

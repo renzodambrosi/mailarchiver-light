@@ -1,0 +1,43 @@
+// Coda dei lavori (tabella jobs): importazioni, sincronizzazioni, esportazioni...
+#pragma once
+#include <functional>
+#include <map>
+#include <string>
+#include <utility>
+
+#include "db.h"
+
+namespace jobs {
+
+struct Cancelled : std::exception {};
+
+class Ctx {
+public:
+    explicit Ctx(int64_t id, json params) : id(id), params(std::move(params)) {}
+    int64_t id;
+    json params;
+    int64_t progress = 0;
+    std::optional<int64_t> total;
+    std::string message;
+
+    void log(const std::string& line);
+    void update(std::optional<int64_t> progress, std::optional<int64_t> total = {}, std::optional<std::string> message = {},
+                bool force = false);
+    void flush(bool force = false);  // scrive su DB; lancia Cancelled se richiesto
+    void check_cancel() { flush(); }
+
+private:
+    std::string logbuf_;
+    int logn_ = 0;
+    int64_t last_ms_ = 0;
+};
+
+// Il gestore ritorna (risultato JSON, messaggio)
+using Handler = std::function<std::pair<json, std::string>(Ctx&)>;
+
+int64_t enqueue(const std::string& type, const json& params = json::object());
+void register_handler(const std::string& type, Handler h);
+void start_workers(int n);
+void recover_after_restart();
+
+}  // namespace jobs

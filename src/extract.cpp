@@ -1,0 +1,715 @@
+#include "extract.h"
+
+#include <algorithm>
+#include <chrono>
+#include <map>
+#include <mutex>
+#include <regex>
+#include <set>
+#include <thread>
+
+#include "config.h"
+#include "db.h"
+#include "lang.h"
+#include "log.h"
+#include "mime.h"
+#include "miniz.h"
+#include "msg.h"
+#include "store.h"
+#include "util.h"
+
+namespace extract {
+
+namespace {
+
+const std::map<std::string, std::string> EXT_MIME = {
+    {".pdf", "application/pdf"}, {".txt", "text/plain"}, {".csv", "text/csv"}, {".htm", "text/html"},
+    {".html", "text/html"}, {".eml", "message/rfc822"}, {".msg", "application/vnd.ms-outlook"},
+    {".jpg", "image/jpeg"}, {".jpeg", "image/jpeg"}, {".png", "image/png"}, {".gif", "image/gif"},
+    {".tif", "image/tiff"}, {".tiff", "image/tiff"}, {".bmp", "image/bmp"}, {".webp", "image/webp"},
+    {".ics", "text/calendar"}, {".vcf", "text/vcard"}, {".xml", "text/xml"}, {".json", "text/plain"},
+    {".md", "text/plain"}, {".log", "text/plain"}, {".rtf", "application/rtf"}, {".svg", "image/svg+xml"},
+    {".svgz", "image/svg+xml"}, {".dxf", "image/vnd.dxf"}, {".eps", "application/postscript"},
+    {".ps", "application/postscript"}, {".zip", "application/zip"},
+    {".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+    {".docm", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+    {".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+    {".xlsm", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+    {".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"},
+    {".odt", "application/vnd.oasis.opendocument.text"}, {".ods", "application/vnd.oasis.opendocument.spreadsheet"},
+    {".odp", "application/vnd.oasis.opendocument.presentation"}, {".doc", "application/msword"},
+    {".xls", "application/vnd.ms-excel"}, {".ppt", "application/vnd.ms-powerpoint"},
+};
+
+std::string ext_of(const std::string& fn) {
+    size_t d = fn.rfind('.');
+    return d == std::string::npos ? "" : util::lower(fn.substr(d));
+}
+
+std::string sniff_type(std::string ct, const std::string& fn, const std::string& data) {
+    ct = util::lower(ct.empty() ? "application/octet-stream" : ct);
+    std::string ext = ext_of(fn);
+    static const std::set<std::string> generic = {"application/octet-stream", "application/x-octet-stream",
+        "binary/octet-stream", "application/unknown", "application/download", "application/force-download",
+        "application/x-download", "application/x-msdownload"};
+    if (generic.count(ct)) {
+        auto it = EXT_MIME.find(ext);
+        if (it != EXT_MIME.end()) return it->second;
+        // firme dei formati più comuni
+        if (data.rfind("%PDF", 0) == 0) return "application/pdf";
+        if (data.rfind("\x89PNG", 0) == 0) return "image/png";
+        if (data.rfind("\xFF\xD8\xFF", 0) == 0) return "image/jpeg";
+        if (data.rfind("GIF8", 0) == 0) return "image/gif";
+        if (data.rfind("II*", 0) == 0 || data.rfind("MM\0*", 0) == 0) return "image/tiff";
+        if (data.rfind("PK\x03\x04", 0) == 0) return "application/zip";
+        if (data.rfind("{\\rtf", 0) == 0) return "application/rtf";
+        if (data.rfind("%!PS", 0) == 0) return "application/postscript";
+        return ct;
+    }
+    if (ext == ".pdf" && ct.find("pdf") == std::string::npos) return "application/pdf";
+    auto it = EXT_MIME.find(ext);
+    if ((ct == "application/zip" || ct == "application/x-zip-compressed") && it != EXT_MIME.end()) return it->second;
+    return ct;
+}
+
+// ---------------------------------------------------------------- OCR (Tesseract)
+std::set<std::string> g_tess_langs;
+std::once_flag g_tess_once;
+
+const std::set<std::string>& tess_langs() {
+    std::call_once(g_tess_once, [] {
+        if (settings.tesseract.empty()) return;
+        std::string out;
+        std::vector<std::string> args{util::path_u8(settings.tesseract), "--list-langs"};
+        if (!settings.tessdata.empty()) { args.push_back("--tessdata-dir"); args.push_back(util::path_u8(settings.tessdata)); }
+        util::run_process(args, out, 60);
+        auto lines = util::split(out, '\n');
+        for (size_t i = 0; i < lines.size(); i++) {
+            std::string l = util::trim(lines[i]);
+            if (l.empty() || l.find(' ') != std::string::npos || l.find(':') != std::string::npos) continue;
+            g_tess_langs.insert(l);
+        }
+        LOG("Tesseract: lingue disponibili " << g_tess_langs.size());
+    });
+    return g_tess_langs;
+}
+
+std::vector<std::string> priority_langs() {
+    auto& av = tess_langs();
+    std::vector<std::string> out;
+    for (auto& iso : settings.lang_priority) {
+        std::string t = iso_to_tess(iso);
+        if (!t.empty() && av.count(t)) out.push_back(t);
+    }
+    if (out.empty()) {
+        if (av.count("eng")) out.push_back("eng");
+        else if (!av.empty()) out.push_back(*av.begin());
+    }
+    return out;
+}
+
+std::string tesseract(const fs::path& img, const std::vector<std::string>& langs) {
+    std::string out;
+    std::vector<std::string> args{util::path_u8(settings.tesseract), util::path_u8(img), "stdout", "-l", util::join(langs, "+"), "--psm", "3"};
+    if (!settings.tessdata.empty()) { args.push_back("--tessdata-dir"); args.push_back(util::path_u8(settings.tessdata)); }
+    int rc = util::run_process(args, out, settings.extract_timeout);
+    if (rc == -2) throw std::runtime_error("timeout (OCR)");
+    if (rc == -1) throw std::runtime_error("impossibile avviare tesseract");
+    return util::sanitize_utf8(out);
+}
+
+// OCR di più immagini con scelta della lingua sul primo campione utile
+std::pair<std::string, std::string> ocr_images(const std::vector<fs::path>& imgs) {
+    if (imgs.empty() || settings.tesseract.empty()) return {"", ""};
+    auto prio = priority_langs();
+    if (prio.empty()) throw std::runtime_error("Tesseract senza lingue (file .traineddata mancanti)");
+    auto& av = tess_langs();
+    std::vector<std::string> texts, chosen;
+    std::string iso_found;
+    for (size_t i = 0; i < imgs.size(); i++) {
+        if (chosen.empty()) {
+            std::string first = tesseract(imgs[i], prio);
+            std::string sample = util::join(texts, "\n") + "\n" + first;
+            if (util::trim(sample).size() < 40 && i + 1 < imgs.size()) { texts.push_back(first); continue; }
+            std::string iso = lang::detect(sample, settings.lang_priority);
+            std::string tl = iso_to_tess(iso);
+            if (!iso.empty() && av.count(tl)) {
+                chosen = {tl};
+                iso_found = iso;
+                if (prio != chosen) {
+                    texts.clear();
+                    for (size_t k = 0; k <= i; k++) texts.push_back(tesseract(imgs[k], chosen));
+                } else texts.push_back(first);
+            } else {
+                chosen = prio;
+                iso_found = settings.lang_priority.empty() ? "" : settings.lang_priority[0];
+                texts.push_back(first);
+            }
+        } else {
+            texts.push_back(tesseract(imgs[i], chosen));
+        }
+    }
+    for (auto& t : texts) t = util::trim(t);
+    return {util::join(texts, "\n\f"), iso_found};
+}
+
+// ---------------------------------------------------------------- PDF
+int pdf_pages_count(const std::string& /*text*/, const std::string& data) {
+    // conteggio approssimato degli oggetti "/Type /Page" (non "/Pages"): basta se pdftotext non restituisce nulla
+    int n = 0;
+    size_t p = 0;
+    while ((p = data.find("/Type", p)) != std::string::npos) {
+        size_t q = p + 5;
+        while (q < data.size() && (data[q] == ' ' || data[q] == '\r' || data[q] == '\n')) q++;
+        if (data.compare(q, 5, "/Page") == 0 && (q + 5 >= data.size() || data[q + 5] != 's')) n++;
+        p = q;
+    }
+    return n;
+}
+
+Result pdf_extract(const std::string& data) {
+    Result r;
+    if (settings.pdftotext.empty()) {
+        r.status = "skipped";
+        r.error = "pdftotext non configurato (vedi manuale: Poppler)";
+        return r;
+    }
+    util::TempDir td(settings.work_dir);
+    fs::path p = td.path / L"doc.pdf";
+    util::write_file(p, data);
+    std::string out;
+    int rc = util::run_process({util::path_u8(settings.pdftotext), "-layout", "-enc", "UTF-8", util::path_u8(p), "-"}, out,
+                               settings.extract_timeout);
+    if (rc == -2) throw std::runtime_error("timeout (pdftotext)");
+    std::vector<std::string> pages = util::split(util::sanitize_utf8(out), '\f');
+    if (!pages.empty() && util::trim(pages.back()).empty()) pages.pop_back();
+    if (pages.empty()) {
+        if (out.find("Incorrect password") != std::string::npos || out.find("password") != std::string::npos)
+            throw std::runtime_error("PDF protetto da password");
+        int n = pdf_pages_count(out, data);
+        pages.assign(size_t(std::max(n, 0)), "");
+    }
+    std::vector<int> weak;
+    for (size_t i = 0; i < pages.size(); i++)
+        if ((int)util::trim(pages[i]).size() < settings.pdf_min_chars_per_page) weak.push_back(int(i) + 1);
+    r.method = "pdftotext";
+    if (settings.ocr_enabled && !weak.empty() && !settings.tesseract.empty() && !settings.pdftoppm.empty()) {
+        std::vector<std::pair<int, fs::path>> imgs;
+        for (int pg : weak) {
+            if ((int)imgs.size() >= settings.ocr_max_pdf_pages) break;
+            fs::path prefix = td.path / (L"pg" + std::to_wstring(pg));
+            std::string o;
+            int rc2 = util::run_process({util::path_u8(settings.pdftoppm), "-r", std::to_string(settings.ocr_dpi), "-gray", "-png",
+                                         "-f", std::to_string(pg), "-l", std::to_string(pg), "-singlefile", util::path_u8(p),
+                                         util::path_u8(prefix)}, o, settings.extract_timeout);
+            if (rc2 == -2) throw std::runtime_error("timeout (pdftoppm)");
+            fs::path png = prefix;
+            png += L".png";
+            std::error_code ec;
+            if (fs::exists(png, ec)) imgs.push_back({pg, png});
+        }
+        std::vector<fs::path> paths;
+        for (auto& [_, q] : imgs) paths.push_back(q);
+        auto [text, iso] = ocr_images(paths);
+        auto parts = util::split(text, '\f');
+        for (size_t k = 0; k < imgs.size() && k < parts.size(); k++) {
+            std::string t = util::trim(parts[k]);
+            if (!t.empty()) { pages[size_t(imgs[k].first - 1)] = t; r.ocr = true; }
+        }
+        if (r.ocr) { r.method += "+ocr"; r.lang = iso; }
+    }
+    r.text = util::join(pages, "\n\f");
+    return r;
+}
+
+Result image_extract(const std::string& data, const std::string& type) {
+    Result r;
+    if (!settings.ocr_enabled) { r.status = "skipped"; r.error = "OCR disabilitato"; return r; }
+    if (settings.tesseract.empty()) { r.status = "skipped"; r.error = "tesseract non configurato (vedi manuale)"; return r; }
+    if ((int)data.size() < settings.ocr_min_image_bytes) { r.status = "skipped"; r.error = "immagine troppo piccola per OCR"; return r; }
+    static const std::map<std::string, std::wstring> EXT = {{"image/jpeg", L".jpg"}, {"image/jpg", L".jpg"}, {"image/pjpeg", L".jpg"},
+        {"image/png", L".png"}, {"image/gif", L".gif"}, {"image/tiff", L".tif"}, {"image/bmp", L".bmp"}, {"image/x-ms-bmp", L".bmp"},
+        {"image/webp", L".webp"}};
+    auto it = EXT.find(type);
+    if (it == EXT.end()) { r.status = "skipped"; r.error = "formato immagine non leggibile per l'OCR (" + type + ")"; return r; }
+    util::TempDir td(settings.work_dir);
+    fs::path p = td.path / (L"img" + it->second);
+    util::write_file(p, data);
+    auto [text, iso] = ocr_images({p});
+    r.text = text;
+    r.lang = iso;
+    r.method = "ocr";
+    r.ocr = true;
+    return r;
+}
+
+// ---------------------------------------------------------------- XML / Office / OpenDocument
+std::string xml_text(const std::string& xml, const std::set<std::string>& para_tags) {
+    std::string out;
+    out.reserve(xml.size() / 3);
+    size_t i = 0;
+    while (i < xml.size()) {
+        if (xml[i] == '<') {
+            size_t e = xml.find('>', i);
+            if (e == std::string::npos) break;
+            std::string tag = xml.substr(i + 1, e - i - 1);
+            bool closing = !tag.empty() && tag[0] == '/';
+            std::string name = tag.substr(closing ? 1 : 0, tag.find_first_of(" \t\r\n/", closing ? 1 : 0) - (closing ? 1 : 0));
+            if ((closing || (!tag.empty() && tag.back() == '/')) && para_tags.count(name)) out += '\n';
+            else if (name == "w:tab" || name == "text:tab" || name == "c" || name == "table:table-cell") out += '\t';
+            else if (name == "w:br" || name == "a:br" || name == "text:line-break") out += '\n';
+            i = e + 1;
+            continue;
+        }
+        size_t e = xml.find('<', i);
+        if (e == std::string::npos) e = xml.size();
+        out += util::decode_entities(std::string_view(xml).substr(i, e - i));
+        i = e;
+    }
+    return out;
+}
+
+std::string zip_read(mz_zip_archive& za, mz_uint idx, size_t limit) {
+    mz_zip_archive_file_stat st;
+    if (!mz_zip_reader_file_stat(&za, idx, &st) || st.m_uncomp_size > limit) return {};
+    size_t n = 0;
+    void* p = mz_zip_reader_extract_to_heap(&za, idx, &n, 0);
+    if (!p) return {};
+    std::string s((char*)p, n);
+    mz_free(p);
+    return s;
+}
+
+Result extract_inner(const std::string& ct, const std::string& fn, const std::string& charset, const std::string& data, int depth);
+
+Result office_zip(const std::string& data, const std::string& fn, int depth) {
+    Result r;
+    mz_zip_archive za{};
+    if (!mz_zip_reader_init_mem(&za, data.data(), data.size(), 0)) throw std::runtime_error("file zip/Office danneggiato");
+    mz_uint n = mz_zip_reader_get_num_files(&za);
+    std::vector<std::pair<std::string, mz_uint>> names;
+    for (mz_uint i = 0; i < n; i++) {
+        char buf[1024];
+        mz_zip_reader_get_filename(&za, i, buf, sizeof buf);
+        names.push_back({buf, i});
+    }
+    static const std::regex office_re(
+        "^(word/(document|header\\d*|footer\\d*|footnotes|endnotes|comments)\\.xml|xl/sharedStrings\\.xml|"
+        "xl/worksheets/sheet\\d+\\.xml|ppt/slides/slide\\d+\\.xml|ppt/notesSlides/notesSlide\\d+\\.xml|content\\.xml)$");
+    std::vector<std::pair<std::string, mz_uint>> targets;
+    for (auto& nm : names) if (std::regex_match(nm.first, office_re)) targets.push_back(nm);
+    // ordine naturale delle diapositive/fogli (slide2 prima di slide10)
+    std::sort(targets.begin(), targets.end(), [](auto& a, auto& b) {
+        return a.first.size() != b.first.size() ? a.first.size() < b.first.size() : a.first < b.first;
+    });
+    const std::set<std::string> para = {"w:p", "a:p", "text:p", "text:h", "row", "si", "table:table-row", "text:list-item"};
+    std::string out;
+    if (!targets.empty()) {
+        for (auto& [name, idx] : targets) {
+            std::string xml = zip_read(za, idx, settings.max_extract_bytes);
+            // nei fogli Excel i valori numerici restano; il testo è in sharedStrings
+            out += xml_text(xml, para) + "\n";
+        }
+        r.method = "office";
+    } else {
+        // archivio zip generico: elenco dei file e testo dei documenti contenuti
+        r.method = "zip";
+        for (auto& [name, idx] : names) {
+            out += "[" + name + "]\n";
+            if (depth >= 2 || name.empty() || name.back() == '/') continue;
+            std::string inner = zip_read(za, idx, 50u * 1024 * 1024);
+            if (inner.empty()) continue;
+            try {
+                Result ir = extract_inner("application/octet-stream", name, "", inner, depth + 1);
+                if (ir.status == "done" && !util::trim(ir.text).empty()) out += ir.text + "\n";
+            } catch (...) {}
+        }
+    }
+    mz_zip_reader_end(&za);
+    (void)fn;
+    r.text = out;
+    return r;
+}
+
+// ---------------------------------------------------------------- RTF
+std::string rtf_text(const std::string& rtf) {
+    std::string out;
+    struct State { bool skip = false; int uc = 1; };
+    std::vector<State> stack{State{}};
+    size_t i = 0, n = rtf.size();
+    int skip_chars = 0;
+    std::string pending_bytes;  // \'xx in windows-1252
+    auto flush_bytes = [&] {
+        if (!pending_bytes.empty()) { out += util::to_utf8(pending_bytes, "windows-1252"); pending_bytes.clear(); }
+    };
+    static const std::set<std::string> dest_skip = {"fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "header",
+        "footer", "headerl", "headerr", "footerl", "footerr", "listtable", "listoverridetable", "themedata", "colorschememapping",
+        "datastore", "latentstyles", "rsidtbl", "generator", "xmlnstbl", "mmathPr", "fldinst", "bkmkstart", "bkmkend"};
+    while (i < n) {
+        char c = rtf[i];
+        if (c == '{') { flush_bytes(); stack.push_back(stack.back()); i++; continue; }
+        if (c == '}') { flush_bytes(); if (stack.size() > 1) stack.pop_back(); i++; continue; }
+        if (c == '\\') {
+            i++;
+            if (i >= n) break;
+            char d = rtf[i];
+            if (d == '\'') {
+                if (i + 2 < n) {
+                    if (skip_chars > 0) skip_chars--;
+                    else if (!stack.back().skip) pending_bytes += char(std::stoi(rtf.substr(i + 1, 2), nullptr, 16));
+                }
+                i += 3;
+                continue;
+            }
+            flush_bytes();
+            if (d == '*') { stack.back().skip = true; i++; continue; }
+            if (!isalpha((unsigned char)d)) {
+                if (!stack.back().skip) {
+                    if (d == '\\' || d == '{' || d == '}') out += d;
+                    else if (d == '~') out += ' ';
+                    else if (d == '\n' || d == '\r') out += '\n';
+                }
+                i++;
+                continue;
+            }
+            size_t s = i;
+            while (i < n && isalpha((unsigned char)rtf[i])) i++;
+            std::string word = rtf.substr(s, i - s);
+            bool neg = i < n && rtf[i] == '-';
+            if (neg) i++;
+            size_t ns = i;
+            while (i < n && isdigit((unsigned char)rtf[i])) i++;
+            bool has_num = i > ns;
+            long num = has_num ? atol(rtf.substr(ns, i - ns).c_str()) * (neg ? -1 : 1) : 0;
+            if (i < n && rtf[i] == ' ') i++;
+            if (dest_skip.count(word)) { stack.back().skip = true; continue; }
+            if (stack.back().skip) continue;
+            if (word == "par" || word == "line" || word == "sect" || word == "page" || word == "row") out += '\n';
+            else if (word == "tab" || word == "cell") out += '\t';
+            else if (word == "uc" && has_num) stack.back().uc = int(num);
+            else if (word == "u" && has_num) {
+                long cp = num < 0 ? num + 65536 : num;
+                out += util::narrow(std::wstring(1, wchar_t(cp)));
+                skip_chars = stack.back().uc;
+            } else if (word == "emdash") out += "\xE2\x80\x94";
+            else if (word == "endash") out += "\xE2\x80\x93";
+            else if (word == "bullet") out += "\xE2\x80\xA2";
+            else if (word == "lquote" || word == "rquote") out += '\'';
+            else if (word == "ldblquote" || word == "rdblquote") out += '"';
+            continue;
+        }
+        if (c == '\r' || c == '\n') { i++; continue; }
+        if (skip_chars > 0) { skip_chars--; i++; continue; }
+        if (!stack.back().skip) { flush_bytes(); out += c; }
+        i++;
+    }
+    flush_bytes();
+    return out;
+}
+
+// ---------------------------------------------------------------- SVG / DXF / PostScript
+std::string svg_text(std::string data) {
+    if (data.size() > 2 && (unsigned char)data[0] == 0x1f && (unsigned char)data[1] == 0x8b) {
+        size_t outlen = 0;
+        size_t p = 10;
+        void* out = tinfl_decompress_mem_to_heap(data.data() + p, data.size() - p, &outlen, 0);
+        if (out) { data.assign((char*)out, outlen); mz_free(out); }
+    }
+    // testo dentro <text>, <tspan>, <title>, <desc>, <textPath>, <flowPara> (scansione manuale, senza regex)
+    static const std::set<std::string> TAGS = {"text", "tspan", "title", "desc", "textpath", "flowpara"};
+    std::string out, cur;
+    std::set<std::string> seen;
+    int depth = 0;  // profondità dentro elementi di testo
+    auto flush = [&] {
+        std::string t = util::trim(util::collapse_ws(util::decode_entities(cur)));
+        if (!t.empty() && seen.insert(t).second) out += t + "\n";
+        cur.clear();
+    };
+    size_t i = 0;
+    while (i < data.size()) {
+        if (data[i] == '<') {
+            size_t e = data.find('>', i);
+            if (e == std::string::npos) break;
+            if (data.compare(i, 9, "<![CDATA[") == 0) {
+                size_t ce = data.find("]]>", i);
+                if (ce == std::string::npos) break;
+                if (depth) cur += data.substr(i + 9, ce - i - 9);
+                i = ce + 3;
+                continue;
+            }
+            bool closing = i + 1 < data.size() && data[i + 1] == '/';
+            size_t ns = i + (closing ? 2 : 1);
+            size_t ne = data.find_first_of(" \t\r\n/>", ns);
+            std::string name = util::lower(data.substr(ns, ne - ns));
+            size_t colon = name.find(':');
+            if (colon != std::string::npos) name = name.substr(colon + 1);
+            bool selfclose = data[e - 1] == '/';
+            if (TAGS.count(name) && !selfclose) {
+                if (closing) { if (depth) depth--; if (!depth) flush(); else cur += ' '; }
+                else { if (depth) cur += ' '; depth++; }
+            }
+            i = e + 1;
+            continue;
+        }
+        size_t e = data.find('<', i);
+        if (e == std::string::npos) e = data.size();
+        if (depth) cur += data.substr(i, e - i);
+        i = e;
+    }
+    return out;
+}
+
+std::string mtext_clean(std::string s) {
+    s = std::regex_replace(s, std::regex("\\\\P"), "\n");
+    s = std::regex_replace(s, std::regex("\\\\[A-Za-z][^;\\\\{}]*;"), "");
+    s = std::regex_replace(s, std::regex("\\\\[LlOoKkNn]"), "");
+    s = util::replace_all(s, "{", "");
+    s = util::replace_all(s, "}", "");
+    s = std::regex_replace(s, std::regex("%%[cCdDpP]"), "");
+    return s;
+}
+
+std::string dxf_text(const std::string& data) {
+    // coppie (codice, valore): testo nei codici 1 e 3 di TEXT, MTEXT, ATTRIB, ATTDEF, DIMENSION
+    std::string d = util::valid_utf8(data) ? data : util::to_utf8(data, "windows-1252");
+    auto lines = util::split(d, '\n');
+    std::string out, entity, acc;
+    std::set<std::string> seen;
+    auto flush = [&] {
+        std::string t = util::trim(mtext_clean(acc));
+        if (!t.empty() && t != "<>" && seen.insert(t).second) out += t + "\n";
+        acc.clear();
+    };
+    for (size_t i = 0; i + 1 < lines.size(); i += 2) {
+        std::string code = util::trim(lines[i]);
+        std::string val = lines[i + 1];
+        if (!val.empty() && val.back() == '\r') val.pop_back();
+        if (code == "0") { flush(); entity = util::trim(val); continue; }
+        if (entity == "TEXT" || entity == "MTEXT" || entity == "ATTRIB" || entity == "ATTDEF" || entity == "DIMENSION" ||
+            entity == "MULTILEADER") {
+            if (code == "3") acc += val;
+            else if (code == "1" || code == "304") { acc += val; }
+        }
+    }
+    flush();
+    return out;
+}
+
+Result ps_extract(const std::string& data, bool eps) {
+    Result r;
+    if (settings.ghostscript.empty()) { r.status = "skipped"; r.error = "Ghostscript non configurato (vedi manuale)"; return r; }
+    util::TempDir td(settings.work_dir);
+    fs::path src = td.path / (eps ? L"in.eps" : L"in.ps");
+    std::string d = data;
+    // EPS binario (intestazione DOS C5D0D3C6): si estrae la sezione PostScript
+    if (d.size() > 30 && (unsigned char)d[0] == 0xC5 && (unsigned char)d[1] == 0xD0) {
+        auto u32 = [&](size_t o) { return uint32_t((uint8_t)d[o]) | uint32_t((uint8_t)d[o + 1]) << 8 | uint32_t((uint8_t)d[o + 2]) << 16 | uint32_t((uint8_t)d[o + 3]) << 24; };
+        uint32_t off = u32(4), len = u32(8);
+        if (off + (uint64_t)len <= d.size()) d = d.substr(off, len);
+    }
+    util::write_file(src, d);
+    std::vector<std::string> base{util::path_u8(settings.ghostscript), "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dNOPROMPT"};
+    if (eps) base.push_back("-dEPSCrop");
+    std::string out;
+    auto a = base;
+    a.insert(a.end(), {"-sDEVICE=txtwrite", "-sOutputFile=-", util::path_u8(src)});
+    int rc = util::run_process(a, out, settings.extract_timeout);
+    if (rc == -2) throw std::runtime_error("timeout (ghostscript)");
+    std::string text = util::trim(util::sanitize_utf8(out));
+    r.method = "ghostscript";
+    if ((int)text.size() >= settings.pdf_min_chars_per_page || !settings.ocr_enabled || settings.tesseract.empty()) {
+        r.text = text;
+        return r;
+    }
+    auto b = base;
+    fs::path pat = td.path / L"p%03d.png";
+    b.insert(b.end(), {"-sDEVICE=pnggray", "-r" + std::to_string(settings.ocr_dpi), "-dLastPage=" + std::to_string(settings.ocr_max_pdf_pages),
+                       "-sOutputFile=" + util::path_u8(pat), util::path_u8(src)});
+    rc = util::run_process(b, out, settings.extract_timeout);
+    if (rc == -2) throw std::runtime_error("timeout (ghostscript)");
+    std::vector<fs::path> imgs;
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(td.path, ec))
+        if (util::iends(util::path_u8(e.path().filename()), ".png")) imgs.push_back(e.path());
+    std::sort(imgs.begin(), imgs.end());
+    auto [ot, iso] = ocr_images(imgs);
+    if (!util::trim(ot).empty()) {
+        r.text = (text.empty() ? "" : text + "\n") + ot;
+        r.ocr = true;
+        r.lang = iso;
+        r.method = "ghostscript+ocr";
+    } else r.text = text;
+    return r;
+}
+
+// ---------------------------------------------------------------- LibreOffice (doc, xls, ppt ...)
+Result libreoffice(const std::string& data, const std::string& fn, const std::string& type) {
+    Result r;
+    if (settings.libreoffice.empty()) {
+        r.status = "skipped";
+        r.error = "formato non supportato senza LibreOffice (" + (fn.empty() ? type : ext_of(fn)) + ")";
+        return r;
+    }
+    util::TempDir td(settings.work_dir);
+    std::string ext = ext_of(fn);
+    if (ext.empty()) ext = type == "application/msword" ? ".doc" : type == "application/vnd.ms-excel" ? ".xls" : ".ppt";
+    fs::path in = td.path / util::u8path("documento" + ext);
+    util::write_file(in, data);
+    bool sheet = ext == ".xls" || ext == ".xlsb" || type == "application/vnd.ms-excel";
+    bool slides = ext == ".ppt" || ext == ".pps" || type == "application/vnd.ms-powerpoint";
+    std::string target = sheet ? "csv:Text - txt - csv (StarCalc):44,34,76" : slides ? "pdf" : "txt:Text (encoded):UTF8";
+    fs::path profile = td.path / L"profilo";
+    std::string profile_url = "file:///" + util::replace_all(util::path_u8(profile), "\\", "/");
+    std::string out;
+    int rc = util::run_process({util::path_u8(settings.libreoffice), "-env:UserInstallation=" + profile_url, "--headless",
+                                "--norestore", "--convert-to", target, "--outdir", util::path_u8(td.path), util::path_u8(in)},
+                               out, settings.extract_timeout);
+    if (rc == -2) throw std::runtime_error("timeout (LibreOffice)");
+    fs::path res = td.path / util::u8path(std::string("documento") + (sheet ? ".csv" : slides ? ".pdf" : ".txt"));
+    std::string conv;
+    if (!util::read_file(res, conv)) throw std::runtime_error("LibreOffice non ha convertito il file: " + util::truncate_utf8(out, 300));
+    if (slides) {
+        Result pr = pdf_extract(conv);
+        pr.method = "libreoffice+" + pr.method;
+        return pr;
+    }
+    if (conv.size() >= 3 && conv.compare(0, 3, "\xEF\xBB\xBF") == 0) conv = conv.substr(3);
+    r.text = util::sanitize_utf8(conv);
+    r.method = "libreoffice";
+    return r;
+}
+
+std::string email_text(const std::string& raw) {
+    mime::Part root = mime::parse(raw);
+    auto hv = [&](const char* n) { auto p = root.header(n); return p ? mime::hdecode(*p) : std::string(); };
+    std::string out = "Da: " + mime::fmt_addrs(root.header_all("From")) + "\nA: " + mime::fmt_addrs(root.header_all("To")) +
+                      "\nCc: " + mime::fmt_addrs(root.header_all("Cc")) + "\nOggetto: " + hv("Subject") + "\nData: " + hv("Date") + "\n\n";
+    out += mime::body_text(raw, root);
+    root.walk([&](const mime::Part& p) {
+        if (!p.is_attachment()) return;
+        if (p.content_type.rfind("text/", 0) == 0) out += "\n" + mime::part_text(raw, p);
+        else out += "\n[allegato: " + p.filename + "]";
+    });
+    return out;
+}
+
+Result extract_inner(const std::string& ct, const std::string& fn, const std::string& charset, const std::string& data, int depth) {
+    Result r;
+    if (data.empty()) { r.status = "skipped"; return r; }
+    if (data.size() > settings.max_extract_bytes) {
+        r.status = "skipped";
+        r.error = "file troppo grande (" + std::to_string(data.size()) + " byte)";
+        return r;
+    }
+    std::string t = sniff_type(ct, fn, data);
+    std::string ext = ext_of(fn);
+    if (t == "text/html" || t == "application/xhtml+xml") { r.text = util::html_to_text(util::to_utf8(data, charset)); r.method = "html"; }
+    else if (t == "text/rtf" || t == "application/rtf" || t == "application/x-rtf" || data.rfind("{\\rtf", 0) == 0) { r.text = rtf_text(data); r.method = "rtf"; }
+    else if (t.rfind("text/", 0) == 0) { r.text = util::to_utf8(data, charset); r.method = "text"; }
+    else if (t == "message/rfc822" || t == "message/global" || ext == ".eml") { r.text = email_text(data); r.method = "email"; }
+    else if (ext == ".msg" || t == "application/vnd.ms-outlook") { r.text = email_text(msg::to_eml(data)); r.method = "msg"; }
+    else if (t == "image/svg+xml" || ext == ".svg" || ext == ".svgz") { r.text = svg_text(data); r.method = "svg"; }
+    else if (t == "image/vnd.dxf" || t == "application/dxf" || t == "image/x-dxf" || ext == ".dxf") { r.text = dxf_text(data); r.method = "dxf"; }
+    else if (t == "application/postscript" || t == "image/x-eps" || t == "application/eps" || t == "image/eps" ||
+             ext == ".eps" || ext == ".ps" || ext == ".epsf") {
+        bool eps = data.substr(0, 200).find("EPSF") != std::string::npos || ext == ".eps" || ext == ".epsf" ||
+                   (data.size() > 4 && (unsigned char)data[0] == 0xC5);
+        return ps_extract(data, eps);
+    }
+    else if (t == "application/pdf") return pdf_extract(data);
+    else if (t.rfind("image/", 0) == 0) return image_extract(data, t);
+    else if (data.rfind("PK\x03\x04", 0) == 0) return office_zip(data, fn, depth);
+    else if (t == "application/msword" || t == "application/vnd.ms-excel" || t == "application/vnd.ms-powerpoint" ||
+             ext == ".doc" || ext == ".xls" || ext == ".ppt" || ext == ".pps" || ext == ".wpd" || ext == ".pub" || ext == ".vsd")
+        return libreoffice(data, fn, t);
+    else if (t.find("signature") != std::string::npos || t.find("pkcs7") != std::string::npos || ext == ".p7s") { r.status = "skipped"; r.error = "firma digitale"; return r; }
+    else { r.status = "skipped"; r.error = "formato non supportato (" + t + ")"; return r; }
+    return r;
+}
+
+// ---------------------------------------------------------------- lavoratori
+void worker() {
+    while (true) {
+        int64_t part_id = 0;
+        try {
+            int64_t email_id = 0;
+            std::string path, ct, fn, cs;
+            {
+                auto s = db::q("UPDATE parts SET extract_status='running' WHERE id = (SELECT id FROM parts WHERE extract_status='pending' "
+                               "ORDER BY id LIMIT 1) RETURNING id, email_id, path, content_type, filename, charset");
+                if (s.step()) {
+                    part_id = s.i64(0); email_id = s.i64(1); path = s.str(2); ct = s.str(3); fn = s.str(4); cs = s.str(5);
+                }
+                s.exec();
+            }
+            if (!part_id) { std::this_thread::sleep_for(std::chrono::seconds(3)); continue; }
+            Result r;
+            try {
+                std::string raw = store::load_raw(email_id);
+                mime::Part root = mime::parse(raw);
+                const mime::Part* found = nullptr;
+                root.walk([&](const mime::Part& p) { if (!found && p.kind == mime::Part::Leaf && p.path == path) found = &p; });
+                if (!found) throw std::runtime_error("parte non trovata nel messaggio");
+                r = extract(ct, fn, cs, mime::part_bytes(raw, *found));
+            } catch (const std::exception& e) {
+                r.status = "error";
+                r.error = util::truncate_utf8(e.what(), 1000);
+            }
+            if (!r.text.empty()) {
+                r.text = util::truncate_utf8(util::strip_nul(util::sanitize_utf8(r.text)), settings.max_index_chars);
+                if (r.lang.empty()) r.lang = lang::detect(util::truncate_utf8(r.text, 5000), settings.lang_priority);
+            }
+            db::Tx tx;
+            db::run("UPDATE parts SET extract_status=?, extract_method=?, extract_error=?, text_content=?, text_lang=?, ocr=?, "
+                    "extracted_at=? WHERE id=?", r.status, r.method.empty() ? std::optional<std::string>() : r.method,
+                    r.error.empty() ? std::optional<std::string>() : r.error, r.text.empty() ? std::optional<std::string>() : r.text,
+                    r.lang.empty() ? std::optional<std::string>() : r.lang, r.ocr, util::now(), part_id);
+            if (!r.text.empty()) {
+                db::run("DELETE FROM parts_fts WHERE rowid=?", part_id);
+                db::run("INSERT INTO parts_fts(rowid, text) VALUES (?,?)", part_id, r.text);
+            }
+            tx.commit();
+        } catch (const std::exception& e) {
+            LOG("indicizzazione: " << e.what());
+            if (part_id) {
+                try { db::run("UPDATE parts SET extract_status='error', extract_error=? WHERE id=?", e.what(), part_id); } catch (...) {}
+            }
+            std::this_thread::sleep_for(std::chrono::seconds(2));
+        }
+    }
+}
+
+}  // namespace
+
+Result extract(const std::string& ct, const std::string& fn, const std::string& charset, const std::string& data) {
+    try {
+        return extract_inner(ct, fn, charset, data, 0);
+    } catch (const std::exception& e) {
+        Result r;
+        r.status = "error";
+        r.error = util::truncate_utf8(e.what(), 1000);
+        return r;
+    }
+}
+
+void recover_after_restart() { db::run("UPDATE parts SET extract_status='pending' WHERE extract_status='running'"); }
+
+void start_workers(int n) {
+    for (int i = 0; i < n; i++) std::thread(worker).detach();
+}
+
+std::string error_category(const std::string& msg) {
+    std::string m = util::lower(msg);
+    auto has = [&](std::initializer_list<const char*> ks) {
+        for (auto k : ks) if (m.find(k) != std::string::npos) return true;
+        return false;
+    };
+    if (has({"password", "encrypt", "protected", "cifrat", "protetto"})) return "Protetto da password o cifrato";
+    if (has({"timeout", "timed out", "tempo"})) return "Tempo scaduto (file troppo grande o complesso)";
+    if (has({"non supportato", "unsupported", "not supported"})) return "Formato non supportato";
+    if (has({"non configurato", "impossibile avviare", "libreoffice", "tesseract senza"})) return "Programma esterno mancante (vedi manuale)";
+    if (has({"memory", "memoria"})) return "Memoria insufficiente";
+    return "File danneggiato o non leggibile";
+}
+
+}  // namespace extract
