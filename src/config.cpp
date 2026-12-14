@@ -95,6 +95,7 @@ pdftotext =
 pdftoppm =
 ; ghostscript = C:\Program Files\gs\gs10.05.1\bin\gswin64c.exe
 ghostscript =
+; facoltativo, solo per formati rari (.wpd .pub .vsd): doc/xls/ppt sono letti direttamente
 ; libreoffice = C:\Program Files\LibreOffice\program\soffice.exe
 libreoffice =
 ; readpst = C:\MailArchiver\strumenti\readpst\readpst.exe

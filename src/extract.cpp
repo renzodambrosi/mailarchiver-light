@@ -15,6 +15,7 @@
 #include "mime.h"
 #include "miniz.h"
 #include "msg.h"
+#include "oldoffice.h"
 #include "store.h"
 #include "util.h"
 
@@ -619,8 +620,9 @@ Result extract_inner(const std::string& ct, const std::string& fn, const std::st
     else if (t == "application/pdf") return pdf_extract(data);
     else if (t.rfind("image/", 0) == 0) return image_extract(data, t);
     else if (data.rfind("PK\x03\x04", 0) == 0) return office_zip(data, fn, depth);
+    else if (std::string k = oldoffice::detect(data); !k.empty()) { r.text = oldoffice::extract(data, k); r.method = k; }
     else if (t == "application/msword" || t == "application/vnd.ms-excel" || t == "application/vnd.ms-powerpoint" ||
-             ext == ".doc" || ext == ".xls" || ext == ".ppt" || ext == ".pps" || ext == ".wpd" || ext == ".pub" || ext == ".vsd")
+             ext == ".wpd" || ext == ".pub" || ext == ".vsd")
         return libreoffice(data, fn, t);
     else if (t.find("signature") != std::string::npos || t.find("pkcs7") != std::string::npos || ext == ".p7s") { r.status = "skipped"; r.error = "firma digitale"; return r; }
     else { r.status = "skipped"; r.error = "formato non supportato (" + t + ")"; return r; }

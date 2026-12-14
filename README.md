@@ -42,7 +42,7 @@ Il programma li cerca in quest'ordine:
 
 1. il percorso indicato in `MailArchiver.ini`, sezione `[strumenti]`;
 2. la cartella **`strumenti`** accanto all'exe, in qualsiasi sottocartella (fino a 5 livelli);
-3. i percorsi di installazione standard (`C:\Program Files\…`) per Tesseract, Ghostscript e LibreOffice.
+3. i percorsi di installazione standard (`C:\Program Files\…`) per Tesseract e Ghostscript.
 
 All'avvio la finestra del programma elenca cosa ha trovato (`tesseract: …` oppure `(non trovato)`).
 La soluzione più semplice e "portabile" è mettere tutto dentro `strumenti`:
@@ -64,8 +64,11 @@ C:\MailArchiver\
 | **Tesseract OCR** | OCR di immagini e PDF scansionati | https://github.com/UB-Mannheim/tesseract/wiki → `tesseract-ocr-w64-setup-<versione>.exe` | installalo normalmente (viene trovato in `C:\Program Files\Tesseract-OCR`) **oppure** copia quella cartella in `strumenti\tesseract` |
 | Lingue di Tesseract | riconoscimento in italiano, francese, tedesco… | nell'installazione scegli *Additional language data*, oppure scarica i file da https://github.com/tesseract-ocr/tessdata_fast (`ita.traineddata`, `eng.traineddata`, `fra.traineddata`, `deu.traineddata`, …) | metti i `.traineddata` nella cartella `tessdata` di Tesseract (o indica `tessdata =` nell'ini) |
 | **Ghostscript** | testo e OCR di file EPS/PS | https://ghostscript.com/releases/gsdnld.html → *Ghostscript AGPL Release*, Windows 64 bit | installalo (viene trovato in `C:\Program Files\gs\gs<versione>\bin\gswin64c.exe`) **oppure** copia la cartella `gs<versione>` in `strumenti\gs` |
-| **LibreOffice** | vecchi formati Office `.doc .xls .ppt` (e .wpd, .pub, .vsd) | https://www.libreoffice.org/download/download-libreoffice/ | installalo normalmente: viene trovato `C:\Program Files\LibreOffice\program\soffice.com` |
 | **readpst** (libpst) | importazione di archivi Outlook `.pst/.ost` | non ha un sito Windows ufficiale: cerca il pacchetto *libpst/readpst* in **Cygwin** (https://cygwin.com, installer → pacchetto `readpst`) o in **MSYS2** (`pacman -Ss libpst`); copia `readpst.exe` con le DLL che usa (per Cygwin: `cygwin1.dll` e le altre `cyg*.dll` indicate) | `strumenti\readpst\readpst.exe` con le sue DLL; in alternativa apri il PST con Outlook ed esporta/trascina le email in una cartella (`.msg`), poi importa quella cartella |
+
+I vecchi formati Office **`.doc .xls .ppt`** (97-2003) non richiedono nessun programma: il testo viene estratto
+direttamente dall'exe (anche se il file ha l'estensione sbagliata). LibreOffice **non serve**; se è già installato
+viene usato solo per formati rari come WordPerfect `.wpd`, Publisher `.pub` e Visio `.vsd`.
 
 Dopo aver aggiunto o cambiato un programma **riavvia MailArchiver** e, se vuoi riprocessare gli allegati già
 saltati, usa *Esporta / Manutenzione → Indicizzazione → Reindicizza*.
@@ -81,7 +84,6 @@ tessdata    = C:\Program Files\Tesseract-OCR\tessdata
 pdftotext   = C:\MailArchiver\strumenti\poppler\Library\bin\pdftotext.exe
 pdftoppm    = C:\MailArchiver\strumenti\poppler\Library\bin\pdftoppm.exe
 ghostscript = C:\Program Files\gs\gs10.05.1\bin\gswin64c.exe
-libreoffice = C:\Program Files\LibreOffice\program\soffice.com
 readpst     = C:\MailArchiver\strumenti\readpst\readpst.exe
 ```
 
@@ -231,6 +233,7 @@ Normaliz, msvcrt).
 | `src/db.*` | SQLite (una connessione per thread, WAL), schema |
 | `src/mime.*` | analisi MIME per posizioni (RFC 5322/2045/2047/2231) |
 | `src/store.*` | archiviazione byte-esatta: scheletro compresso + allegati deduplicati, verifica SHA-256 |
+| `src/cfb.h`, `src/oldoffice.*` | lettore OLE (Compound File); testo da Word/Excel/PowerPoint 97-2003 |
 | `src/importer.*`, `src/msg.*` | import EML/EMLX/MBOX/Takeout/ZIP/TAR/TGZ/PST, lettore MSG (CFB/MAPI) |
 | `src/extract.*` | indicizzazione degli allegati e OCR (thread dedicati, programmi esterni) |
 | `src/imap.*` | client IMAP su libcurl, sincronizzazione, cancellazione dal server, OAuth2 Microsoft |

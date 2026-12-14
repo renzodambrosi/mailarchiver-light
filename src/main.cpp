@@ -52,7 +52,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     logx::init(util::path_u8(settings.data_dir / L"mailarchiver.log"));
     LOG("Mail Archiver Win avviato - cartella dati " << util::path_u8(settings.data_dir));
-    for (auto& [k, v] : settings.tools_status()) LOG("  " << k << ": " << (v.empty() ? "(non trovato)" : v));
+    for (auto& [k, v] : settings.tools_status()) LOG("  " << k << ": " << (!v.empty() ? v : k == "libreoffice" ? std::string("(non trovato: facoltativo, solo per .wpd .pub .vsd)") : std::string("(non trovato)")));
     try {
         db::open(util::path_u8(settings.data_dir / L"archivio.sqlite"));
         db::init_schema();

@@ -36,11 +36,10 @@ Le righe che iniziano con punto e virgola sono commenti. Le voci principali:
 *[strumenti]@percorsi dei programmi aggiuntivi (capitolo 5); vuoto = ricerca automatica.
 *[microsoft] client_id@per gli account Microsoft 365 / Outlook.com (capitolo 7).
 =5. Programmi aggiuntivi da scaricare
-Senza programmi aggiuntivi l'archivio funziona già: importazione, sincronizzazione, ricerca nelle email e negli allegati di testo, HTML, RTF, Word/Excel/PowerPoint moderni (docx, xlsx, pptx), OpenDocument, SVG, DXF, ZIP ed email allegate. Per gli altri formati servono questi programmi gratuiti:
+Senza programmi aggiuntivi l'archivio funziona già: importazione, sincronizzazione, ricerca nelle email e negli allegati di testo, HTML, RTF, Word/Excel/PowerPoint sia moderni (docx, xlsx, pptx) sia vecchi (doc, xls, ppt), OpenDocument, SVG, DXF, ZIP ed email allegate. Per gli altri formati servono questi programmi gratuiti:
 *Poppler (PDF)@https://github.com/oschwartz10612/poppler-windows/releases – scarica Release-<versione>.zip ed estrailo in C:\MailArchiver\strumenti\poppler. Serve per il testo dei PDF e per l'OCR dei PDF scansionati.
 *Tesseract (OCR)@https://github.com/UB-Mannheim/tesseract/wiki – scarica tesseract-ocr-w64-setup-<versione>.exe e installalo; durante l'installazione, in «Additional language data», seleziona Italian e le altre lingue che ti servono. In alternativa copia la cartella installata in strumenti\tesseract. Altre lingue: file .traineddata da https://github.com/tesseract-ocr/tessdata_fast, da mettere nella cartella tessdata di Tesseract.
 *Ghostscript (EPS/PS)@https://ghostscript.com/releases/gsdnld.html – versione AGPL per Windows 64 bit; installala normalmente.
-*LibreOffice (doc, xls, ppt)@https://www.libreoffice.org/download/download-libreoffice/ – installalo normalmente. Serve solo per i vecchi formati Office (.doc .xls .ppt e simili).
 *readpst (PST di Outlook)@non ha un sito Windows ufficiale: si trova come pacchetto «readpst» in Cygwin (https://cygwin.com). Copia readpst.exe con le sue DLL in strumenti\readpst. In alternativa apri il PST con Outlook, trascina le email in una cartella del disco (diventano file .msg) e importa quella cartella.
 Il programma trova da solo i programmi nella cartella strumenti (anche in sottocartelle) e nelle installazioni standard in C:\Program Files. Se li hai messi altrove, scrivi il percorso completo nella sezione [strumenti] dell'ini, per esempio:
 >tesseract = C:\Program Files\Tesseract-OCR\tesseract.exe
