@@ -8,6 +8,7 @@
 #include "extract.h"
 #include "filters.h"
 #include "imap.h"
+#include "imap_server.h"
 #include "importer.h"
 #include "jobs.h"
 #include "log.h"
@@ -77,6 +78,7 @@ int wmain(int argc, wchar_t** argv) {
     jobs::start_workers(2);
     extract::start_workers(settings.extract_workers);
     filters::start_loop();
+    imap_server::start_supervisor();
     SetConsoleCtrlHandler(on_ctrl, TRUE);
     std::string host = settings.bind == "0.0.0.0" ? "127.0.0.1" : settings.bind;
     bool ok = web::run([&] {

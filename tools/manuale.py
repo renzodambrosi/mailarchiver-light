@@ -64,6 +64,10 @@ Nella pagina «Account IMAP» aggiungi l'account e premi «Prova» per verificar
 *Altri provider@indica server, porta (993 con SSL/TLS) e password.
 Le password sono cifrate con la protezione di Windows (DPAPI): l'archivio funziona solo con il tuo utente Windows. Se sposti l'archivio su un altro PC o utente, reinserisci le password degli account.
 Dalla stessa pagina puoi eliminare dal server le email già archiviate (prima una simulazione, poi la conferma). Il programma elimina solo le email che riesce a ricostruire identiche dall'archivio.
++Server IMAP di deposito
+Serve a portare nell'archivio email che hai nel client di posta (Thunderbird, Outlook), semplicemente trascinandole. Nella pagina «Importa» spunta «Attiva il server IMAP di deposito»: sotto compaiono i dati da usare. Nel client di posta aggiungi un nuovo account IMAP con server 127.0.0.1, porta 1143, nessuna crittografia (password normale), utente e password indicati nella pagina; per l'invio indica un server qualsiasi, non viene usato.
+Le cartelle di questo account appaiono sempre vuote. Copia o sposta le email in INBOX o in cartelle che crei: vengono archiviate identiche nella cartella «IMAP/<nome cartella>» e il client riceve la conferma solo dopo il salvataggio, quindi anche uno «sposta» non perde messaggi.
+Le impostazioni sono nella sezione [imap_deposito] di MailArchiver.ini (porta, indirizzo, utente, password). La connessione non è cifrata: lascia indirizzo = 127.0.0.1 se non ti serve depositare da altri PC. Spegni il server quando non lo usi.
 =8. Cercare
 Nella casella di ricerca scrivi parole qualsiasi: vengono cercate in oggetto, mittente, destinatari, testo e allegati. Le maiuscole e gli accenti non contano.
 *"frase esatta"@tra virgolette.
@@ -115,6 +119,8 @@ for line in DOC.strip('\n').split('\n'):
     elif t == '=':
         body.append(r"\pard\keepn\sb300\sa120\b\fs28\cf1 " + esc(rest) + r"\b0\fs22\cf0\par")
         n = 0
+    elif t == '+':
+        body.append(r"\pard\keepn\sb180\sa80\b " + esc(rest) + r"\b0\par")
     elif t == '-':
         n += 1
         body.append(r"\pard\fi-360\li720\sa80 " + str(n) + r".\tab " + esc(rest) + r"\par")

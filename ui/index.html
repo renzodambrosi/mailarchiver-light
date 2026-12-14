@@ -117,6 +117,11 @@
     <table class="grid"><thead><tr><th>Nome</th><th>Dimensione</th><th></th></tr></thead><tbody id="entries"></tbody></table>
   </div>
 
+  <h2>Server IMAP di deposito</h2>
+  <label class="chk imap-toggle"><input type="checkbox" id="imap-enabled"> Attiva il server IMAP di deposito
+    <span id="imap-state" class="hint"></span></label>
+  <div id="imap-info" class="card"></div>
+
 </section>
 
 <!-- ============ ACCOUNT ============ -->
@@ -161,7 +166,7 @@
 <!-- ============ ATTIVITÀ ============ -->
 <section id="tab-filters" class="tab">
   <h2>Filtri</h2>
-  <p class="hint">Le email nuove (sincronizzazioni e importazioni) vengono confrontate con i filtri
+  <p class="hint">Le email nuove (sincronizzazioni, importazioni, server IMAP di deposito) vengono confrontate con i filtri
     attivi dal primo all'ultimo: il <b>primo</b> che corrisponde esegue la sua azione e i successivi non vengono considerati.
     Usa ↑ ↓ per cambiare la priorità. Ogni filtro ha una coda di azioni eseguite in ordine; se un'azione non riesce le
     successive non vengono eseguite. Un filtro senza azioni ferma comunque il controllo: serve per le eccezioni da

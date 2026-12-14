@@ -13,6 +13,7 @@
 #include "extract.h"
 #include "filters.h"
 #include "imap.h"
+#include "imap_server.h"
 #include "jobs.h"
 #include "log.h"
 #include "mime.h"
@@ -882,15 +883,20 @@ void setup(httplib::Server& svr) {
     svr.Post("/api/reindex", wrap([](const httplib::Request& req, httplib::Response& res) {
         send_json(res, {{"job_id", jobs::enqueue("reindex", {{"only_errors", qparam(req, "only_errors") == "true"}})}});
     }));
-    svr.Post("/api/imap/enabled", wrap([](const httplib::Request&, httplib::Response&) {
-        throw HttpError(400, "il server IMAP di deposito non è disponibile nella versione Windows");
+    svr.Post("/api/imap/enabled", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        bool on = b.value("enabled", false);
+        imap_server::set_enabled(on);
+        send_json(res, {{"enabled", on}});
     }));
     svr.Get("/api/config", wrap([](const httplib::Request&, httplib::Response& res) {
         json tools = json::object();
         for (auto& [k, v] : settings.tools_status()) tools[k] = v.empty() ? json(nullptr) : json(v);
         send_json(res, {{"lang_priority", settings.lang_priority}, {"ocr_enabled", settings.ocr_enabled}, {"tz", "locale"},
                         {"dedup_mode", settings.dedup_mode}, {"ms_oauth", !settings.ms_client_id.empty()}, {"ms_redirect_uri", settings.ms_redirect_uri},
-                        {"imap_enabled", false}, {"imap_running", false}, {"imap_available", false}, {"windows", true},
+                        {"imap_enabled", imap_server::is_enabled()}, {"imap_running", imap_server::is_running()},
+                        {"imap_port", settings.imap_server_port}, {"imap_bind", settings.imap_server_bind},
+                        {"imap_user", imap_server::user()}, {"imap_password", imap_server::password()}, {"windows", true},
                         {"tools", tools}, {"ini_path", util::path_u8(settings.ini_path)}, {"data_dir", util::path_u8(settings.data_dir)},
                         {"export_dir", util::path_u8(settings.export_dir)}});
     }));

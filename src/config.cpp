@@ -71,6 +71,17 @@ pdf_min_caratteri_pagina = 40
 ; cartelle da non sincronizzare (attributi speciali o nomi), separate da virgola
 escludi_cartelle = \Trash,\Junk
 
+[imap_deposito]
+; Server IMAP "di deposito": si accende dalla pagina Importa. Nel client di posta (Thunderbird, Outlook)
+; aggiungi un account IMAP con server 127.0.0.1, questa porta, nessuna crittografia, utente e password
+; mostrati nella pagina Importa. Le email copiate o spostate nelle sue cartelle vengono archiviate.
+porta = 1143
+; 127.0.0.1 = solo da questo computer (consigliato: la connessione non è cifrata)
+indirizzo = 127.0.0.1
+utente = archivio
+; vuoto = password generata al primo avvio (la vedi nella pagina Importa)
+password =
+
 [strumenti]
 ; Programmi esterni. Se lasci vuoto vengono cercati nella cartella "strumenti"
 ; accanto all'exe e nei percorsi di installazione standard.
@@ -279,6 +290,10 @@ void Settings::load() {
     for (auto& x : util::split(get("imap", "escludi_cartelle", "\\Trash,\\Junk"), ','))
         if (!util::trim(x).empty()) imap_exclude_folders.push_back(util::trim(x));
 
+    imap_server_port = geti("imap_deposito", "porta", 1143);
+    imap_server_bind = get("imap_deposito", "indirizzo", "127.0.0.1");
+    imap_server_user = get("imap_deposito", "utente", "archivio");
+    imap_server_password = get("imap_deposito", "password");
     tools_dir = resolve(base_dir, get("strumenti", "cartella", "strumenti"));
     tesseract = find_tool(get("strumenti", "tesseract"), tools_dir, {L"tesseract.exe"},
                           program_files(L"Tesseract-OCR\\tesseract.exe"));

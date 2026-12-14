@@ -493,6 +493,14 @@ $("#del-local").addEventListener("change", (e) => {
   $("#del-go").classList.add("hidden");  // va rifatta la simulazione con la nuova opzione
   $("#del-result").classList.add("hidden");
 });
+$("#imap-enabled").addEventListener("change", async (e) => {
+  try {
+    await api("/api/imap/enabled", { method: "POST", body: { enabled: e.target.checked } });
+    toast(e.target.checked ? "Server IMAP di deposito in avvio" : "Server IMAP di deposito spento");
+    setTimeout(loadImport, 4000); loadImport();
+  } catch (err) { e.target.checked = !e.target.checked; toast(err.message, 8000); }
+});
+
 // ---------------------------------------------------------------- filtri
 $("#make-filter").addEventListener("click", async () => {
   if (state.trash) { toast("I filtri non si creano dal cestino locale"); return; }
@@ -753,6 +761,17 @@ async function loadImport() {
   $("#import-roots").innerHTML = roots.length ? roots.map((r) => `<button data-root="${r.id}">📁 ${esc(r.label)}</button>`).join("")
     : '<div class="card">Nessuna cartella di import disponibile. Indica le cartelle in <code>MailArchiver.ini</code> (sezione <code>[importazione]</code>) e riavvia il programma.</div>';
   $$("#import-roots [data-root]").forEach((b) => b.addEventListener("click", () => { browse.root = b.dataset.root; browse.label = b.textContent; browse.path = ""; loadBrowse(); }));
+  const c = await api("/api/config");
+  $("#imap-enabled").checked = c.imap_enabled;
+  $("#imap-state").textContent = c.imap_running ? "· in ascolto" : c.imap_enabled ? "· in avvio…" : "· spento";
+  const host = c.imap_bind === "0.0.0.0" ? location.hostname : c.imap_bind;
+  $("#imap-info").innerHTML = c.imap_enabled ? `
+    Aggiungi al tuo client di posta (Thunderbird, Outlook…) un account IMAP con server <code>${esc(host)}</code>,
+    porta <code>${esc(c.imap_port)}</code>, <b>nessuna crittografia</b> (password normale), utente <code>${esc(c.imap_user)}</code>
+    e password <code>${esc(c.imap_password)}</code>. Per l'invio (SMTP) indica un server qualsiasi: non viene usato.<br>
+    Le cartelle appaiono <b>sempre vuote</b>: trascina (copia o sposta) le email in INBOX o in cartelle che crei; vengono archiviate
+    nella cartella <code>IMAP/&lt;nome&gt;</code> e il server conferma solo dopo il salvataggio.`
+    : "Spento. Attivalo solo quando ti serve copiare o spostare email dal tuo client di posta nell'archivio.";
 }
 async function loadBrowse() {
   const r = await api(`/api/import/browse?root=${browse.root}&path=${encodeURIComponent(browse.path)}`);

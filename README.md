@@ -119,6 +119,22 @@ Per **Gmail**: attiva la verifica in due passaggi e crea una *password per le ap
 
 ---
 
+### Server IMAP di deposito (facoltativo)
+
+Si accende dalla pagina **Importa** ("Attiva il server IMAP di deposito"). Nel client di posta (Thunderbird, Outlook…)
+aggiungi un account IMAP con server `127.0.0.1`, porta `1143`, **nessuna crittografia**, e utente/password mostrati
+nella pagina (la password si genera al primo avvio; si può fissare nell'ini). Le cartelle appaiono sempre vuote:
+copiando o spostando email in INBOX o in cartelle create dal client, vengono archiviate byte per byte nella cartella
+`IMAP/<nome>`; il server conferma al client solo dopo il salvataggio, quindi uno "sposta" non perde messaggi.
+
+```ini
+[imap_deposito]
+porta = 1143
+indirizzo = 127.0.0.1   ; 0.0.0.0 per accettare altri PC della rete (connessione NON cifrata)
+utente = archivio
+password =              ; vuoto = generata automaticamente
+```
+
 ## 3. Compilazione
 
 Il codice è C++17. Tutte le librerie sono nel repository (`third_party/`) e vengono collegate in modo statico:
@@ -218,6 +234,7 @@ Normaliz, msvcrt).
 | `src/importer.*`, `src/msg.*` | import EML/EMLX/MBOX/Takeout/ZIP/TAR/TGZ/PST, lettore MSG (CFB/MAPI) |
 | `src/extract.*` | indicizzazione degli allegati e OCR (thread dedicati, programmi esterni) |
 | `src/imap.*` | client IMAP su libcurl, sincronizzazione, cancellazione dal server, OAuth2 Microsoft |
+| `src/imap_server.*` | server IMAP "di deposito" per archiviare email copiandole dal client di posta |
 | `src/search.*` | ricerca libera e avanzata (FTS5 parole + trigrammi per "contiene") |
 | `src/filters.*` | filtri automatici con coda di azioni |
 | `src/archive.*` | cartelle, cestino locale, esportazioni, copia del database, compattazione |
@@ -229,5 +246,5 @@ Normaliz, msvcrt).
 - database SQLite invece di PostgreSQL; nessun Tika: l'estrazione usa codice interno e i programmi del capitolo 2;
 - "Esporta l'intero archivio" crea una copia `.sqlite` del database (si ripristina sostituendo `dati\archivio.sqlite`
   a programma chiuso); le esportazioni di selezioni e filtri sono `.mbox` o `.zip` con file EML;
-- il server IMAP di deposito non c'è;
+- il server IMAP di deposito è solo in chiaro (niente STARTTLS/IMAPS) e per questo ascolta di base solo su `127.0.0.1`;
 - i corpi RTF compressi dei file `.msg` (messaggi salvati solo in RTF) non vengono decodificati.

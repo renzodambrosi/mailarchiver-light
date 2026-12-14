@@ -62,6 +62,10 @@
 \pard\fi-360\li720\sa80 \u8226?\tab \b Altri provider\b0 : indica server, porta (993 con SSL/TLS) e password.\par
 \pard\sa120 Le password sono cifrate con la protezione di Windows (DPAPI): l'archivio funziona solo con il tuo utente Windows. Se sposti l'archivio su un altro PC o utente, reinserisci le password degli account.\par
 \pard\sa120 Dalla stessa pagina puoi eliminare dal server le email gi\u224? archiviate (prima una simulazione, poi la conferma). Il programma elimina solo le email che riesce a ricostruire identiche dall'archivio.\par
+\pard\keepn\sb180\sa80\b Server IMAP di deposito\b0\par
+\pard\sa120 Serve a portare nell'archivio email che hai nel client di posta (Thunderbird, Outlook), semplicemente trascinandole. Nella pagina \u171?Importa\u187? spunta \u171?Attiva il server IMAP di deposito\u187?: sotto compaiono i dati da usare. Nel client di posta aggiungi un nuovo account IMAP con server 127.0.0.1, porta 1143, nessuna crittografia (password normale), utente e password indicati nella pagina; per l'invio indica un server qualsiasi, non viene usato.\par
+\pard\sa120 Le cartelle di questo account appaiono sempre vuote. Copia o sposta le email in INBOX o in cartelle che crei: vengono archiviate identiche nella cartella \u171?IMAP/<nome cartella>\u187? e il client riceve la conferma solo dopo il salvataggio, quindi anche uno \u171?sposta\u187? non perde messaggi.\par
+\pard\sa120 Le impostazioni sono nella sezione [imap_deposito] di MailArchiver.ini (porta, indirizzo, utente, password). La connessione non \u232? cifrata: lascia indirizzo = 127.0.0.1 se non ti serve depositare da altri PC. Spegni il server quando non lo usi.\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 8. Cercare\b0\fs22\cf0\par
 \pard\sa120 Nella casella di ricerca scrivi parole qualsiasi: vengono cercate in oggetto, mittente, destinatari, testo e allegati. Le maiuscole e gli accenti non contano.\par
 \pard\fi-360\li720\sa80 \u8226?\tab \b "frase esatta"\b0 : tra virgolette.\par
