@@ -1,8 +1,135 @@
-# Mail Archiver Win
+# Mail Archiver Light
 
-Archivio di posta locale per Windows in **un solo file `MailArchiver.exe`**: niente installazione, niente
-servizi, niente database esterni. Compilato in C++ con MinGW-w64 e librerie statiche: dipende solo dalle DLL di
-Windows. Si usa dal browser (http://127.0.0.1:8765), con la stessa interfaccia del progetto *mailarchive*.
+Archivio di posta monoutente in C++17 con SQLite FTS5 integrato e interfaccia web locale.
+Deriva da Mail Archiver Win. La versione corrente si legge in [VERSION](VERSION) e nella barra dell’applicazione.
+
+## Scaricare e aggiornare
+
+Apri [dist](dist) e scegli la versione desiderata. Ogni cartella contiene le impronte SHA-256, il manuale RTF,
+un esempio di configurazione e i programmi compilati per quella versione.
+
+| Sistema | File da copiare | Requisiti della prima release |
+|---|---|---|
+| Windows 10/11 x64 | `windows-x86_64/MailArchiver.exe` | DLL di sistema. Compilazione statica MinGW-w64 |
+| Linux x86_64 | `linux-x86_64/MailArchiver` | glibc ≥ 2.34, libgcc_s, libcurl.so.4. SQLite, libstdc++ e libsodium integrate nella 1.0.0 |
+| macOS | compilazione locale sperimentale | nessun binario Mac verificato nella 1.0.0 |
+
+Usa una cartella privata scrivibile. Per aggiornare, esegui prima una copia completa da **Esporta**,
+chiudi il programma e sostituisci solo il file eseguibile. Non avviare il programma direttamente dentro
+lo storico se vuoi mantenere lo stesso archivio tra versioni. Per tornare a una versione precedente usa anche
+il backup corrispondente in una cartella separata.
+
+**Linux** — per esempio dalla radice del repository, con la prima release:
+
+```bash
+(cd dist/v1.0.0 && sha256sum -c SHA256SUMS)
+mkdir -p "$HOME/MailArchiver"
+install -m 755 dist/v1.0.0/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
+cd "$HOME/MailArchiver"
+./MailArchiver
+```
+
+Per evitare l’apertura del browser usa `./MailArchiver --no-browser`. Apri http://127.0.0.1:8765.
+Termina con Ctrl+C. Non è necessario avviare il programma come root.
+Al primo avvio viene creato `MailArchiver.ini`. Su Linux e macOS l’importazione predefinita legge da
+`importa` accanto al programma. Per aggiungere altri percorsi:
+
+```ini
+[importazione]
+cartella1 = /home/mario/Posta
+cartella2 = /mnt/backup/Takeout
+```
+
+Gli strumenti vengono cercati nel percorso configurato in `[strumenti]`, poi in `strumenti/` accanto al
+programma, nel PATH e infine in /opt/homebrew/bin e /usr/local/bin. Per esempio `ghostscript = /usr/bin/gs`.
+Lascia `tessdata` vuoto per usare i modelli installati dal sistema. Controlla il registro all’avvio.
+
+### Credenziali e backup
+
+Windows usa DPAPI. Linux e macOS usano libsodium (secretbox) con chiave in `dati/credentials.key`,
+creata al primo salvataggio di credenziali, permessi 0600. Il backup SQLite non contiene la chiave:
+conservala separatamente in luogo protetto. Se cambi piattaforma, reinserisci le password e riautorizza
+gli account OAuth. I messaggi e gli allegati nel database non sono cifrati. Mantieni i servizi su localhost.
+
+## Compilazione e dipendenze su Linux
+
+Per ottenere i sorgenti con un account abilitato al repository:
+
+```bash
+git clone https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light.git
+cd mailarchiver-light
+```
+
+Le build locali usano libcurl e libsodium di sistema. SQLite, miniz e l’interfaccia sono inclusi.
+I pacchetti per OCR, PDF, EPS e PST sono facoltativi. Se la distribuzione è troppo vecchia per il binario,
+compila sul sistema di destinazione con un g++ recente.
+
+### Debian 12/13 e Ubuntu 22.04/24.04
+
+```bash
+sudo apt update
+# Solo per eseguire il binario 1.0.0 (su Ubuntu 24.04 e Debian 13 libcurl4t64)
+sudo apt install ca-certificates libgcc-s1 xdg-utils
+sudo apt install libcurl4t64 || sudo apt install libcurl4
+# Per compilare
+sudo apt install git build-essential python3 libcurl4-openssl-dev libsodium-dev
+# Strumenti facoltativi
+sudo apt install poppler-utils ghostscript pst-utils tesseract-ocr \
+  tesseract-ocr-ita tesseract-ocr-eng tesseract-ocr-fra tesseract-ocr-deu
+make -j4 PLATFORM=linux CXX=g++
+./build/linux/MailArchiver
+```
+
+### Fedora e Rocky Linux 9/10
+
+Su **Rocky** abilita prima CRB ed EPEL per i pacchetti aggiuntivi, se consentiti sul sistema:
+
+```bash
+sudo dnf install dnf-plugins-core
+sudo dnf config-manager --set-enabled crb
+sudo dnf install epel-release
+```
+
+Su **Fedora** e **Rocky**, usa quindi:
+
+```bash
+sudo dnf install ca-certificates libgcc libcurl xdg-utils
+sudo dnf install git make gcc gcc-c++ python3 libcurl-devel libsodium-devel
+make -j4 PLATFORM=linux CXX=g++
+./build/linux/MailArchiver
+```
+
+Per PDF e OCR installa i pacchetti disponibili nella tua versione. Se hai già libcurl-minimal, verifica
+prima con `ldd build/linux/MailArchiver` se risolve libcurl.so.4. Per PST cerca il pacchetto che fornisce readpst.
+
+```bash
+sudo dnf install poppler-utils ghostscript tesseract
+sudo dnf install tesseract-langpack-ita tesseract-langpack-eng tesseract-langpack-fra tesseract-langpack-deu
+dnf provides '*/readpst'
+sudo dnf install libpst   # se è il pacchetto indicato da dnf
+tesseract --list-langs
+```
+
+Se mancano i [modelli OCR](https://packages.fedoraproject.org/pkgs/tesseract-tessdata/tesseract-langpack-ita/),
+scarica i file .traineddata indicati nella sezione Windows in una cartella e imposta `tessdata` al suo percorso.
+Per formati rari come WPD, PUB e VSD puoi installare anche LibreOffice dal gestore pacchetti.
+
+### macOS sperimentale
+
+Su un Mac installa gli strumenti Apple con `xcode-select --install`, poi [Homebrew](https://brew.sh/).
+Dalla cartella del progetto:
+
+```bash
+brew install python libsodium
+brew install poppler tesseract tesseract-lang ghostscript libpst
+make -j4 PLATFORM=macos CXX=clang++ CC=clang
+./build/macos/MailArchiver
+```
+
+La seconda riga aggiunge i parser facoltativi, incluso [libpst](https://formulae.brew.sh/formula/libpst).
+L’eseguibile è per l’architettura del Mac usato. Non è firmato né notarizzato. Il port non è stato testato su macOS.
+
+## Funzioni comuni
 
 - Importa **EML, EMLX, MSG, MBOX** (anche Google Takeout, con le etichette come cartelle), **ZIP, TAR, TGZ**,
   intere cartelle in modo ricorsivo, **PST/OST** (con readpst).
@@ -21,9 +148,9 @@ Il **manuale per l'utente** è [`Manuale MailArchiver.rtf`](Manuale%20MailArchiv
 
 ---
 
-## 1. Uso rapido
+## 1. Windows • primo avvio
 
-1. Copia `dist\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
+1. Copia `dist\v1.0.0\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
 2. Avvialo con un doppio clic. Al primo avvio crea `MailArchiver.ini` e le cartelle `dati`, `esportazioni`,
    `temp`, `importa`, poi apre il browser su http://127.0.0.1:8765.
 3. La finestra nera è il programma: **chiudila per uscire**. Contiene anche il registro (copiato in `dati\mailarchiver.log`).
@@ -37,7 +164,7 @@ Windows SmartScreen può avvisare che l'exe non è firmato: *Ulteriori informazi
 
 Senza programmi aggiuntivi funzionano già: importazione, sincronizzazione IMAP, ricerca nel testo delle email e in
 allegati di testo, HTML, RTF, docx/xlsx/pptx, odt/ods/odp, SVG, DXF, zip, email allegate.
-Per PDF, OCR, PostScript, vecchi formati Office e PST servono i programmi del capitolo 2.
+Per PDF, OCR, PostScript, formati rari e PST servono i programmi del capitolo 2.
 
 ---
 
@@ -97,28 +224,27 @@ Le lingue dell'OCR e del riconoscimento si impostano in `[indicizzazione] lingue
 
 ### Microsoft 365 / Outlook.com (OAuth2)
 
-Microsoft non accetta più la password per IMAP: serve l'ID (`client_id`) di un'applicazione registrata presso Microsoft.
+Il programma crea questa sezione al primo avvio. Il tenant vuoto viene risolto come `common`.
 
-- **Stesso ID della versione Docker**: se nella versione Docker usi un `MS_CLIENT_ID` (per esempio quello di
-  Thunderbird), copialo in `MailArchiver.ini`:
-  ```ini
-  [microsoft]
-  client_id = <lo stesso valore di MS_CLIENT_ID>
-  ```
-  e riavvia il programma.
-- Nella pagina *Account IMAP* crea l'account con provider *Microsoft 365* e premi **Autorizza Microsoft**: si apre
-  la pagina di accesso Microsoft nel browser; dopo l'accesso Microsoft rimanda il browser a
-  `http://localhost:8765/api/oauth/ms/callback` (cioè a Mail Archiver) e l'account risulta collegato.
-  È lo stesso metodo usato da Thunderbird e dalla versione Docker.
-- Se cambi `porta`, l'indirizzo di ritorno cambia di conseguenza; si può forzare con `redirect_uri =` nella sezione
-  `[microsoft]` (deve essere un indirizzo ammesso dalla registrazione dell'app: con l'ID di Thunderbird va bene
-  `http://localhost:<porta>/…`).
-- In alternativa, nella stessa finestra, c'è l'accesso con **codice dispositivo** (microsoft.com/devicelogin): funziona
-  solo con un'app registrata con *"Consenti flussi client pubblici"*; con l'ID di Thunderbird probabilmente no.
+```ini
+[microsoft]
+client_id = 9e5f94bc-e8a4-4e73-b8be-63364c29d753
+redirect_uri = https://localhost
+tenant =
+```
+
+L’ID pubblico appartiene a Thunderbird. La schermata Microsoft può mostrare quel nome e le regole aziendali
+possono impedire l’accesso. In **Account IMAP** aggiungi Microsoft 365 e premi **Autorizza Microsoft**.
+Con il redirect predefinito il browser può fermarsi su `https://localhost/?code=…`. Anche se la pagina è
+irraggiungibile, copia l’intero indirizzo nella finestra di autorizzazione di Mail Archiver e premi **Completa**.
+Non inviare a nessuno il codice o l’URL. Un INI esistente non viene riscritto. Per applicare i nuovi valori,
+sostituisci la sezione e riavvia. Per un’app Entra propria configura il relativo client_id e un redirect registrato
+come `http://localhost:8765/api/oauth/ms/callback` per il ritorno automatico. Il codice dispositivo richiede
+che l’app ammetta quel flusso.
 
 Per registrare un'app propria: https://entra.microsoft.com → *Registrazioni app → Nuova registrazione*
 (account di qualsiasi organizzazione e personali) → *Autenticazione → Aggiungi piattaforma → App per dispositivi mobili
-e desktop* con URI di reindirizzamento `http://localhost` → *Autorizzazioni API → Office 365 Exchange Online →
+e desktop* con URI di reindirizzamento `http://localhost:8765/api/oauth/ms/callback` → *Autorizzazioni API → Office 365 Exchange Online →
 delegata → IMAP.AccessAsUser.All*; copia l'*ID applicazione (client)* in `client_id`.
 
 Per **Gmail**: attiva la verifica in due passaggi e crea una *password per le app*
@@ -132,7 +258,7 @@ Si accende dalla pagina **Importa** ("Attiva il server IMAP di deposito"). Nel c
 aggiungi un account IMAP con server `127.0.0.1`, porta `1143`, **nessuna crittografia**, e utente/password mostrati
 nella pagina (la password si genera al primo avvio; si può fissare nell'ini). Le cartelle appaiono sempre vuote:
 copiando o spostando email in INBOX o in cartelle create dal client, vengono archiviate byte per byte nella cartella
-`IMAP/<nome>`; il server conferma al client solo dopo il salvataggio, quindi uno "sposta" non perde messaggi.
+`IMAP/<nome>`; il server conferma al client solo dopo il salvataggio, per prudenza prova prima con una copia.
 
 ```ini
 [imap_deposito]
@@ -144,7 +270,7 @@ utente = archivio
 password =
 ```
 
-## 3. Compilazione
+## 3. Compilazione Windows
 
 Il codice è C++17. Tutte le librerie sono nel repository (`third_party/`) e vengono collegate in modo statico:
 
@@ -176,60 +302,49 @@ Il codice è C++17. Tutte le librerie sono nel repository (`third_party/`) e ven
 4. Scarica il progetto e compila:
    ```bash
    cd /c/
-   git clone https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-win.git
-   cd mailarchiver-win
+   git clone https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light.git
+   cd mailarchiver-light
    sh build-env/build-curl.sh --force   # ricompila libcurl con il tuo compilatore (1-2 minuti)
-   make CROSS= -j4
+   make PLATFORM=windows CROSS= -j4
    ```
-5. Il risultato è `dist/MailArchiver.exe` (cioè `C:\mailarchiver-win\dist\MailArchiver.exe`).
+5. Il risultato è `build/windows/MailArchiver.exe` (cioè `C:\mailarchiver-light\build\windows\MailArchiver.exe`).
 
 `CROSS=` (vuoto) dice al Makefile di usare `g++`, `gcc` e `windres` di MSYS2 invece del cross-compilatore Linux.
 
-### 3b. Su Linux con Docker (come viene compilato l'exe del repository)
-
-L'immagine `build-env/Dockerfile` (Debian trixie) contiene MinGW-w64 (`g++-mingw-w64-x86-64-posix`), cmake,
-ninja, python3 e wine per provare l'exe.
+### 3b. Da Debian con MinGW-w64
 
 ```bash
-git clone https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-win.git
-cd mailarchiver-win
-docker build -t mawin-build build-env
-# solo se manca third_party/curl-win/lib/libcurl.a (o per ricompilarla: aggiungi --force)
-docker run --rm -u $(id -u):$(id -g) -v "$PWD":/src -w /src mawin-build sh build-env/build-curl.sh
-docker run --rm -u $(id -u):$(id -g) -v "$PWD":/src -w /src mawin-build make -j8
+sudo apt install make python3 g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
+make PLATFORM=windows -j4
+x86_64-w64-mingw32-objdump -p build/windows/MailArchiver.exe | grep 'DLL Name'
 ```
 
-Prova sotto wine (facoltativa):
+Se sono presenti più varianti del compilatore, seleziona la variante posix di gcc e g++ con
+`update-alternatives`. Per il test con Wine avvia `python3 tools/smoke.py build/windows/MailArchiver.exe`.
+Su Linux il comando corrispondente è `python3 tools/smoke.py build/linux/MailArchiver`.
+
+### Pubblicare una nuova release
+
+Usa un checkout pulito su Linux x86_64 con gli strumenti di compilazione Linux e Windows.
+`make` da solo non modifica VERSION. Per una release coordinata:
 
 ```bash
-docker run --rm -it -u $(id -u):$(id -g) -e HOME=/tmp -e WINEPREFIX=/tmp/.wine -v "$PWD":/src -w /src/dist mawin-build \
-  wine MailArchiver.exe --no-browser
+make release
+python3 tools/bundles.py  # pacchetti per Gitea in build/bundles/vX.Y.Z
+git add VERSION dist "Manuale MailArchiver.rtf"
+git commit -m "Mail Archiver Light v$(cat VERSION)"
+git tag "v$(cat VERSION)"
+git push origin main "v$(cat VERSION)"
 ```
 
-### 3c. Su Debian/Ubuntu senza Docker
-
-```bash
-sudo apt install g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix mingw-w64-tools cmake ninja-build make python3 curl xz-utils
-sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
-sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
-sh build-env/build-curl.sh      # solo se serve ricompilare libcurl
-make -j8
-```
-
-Serve la variante **posix** di MinGW (thread `std::thread`/`std::mutex`); la variante *win32* non compila.
-
-### Controllo
-
-```bash
-x86_64-w64-mingw32-objdump -p dist/MailArchiver.exe | grep "DLL Name"   # (in MSYS2: objdump -p …)
-```
-
-devono comparire solo DLL di sistema (KERNEL32, USER32, SHELL32, WS2_32, CRYPT32, bcrypt, Secur32, IPHLPAPI,
-Normaliz, msvcrt).
-
-`make clean` cancella i file intermedi.
-
----
+Lo script incrementa la patch (1.0.0 → 1.0.1), ricompila, prova Linux e, se presente Wine, anche Windows.
+Genera `dist/vX.Y.Z/` senza sovrascrivere cartelle esistenti, con SHA256SUMS e documentazione.
+In caso di errore ripristina VERSION. Le nuove build Linux standard dipendono dalle librerie del sistema
+di compilazione, incluse libsodium e libstdc++. La prima release usa gli header Debian 12, libstdc++ e
+libsodium statiche e `build-env/compat-arc.c` con `-Wl,--wrap=arc4random` per glibc 2.34.
+Per includere in futuro una build Mac, compila sul Mac impostando VERSION alla prossima patch,
+copia l’eseguibile in `build/macos/MailArchiver` sul computer Linux ed esegui `python3 tools/release.py --mac`
+al posto di `make release`.
 
 ## 4. Struttura del codice
 

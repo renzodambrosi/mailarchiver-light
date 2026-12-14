@@ -1,9 +1,20 @@
+#ifndef _WIN32
+#include <unistd.h>
+#include <sys/socket.h>
+#include <netdb.h>
+using SOCKET=int;
+constexpr int INVALID_SOCKET=-1;
+static void closesocket(int fd){shutdown(fd,SHUT_RDWR);close(fd);}
+#endif
+#include "platform.h"
 #include "imap_server.h"
 
+#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <bcrypt.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -39,7 +50,11 @@ struct ProtocolError : std::runtime_error {
 class Sock {
 public:
     explicit Sock(SOCKET s) : s_(s) {
+#ifdef _WIN32
         DWORD tmo = 1800 * 1000;  // 30 minuti di inattività
+#else
+        timeval tmo{1800,0};
+#endif
         setsockopt(s_, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tmo), sizeof tmo);
     }
     ~Sock() { closesocket(s_); }
@@ -500,8 +515,12 @@ bool start_listener() {
         return false;
     }
     SOCKET s = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+#ifdef _WIN32
     BOOL excl = TRUE;
     setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&excl), sizeof excl);
+#else
+    int reuse=1; setsockopt(s,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof reuse);
+#endif
     bool okb = s != INVALID_SOCKET && bind(s, res->ai_addr, int(res->ai_addrlen)) == 0 && listen(s, 16) == 0;
     freeaddrinfo(res);
     if (!okb) {
@@ -515,7 +534,11 @@ bool start_listener() {
     std::thread([s] {
         while (true) {
             sockaddr_storage addr{};
+#ifdef _WIN32
             int alen = sizeof addr;
+#else
+            socklen_t alen=sizeof addr;
+#endif
             SOCKET c = accept(s, reinterpret_cast<sockaddr*>(&addr), &alen);
             if (c == INVALID_SOCKET) break;  // socket chiuso: server spento
             char host[NI_MAXHOST] = "?";
@@ -583,7 +606,11 @@ std::string password() {
     std::string p = db::meta_get("imap_password");
     if (p.empty()) {
         unsigned char b[12];
+#ifdef _WIN32
         BCryptGenRandom(nullptr, b, sizeof b, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+#else
+        randombytes_buf(b,sizeof b);
+#endif
         static const char* A = "abcdefghjkmnpqrstuvwxyz23456789";
         for (unsigned char x : b) p += A[x % 31];
         db::meta_set("imap_password", p);

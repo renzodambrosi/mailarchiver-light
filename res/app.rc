@@ -1,9 +1,12 @@
+#define STRINGIFY1(x) #x
+#define STRINGIFY(x) STRINGIFY1(x)
+#define VER_STR STRINGIFY(APP_VER)
 #include <winver.h>
 1 ICON "app.ico"
 1 24 "app.manifest"
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION VER_NUM
+PRODUCTVERSION VER_NUM
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -12,9 +15,9 @@ BEGIN
     BLOCK "041004B0"
     BEGIN
       VALUE "FileDescription", "Mail Archiver - archivio di posta locale"
-      VALUE "FileVersion", "1.0.0"
-      VALUE "ProductName", "Mail Archiver Win"
-      VALUE "ProductVersion", "1.0.0"
+      VALUE "FileVersion", VER_STR
+      VALUE "ProductName", "Mail Archiver Light"
+      VALUE "ProductVersion", VER_STR
       VALUE "OriginalFilename", "MailArchiver.exe"
     END
   END

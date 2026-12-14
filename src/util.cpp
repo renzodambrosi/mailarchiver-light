@@ -1,7 +1,23 @@
+#include <mutex>
+#ifndef _WIN32
+#include "config.h"
+#include <iconv.h>
+#include <codecvt>
+#include <sys/wait.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <poll.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+#endif
+#include "platform.h"
 #include "util.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <wincrypt.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -262,6 +278,7 @@ std::string url_encode(std::string_view s) {
 }
 
 // ============================================================ set di caratteri
+#ifdef _WIN32
 static UINT codepage_for(std::string cs) {
     cs = lower(trim(cs));
     if (cs.size() >= 2 && cs.front() == '"' && cs.back() == '"') cs = cs.substr(1, cs.size() - 2);
@@ -315,6 +332,9 @@ std::string to_utf8(std::string_view d, std::string_view charset) {
     return r;
 }
 
+#else
+#include "charset_posix.inc"
+#endif
 // ============================================================ SHA-256
 namespace {
 struct Sha256 {
@@ -635,6 +655,7 @@ bool parse_iso(std::string_view s, int64_t& out) {
 }
 
 // ============================================================ file
+#ifdef _WIN32
 std::wstring widen(std::string_view s) {
     if (s.empty()) return {};
     int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
@@ -654,6 +675,18 @@ std::string narrow(std::wstring_view w) {
 fs::path u8path(const std::string& s) { return fs::path(widen(s)); }
 std::string path_u8(const fs::path& p) { return narrow(p.wstring()); }
 
+#else
+std::wstring widen(std::string_view s) {
+    try{return std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>>{}.from_bytes(s.data(),s.data()+s.size());}
+    catch(...){return {};}
+}
+std::string narrow(std::wstring_view s){
+    try{return std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>>{}.to_bytes(s.data(),s.data()+s.size());}
+    catch(...){return {};}
+}
+fs::path u8path(const std::string& s){return fs::path(s);}
+std::string path_u8(const fs::path& p){return p.string();}
+#endif
 bool read_file(const fs::path& p, std::string& out) {
     std::ifstream f(p, std::ios::binary);
     if (!f) return false;
@@ -715,6 +748,7 @@ bool inflate(std::string_view data, std::string& out) {
 }
 
 // ============================================================ Windows
+#ifdef _WIN32
 std::string dpapi_protect(std::string_view plain) {
     DATA_BLOB in{(DWORD)plain.size(), (BYTE*)plain.data()}, out{};
     if (!CryptProtectData(&in, L"MailArchiver", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return {};
@@ -817,11 +851,21 @@ int run_process(const std::vector<std::string>& args, std::string& out, int time
     return code;
 }
 
+#else
+#include "runtime_posix.inc"
+#endif
+static auto process_id(){
+#ifdef _WIN32
+    return GetCurrentProcessId();
+#else
+    return getpid();
+#endif
+}
 TempDir::TempDir(const fs::path& base) {
     static std::atomic<unsigned> ctr{0};
     std::random_device rd;
     for (int i = 0; i < 100; i++) {
-        path = base / ("ma-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(ctr++) + "-" + std::to_string(rd() % 100000));
+        path = base / ("ma-" + std::to_string(process_id()) + "-" + std::to_string(ctr++) + "-" + std::to_string(rd() % 100000));
         std::error_code ec;
         if (fs::create_directories(path, ec)) return;
     }

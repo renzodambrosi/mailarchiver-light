@@ -1,7 +1,10 @@
-# Mail Archiver Win - compilazione con MinGW-w64 (statica, nessuna DLL esterna)
-#   da Linux:  make            (serve x86_64-w64-mingw32-g++ "posix")
-#   da MSYS2:  make CROSS=     (shell MINGW64, con mingw-w64-x86_64-gcc)
-CROSS ?= x86_64-w64-mingw32-
+comma := ,
+PLATFORM ?= $(if $(filter Windows_NT,$(OS)),windows,$(if $(filter Darwin,$(shell uname -s)),macos,linux))
+VERSION := $(shell cat VERSION)
+B = build/$(PLATFORM)
+TP = third_party
+ifeq ($(PLATFORM),windows)
+CROSS ?= $(if $(filter Windows_NT,$(OS)),,x86_64-w64-mingw32-)
 CXX = $(CROSS)g++
 CC = $(CROSS)gcc
 WINDRES = $(CROSS)windres
@@ -9,45 +12,62 @@ TP = third_party
 CURL = $(TP)/curl-win
 
 DEFS = -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DCURL_STATICLIB
-INC = -Isrc -I$(TP)/sqlite -I$(TP)/httplib -I$(TP) -I$(TP)/miniz -I$(CURL)/include -Ibuild
+LDFLAGS = -municode -static -static-libgcc -static-libstdc++ -s
+LIBS = $(CURL)/lib/libcurl.a -lws2_32 -lcrypt32 -lbcrypt -lsecur32 -liphlpapi -lnormaliz -lshell32 -lole32 -luser32 -ladvapi32 -lshlwapi
+
+EXTRA_INC = -I$(CURL)/include
+RES = $(B)/res.o
+EXT = .exe
+else
+UNIX_LIBS ?= -lcurl -lsodium -pthread
+LIBS = $(UNIX_LIBS)
+ifeq ($(PLATFORM),macos)
+LIBS += -liconv
+EXTRA_INC = -I$(shell brew --prefix libsodium)/include
+LDFLAGS = -L$(shell brew --prefix libsodium)/lib
+endif
+endif
+DEFS += -DAPP_VERSION='"$(VERSION)"'
+INC = -Isrc -I$(TP)/sqlite -I$(TP)/httplib -I$(TP) -I$(TP)/miniz $(EXTRA_INC) -I$(B)
 CXXFLAGS = -std=c++17 -O2 -Wall -Wno-unused-function -Wno-sign-compare $(DEFS) $(INC)
 SQLITE_FLAGS = -DSQLITE_ENABLE_FTS5 -DSQLITE_THREADSAFE=2 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_FOREIGN_KEYS=1 \
   -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=1 -DSQLITE_MAX_MMAP_SIZE=1073741824
 CFLAGS = -O2 $(DEFS) $(INC)
-LDFLAGS = -municode -static -static-libgcc -static-libstdc++ -s
-LIBS = $(CURL)/lib/libcurl.a -lws2_32 -lcrypt32 -lbcrypt -lsecur32 -liphlpapi -lnormaliz -lshell32 -lole32 -luser32 -ladvapi32 -lshlwapi
-
 SRCS = $(wildcard src/*.cpp)
-OBJS = $(patsubst src/%.cpp,build/%.o,$(SRCS)) build/sqlite3.o build/miniz.o build/res.o
+OBJS = $(patsubst src/%.cpp,$(B)/%.o,$(SRCS)) $(B)/sqlite3.o $(B)/miniz.o $(RES)
 UI = $(wildcard ui/*)
 
-all: dist/MailArchiver.exe
+all: $(B)/MailArchiver$(EXT)
 
-build/ui_data.h: $(UI) tools/embed.py
-	@mkdir -p build
-	python3 tools/embed.py ui build/ui_data.h
+$(B)/ui_data.h: $(UI) VERSION tools/embed.py
+	@mkdir -p $(B)
+	python3 tools/embed.py ui $(B)/ui_data.h
 
-build/%.o: src/%.cpp $(wildcard src/*.h) build/ui_data.h
-	@mkdir -p build
+$(B)/%.o: src/%.cpp VERSION $(wildcard src/*.h src/*.inc) $(B)/ui_data.h
+	@mkdir -p $(B)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-build/sqlite3.o: $(TP)/sqlite/sqlite3.c
-	@mkdir -p build
+$(B)/sqlite3.o: $(TP)/sqlite/sqlite3.c
+	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(SQLITE_FLAGS) -c $< -o $@
 
-build/miniz.o: $(TP)/miniz/miniz.c
-	@mkdir -p build
+$(B)/miniz.o: $(TP)/miniz/miniz.c
+	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-build/res.o: res/app.rc res/app.manifest res/app.ico
-	@mkdir -p build
-	$(WINDRES) -I res res/app.rc -O coff -o $@
+$(B)/res.o: res/app.rc res/app.manifest res/app.ico VERSION
+	@mkdir -p $(B)
+	$(WINDRES) -I res res/app.rc -DAPP_VER=$(VERSION) -DVER_NUM=$(subst .,$(comma),$(VERSION)),0 -O coff -o $@
 
-dist/MailArchiver.exe: $(OBJS)
-	@mkdir -p dist
+$(B)/MailArchiver$(EXT): $(OBJS)
+	@mkdir -p $(B)
 	$(CXX) $(LDFLAGS) -o $@ $(OBJS) $(LIBS)
 
 clean:
-	rm -rf build dist/MailArchiver.exe
+	rm -rf $(B)
 
 .PHONY: all clean
+
+.PHONY: release
+release:
+	python3 tools/release.py

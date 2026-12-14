@@ -1,6 +1,9 @@
+#include "platform.h"
 #include "msg.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <cstring>
 #include <map>
@@ -135,7 +138,7 @@ std::string b64_lines(const std::string& data) {
 std::string boundary() {
     static unsigned n = 0;
     char b[64];
-    snprintf(b, sizeof b, "----=_MailArchiver_%08lx_%u", (unsigned long)GetTickCount(), ++n);
+    snprintf(b, sizeof b, "----=_MailArchiver_%08lx_%u", (unsigned long)std::chrono::steady_clock::now().time_since_epoch().count(), ++n);
     return b;
 }
 

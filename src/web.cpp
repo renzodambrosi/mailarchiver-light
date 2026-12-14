@@ -1,6 +1,9 @@
+#include "platform.h"
 #include "web.h"
 
+#ifdef _WIN32
 #include <winsock2.h>
+#endif
 
 #include <mutex>
 #include <thread>
@@ -326,12 +329,17 @@ fs::path resolve_import(const std::string& root_id, const std::string& rel) {
         std::string clean = util::replace_all(rel, "\\", "/");
         while (!clean.empty() && clean[0] == '/') clean.erase(0, 1);
         fs::path p = fs::weakly_canonical(base / util::u8path(clean), ec);
+#ifdef _WIN32
         std::wstring b = base.wstring(), q = p.wstring();
         auto low = [](std::wstring s) { for (auto& c : s) c = towlower(c); return s; };
         b = low(b);
         q = low(q);
         if (!b.empty() && b.back() != L'\\') b += L'\\';
         if (q + L"\\" != b && q.rfind(b, 0) != 0) throw HttpError(400, "percorso non valido");
+#else
+        auto suffix=p.lexically_relative(base);
+        if(ec || suffix.empty() || *suffix.begin()=="..") throw HttpError(400,"percorso non valido");
+#endif
         return p;
     }
     throw HttpError(404, "cartella di import non configurata");
@@ -389,7 +397,7 @@ void serve_file(httplib::Response& res, const fs::path& p, const std::string& mi
     res.set_header("Content-Disposition", content_disposition("attachment", name));
     auto path = std::make_shared<fs::path>(p);
     res.set_content_provider(size, mime_type, [path](size_t offset, size_t length, httplib::DataSink& sink) {
-        FILE* f = _wfopen(path->wstring().c_str(), L"rb");
+        FILE* f = open_path(*path, "rb");
         if (!f) return false;
         _fseeki64(f, (long long)offset, SEEK_SET);
         std::vector<char> buf(std::min<size_t>(length, 1 << 20));
@@ -527,9 +535,14 @@ void setup(httplib::Server& svr) {
         for (auto it = fs::directory_iterator(p, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::directory_iterator();
              it.increment(ec)) {
             std::error_code e2;
+#ifdef _WIN32
             std::wstring fnw = it->path().filename().wstring();
             DWORD attr = GetFileAttributesW(it->path().wstring().c_str());
             if (attr != INVALID_FILE_ATTRIBUTES && (attr & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) continue;
+#else
+            auto fnw=util::widen(it->path().filename().string());
+            if(fnw.empty() || fnw[0]==L'.') continue;
+#endif
             bool dir = it->is_directory(e2);
             json x = {{"name", util::narrow(fnw)}, {"dir", dir}, {"size", nullptr}};
             if (!dir) x["size"] = int64_t(it->file_size(e2));
@@ -897,7 +910,12 @@ void setup(httplib::Server& svr) {
                         {"dedup_mode", settings.dedup_mode}, {"ms_oauth", !settings.ms_client_id.empty()}, {"ms_redirect_uri", settings.ms_redirect_uri},
                         {"imap_enabled", imap_server::is_enabled()}, {"imap_running", imap_server::is_running()},
                         {"imap_port", settings.imap_server_port}, {"imap_bind", settings.imap_server_bind},
-                        {"imap_user", imap_server::user()}, {"imap_password", imap_server::password()}, {"windows", true},
+                        {"imap_user", imap_server::user()}, {"imap_password", imap_server::password()}, {"version", APP_VERSION},
+#ifdef _WIN32
+                        {"windows", true},
+#else
+                        {"windows", false},
+#endif
                         {"tools", tools}, {"ini_path", util::path_u8(settings.ini_path)}, {"data_dir", util::path_u8(settings.data_dir)},
                         {"export_dir", util::path_u8(settings.export_dir)}});
     }));

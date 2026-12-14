@@ -346,10 +346,16 @@ void init_schema() {
 }  // namespace db
 
 // conversione minuscole Unicode (Windows)
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include "util.h"
 std::string lower_unicode(const char* p, int n) {
     std::wstring w = util::widen(std::string_view(p, size_t(n)));
+#ifdef _WIN32
     if (!w.empty()) CharLowerBuffW(w.data(), (DWORD)w.size());
+#else
+    for(auto& c:w) c=towlower(c);
+#endif
     return util::narrow(w);
 }

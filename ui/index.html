@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mail Archiver</title>
+<title>Mail Archiver Light @VERSION@</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">Mail Archiver</div>
+  <div class="brand">Mail Archiver Light @VERSION@</div>
   <nav>
     <button data-tab="search" class="active">Archivio</button>
     <button data-tab="import">Importa</button>
@@ -429,14 +429,14 @@
 <div id="oauthdlg" class="overlay hidden">
   <div class="dialog">
     <h3>Autorizza account Microsoft</h3>
-    <p>Si apre la pagina di accesso Microsoft in una nuova scheda (come in Thunderbird). Dopo l'accesso verrai
-      riportato a Mail Archiver e l'account risulterà collegato.</p>
+    <p>Accedi nel browser. Con l’ID predefinito Microsoft mostra il nome Thunderbird.
+      Se la pagina finale non si apre, usa il campo qui sotto per completare l’accesso.</p>
     <div class="form-actions"><a id="oauth-open" class="btn primary" target="_blank" rel="noopener">Apri l'accesso Microsoft</a></div>
     <div id="oauth-status" class="card">In attesa dell'accesso…</div>
     <details>
       <summary>La pagina finale dice "impossibile raggiungere il sito"?</summary>
-      <p class="hint">Succede se il browser non è sulla stessa macchina di Mail Archiver (il redirect va a
-        <code id="oauth-redirect"></code>). Copia l'indirizzo completo dalla barra del browser e incollalo qui.</p>
+      <p class="hint">Il browser viene indirizzato a
+        <code id="oauth-redirect"></code>. Copia l'indirizzo completo dalla barra del browser e incollalo qui.</p>
       <input id="oauth-paste" placeholder="http://localhost:…/api/oauth/ms/callback?code=…&amp;state=…">
       <div class="form-actions"><button id="oauth-paste-go">Completa</button></div>
     </details>

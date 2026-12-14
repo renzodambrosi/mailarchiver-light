@@ -14,6 +14,7 @@ for i, name in enumerate(sorted(os.listdir(src))):
     if not os.path.isfile(p):
         continue
     data = open(p, "rb").read()
+    if name == "index.html": data = data.replace(b"@VERSION@", open("VERSION","rb").read().strip())
     body = ",".join(str(b) for b in data)
     lines.append(f"static const unsigned char ui_f{i}[] = {{{body}}};")
     mime = MIME.get(os.path.splitext(name)[1].lower(), "application/octet-stream")

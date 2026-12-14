@@ -1,3 +1,4 @@
+#include "platform.h"
 // Importazione da file e cartelle: eml, emlx, mbox (anche Google Takeout), msg, pst (readpst), zip, tar/tgz.
 #include "importer.h"
 
@@ -178,7 +179,7 @@ void extract_zip(const fs::path& zip, const fs::path& dest, jobs::Ctx* ctx) {
     std::string zp = util::path_u8(zip);
     // miniz apre i file con fopen: per i nomi Unicode si legge con le API wide e si apre dalla memoria se piccolo,
     // altrimenti tramite FILE* aperto con _wfopen
-    FILE* f = _wfopen(zip.wstring().c_str(), L"rb");
+    FILE* f = open_path(zip, "rb");
     if (!f) throw std::runtime_error("impossibile aprire " + zp);
     _fseeki64(f, 0, SEEK_END);
     auto size = _ftelli64(f);
@@ -195,7 +196,7 @@ void extract_zip(const fs::path& zip, const fs::path& dest, jobs::Ctx* ctx) {
         if (!inside(dest, target)) continue;
         std::error_code ec;
         fs::create_directories(target.parent_path(), ec);
-        FILE* out = _wfopen(target.wstring().c_str(), L"wb");
+        FILE* out = open_path(target, "wb");
         if (!out) continue;
         bool ok = mz_zip_reader_extract_to_cfile(&za, i, out, 0);
         fclose(out);
@@ -209,7 +210,7 @@ void extract_zip(const fs::path& zip, const fs::path& dest, jobs::Ctx* ctx) {
 class Reader {
 public:
     explicit Reader(const fs::path& p) {
-        f_ = _wfopen(p.wstring().c_str(), L"rb");
+        f_ = open_path(p, "rb");
         if (!f_) throw std::runtime_error("impossibile aprire " + util::path_u8(p));
         unsigned char m[2] = {0, 0};
         size_t n = fread(m, 1, 2, f_);
@@ -328,7 +329,7 @@ void extract_tar(const fs::path& file, const fs::path& dest, jobs::Ctx* ctx) {
         if ((type != '0' && type != '\0') || !inside(dest, target)) { rd.skip(padded); continue; }
         std::error_code ec;
         fs::create_directories(target.parent_path(), ec);
-        FILE* out = _wfopen(target.wstring().c_str(), L"wb");
+        FILE* out = open_path(target, "wb");
         if (!out && ctx) ctx->log("tar: impossibile estrarre " + name);
         size_t left = size;
         char buf[65536];

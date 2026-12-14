@@ -1,3 +1,4 @@
+#include "platform.h"
 #include "archive.h"
 
 #include <cstdio>
@@ -217,7 +218,7 @@ std::pair<json, std::string> export_selection_job(jobs::Ctx& ctx) {
     fs::path final_p = settings.export_dir / util::u8path(name);
     fs::path tmp = settings.export_dir / util::u8path("." + name + ".part");
     int64_t n = 0, skipped = 0;
-    FILE* f = _wfopen(tmp.wstring().c_str(), L"wb");
+    FILE* f = open_path(tmp, "wb");
     if (!f) throw std::runtime_error("impossibile scrivere nella cartella delle esportazioni: " + util::path_u8(settings.export_dir));
     mz_zip_archive za{};
     bool zip = fmt == "zip";

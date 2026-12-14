@@ -1,0 +1,4 @@
+*.ini text eol=lf
+*.rtf -text
+*.exe binary
+**/MailArchiver binary

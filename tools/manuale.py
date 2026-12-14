@@ -1,12 +1,15 @@
 import sys
 out = sys.argv[1]
 DOC = r"""
-#Mail Archiver Win – Manuale
-!Archivio di posta locale per Windows · versione 1.0
+#Mail Archiver Light – Manuale
+!Archivio di posta locale · versione @VERSION@
 =1. Che cos'è
 Mail Archiver conserva in un archivio locale le email dei tuoi account e dei file di posta (EML, MSG, MBOX, PST, Google Takeout, archivi ZIP). Ogni email è conservata identica all'originale e si ritrova con una ricerca anche nel testo degli allegati (PDF, Word, Excel, immagini con OCR…).
-Il programma è un solo file, MailArchiver.exe: non si installa e non richiede database. Si usa dal browser all'indirizzo http://127.0.0.1:8765, solo da questo computer (a meno che tu non cambi l'impostazione).
+SQLite è integrato. Il programma si chiama MailArchiver.exe su Windows e MailArchiver su Linux e macOS. Si usa dal browser all'indirizzo http://127.0.0.1:8765, solo da questo computer (a meno che tu non cambi l'impostazione).
 =2. Primo avvio
+*Linux@Copia MailArchiver in una cartella scrivibile, apri un terminale nella cartella ed esegui chmod +x MailArchiver e poi ./MailArchiver. Usa Ctrl+C per uscire. Per i pacchetti di Debian, Ubuntu, Fedora e Rocky Linux leggi README.md.
+*Linux e macOS@Metti i file in importa oppure indica cartella1 nella sezione [importazione]. Gli strumenti come pdftotext sono cercati nel PATH. Conserva separatamente dati/credentials.key con permessi 600 se vuoi ripristinare le credenziali insieme al backup SQLite.
+=Primo avvio su Windows
 -Crea una cartella, per esempio C:\MailArchiver, e copia dentro MailArchiver.exe. Scegli un disco con spazio: l'archivio occupa circa quanto la posta originale.
 -Fai doppio clic su MailArchiver.exe. Se Windows mostra «PC protetto da Windows», premi «Ulteriori informazioni» e poi «Esegui comunque» (il programma non è firmato digitalmente).
 -Si apre una finestra nera (il programma) e il browser sulla pagina dell'archivio. Non chiudere la finestra nera mentre usi l'archivio: chiudendola il programma termina.
@@ -59,9 +62,9 @@ Formati: .eml .emlx .msg .mbox (anche Google Takeout, con le etichette Gmail com
 =7. Account IMAP (Gmail, Microsoft 365, altri)
 Nella pagina «Account IMAP» aggiungi l'account e premi «Prova» per verificare la connessione, poi «Sincronizza». Si possono scaricare tutte le email o solo un intervallo di date; le sincronizzazioni successive scaricano solo le email nuove.
 *Gmail@abilita la verifica in due passaggi e crea una «password per le app» su https://myaccount.google.com/apppasswords; usala come password. Le etichette Gmail diventano cartelle dell'archivio.
-*Microsoft 365 / Outlook.com@serve l'ID di un'applicazione registrata presso Microsoft. Se usi già la versione Docker, copia lo stesso valore di MS_CLIENT_ID (per esempio quello di Thunderbird) in MailArchiver.ini, sezione [microsoft], voce client_id, e riavvia il programma. Poi nella pagina Account IMAP crea l'account con provider Microsoft 365 e premi «Autorizza Microsoft»: si apre la pagina di accesso Microsoft nel browser; dopo l'accesso torni automaticamente a Mail Archiver e l'account risulta collegato (come in Thunderbird). Se la pagina finale dice che il sito non è raggiungibile, copia l'indirizzo dalla barra del browser e incollalo nella finestra «Autorizza account Microsoft». Per registrare un'applicazione propria vedi il file README.md.
+*Microsoft 365 / Outlook.com@Nella pagina Account IMAP scegli Microsoft 365 e premi «Autorizza Microsoft». Il profilo predefinito usa l’ID pubblico di Thunderbird e https://localhost. Il tenant vuoto viene interpretato come common. Dopo l’accesso, anche se la pagina locale non si apre, copia l’indirizzo completo di ritorno nella finestra di Mail Archiver e premi Completa. Non condividere il codice. Per registrare un’app propria vedi README.md.
 *Altri provider@indica server, porta (993 con SSL/TLS) e password.
-Le password sono cifrate con la protezione di Windows (DPAPI): l'archivio funziona solo con il tuo utente Windows. Se sposti l'archivio su un altro PC o utente, reinserisci le password degli account.
+Su Windows le credenziali sono protette da DPAPI e legate all’utente. Se sposti l'archivio su un altro PC o utente, reinserisci le password degli account.
 Dalla stessa pagina puoi eliminare dal server le email già archiviate (prima una simulazione, poi la conferma). Il programma elimina solo le email che riesce a ricostruire identiche dall'archivio.
 +Server IMAP di deposito
 Serve a portare nell'archivio email che hai nel client di posta (Thunderbird, Outlook), semplicemente trascinandole. Nella pagina «Importa» spunta «Attiva il server IMAP di deposito»: sotto compaiono i dati da usare. Nel client di posta aggiungi un nuovo account IMAP con server 127.0.0.1, porta 1143, nessuna crittografia (password normale), utente e password indicati nella pagina; per l'invio indica un server qualsiasi, non viene usato.
@@ -108,6 +111,7 @@ hdr = (r"{\rtf1\ansi\ansicpg1252\deff0\deflang1040{\fonttbl{\f0\fswiss\fcharset0
        r"\paperw11906\paperh16838\margl1418\margr1418\margt1418\margb1418\f0\fs22" "\n")
 body = []
 n = 0
+DOC=DOC.replace("@VERSION@",open("VERSION").read().strip())
 for line in DOC.strip('\n').split('\n'):
     if not line.strip(): continue
     t, rest = line[0], line[1:]

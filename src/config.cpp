@@ -1,6 +1,9 @@
+#include "platform.h"
 #include "config.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 
@@ -18,9 +21,9 @@ std::string iso_to_tess(const std::string& iso) {
 }
 
 static const char* DEFAULT_INI = R"INI(; ============================================================================
-; Mail Archiver Win - configurazione
+; Mail Archiver Light - configurazione
 ; Le righe che iniziano con ; sono commenti. I percorsi relativi partono dalla
-; cartella di MailArchiver.exe. Dopo una modifica riavvia il programma.
+; cartella del programma. Dopo una modifica riavvia il programma.
 ; ============================================================================
 
 [generale]
@@ -43,6 +46,7 @@ deduplica = message-id
 
 [importazione]
 ; cartelle da cui si può importare (EML, mbox, MSG, PST, zip, cartelle intere)
+; Linux e macOS: esempio /home/utente/Posta. Se vuoto si usa importa.
 ; cartella1 = C:\Posta\Esportazioni
 ; cartella2 = D:\Backup email
 cartella1 =
@@ -103,11 +107,11 @@ readpst =
 
 [microsoft]
 ; Accesso OAuth2 a Microsoft 365 / Outlook.com (facoltativo, vedi manuale).
-; client_id: ID applicazione (lo stesso usato per MS_CLIENT_ID nella versione Docker)
-client_id =
-tenant = common
-; indirizzo di ritorno dopo l'accesso Microsoft (vuoto = http://localhost:<porta>/api/oauth/ms/callback)
-redirect_uri =
+; ID pubblico di Thunderbird. Per una propria app Entra sostituire ID e redirect.
+client_id = 9e5f94bc-e8a4-4e73-b8be-63364c29d753
+redirect_uri = https://localhost
+; Vuoto usa common.
+tenant =
 )INI";
 
 void write_default_ini(const fs::path& p) {
@@ -161,9 +165,13 @@ fs::path resolve(const fs::path& base, const std::string& v) {
 }
 
 std::wstring env(const wchar_t* name) {
+#ifdef _WIN32
     wchar_t buf[2048];
     DWORD n = GetEnvironmentVariableW(name, buf, 2048);
     return n && n < 2048 ? std::wstring(buf, n) : std::wstring();
+#else
+    return {};
+#endif
 }
 
 // Cerca un eseguibile: valore dell'ini, poi cartella strumenti (ricorsiva, profondità limitata), poi percorsi noti.
@@ -176,6 +184,7 @@ fs::path find_tool(const std::string& configured, const fs::path& tools_dir, con
         LOG("ATTENZIONE: strumento non trovato: " << configured);
         return {};
     }
+#ifdef _WIN32
     if (fs::is_directory(tools_dir, ec)) {
         fs::recursive_directory_iterator it(tools_dir, fs::directory_options::skip_permission_denied, ec), end;
         for (; !ec && it != end; it.increment(ec)) {
@@ -186,6 +195,20 @@ fs::path find_tool(const std::string& configured, const fs::path& tools_dir, con
                 if (_wcsicmp(fn.c_str(), n.c_str()) == 0) return it->path();
         }
     }
+#else
+    for (auto& n:names) {
+        auto bin=fs::path(util::narrow(n)).stem().string();
+        if(bin.find("gswin")==0) bin="gs";
+        auto dirs=util::split(getenv("PATH")?getenv("PATH"):"", ':');
+        dirs.insert(dirs.begin(),tools_dir.string());
+        dirs.push_back("/opt/homebrew/bin");
+        dirs.push_back("/usr/local/bin");
+        for(auto& dir:dirs){
+            auto path=fs::path(dir)/bin;
+            if(path.is_absolute() && fs::is_regular_file(path,ec) && !access(path.c_str(),X_OK)) return path;
+        }
+    }
+#endif
     for (auto& k : known) {
         if (fs::is_regular_file(k, ec)) return k;
     }
@@ -264,6 +287,7 @@ void Settings::load() {
         fs::path imp = base_dir / L"importa";
         fs::create_directories(imp, ec);
         import_roots.push_back({"i", util::path_u8(imp), imp});
+#ifdef _WIN32
         std::wstring prof = env(L"USERPROFILE");
         if (!prof.empty()) import_roots.push_back({"u", util::path_u8(fs::path(prof)), fs::path(prof)});
         DWORD mask = GetLogicalDrives();
@@ -274,6 +298,7 @@ void Settings::load() {
             if (t != DRIVE_FIXED && t != DRIVE_REMOVABLE && t != DRIVE_REMOTE) continue;
             import_roots.push_back({std::string("d") + char('a' + d), util::narrow(root), fs::path(root)});
         }
+#endif
     }
 
     lang_priority.clear();
@@ -300,6 +325,9 @@ void Settings::load() {
                           program_files(L"Tesseract-OCR\\tesseract.exe"));
     std::string td = get("strumenti", "tessdata");
     tessdata = td.empty() ? (tesseract.empty() ? fs::path() : tesseract.parent_path() / L"tessdata") : resolve(base_dir, td);
+#ifndef _WIN32
+    if(td.empty()) tessdata.clear();
+#endif
     pdftotext = find_tool(get("strumenti", "pdftotext"), tools_dir, {L"pdftotext.exe"}, {});
     pdftoppm = find_tool(get("strumenti", "pdftoppm"), tools_dir, {L"pdftoppm.exe"}, {});
     if (pdftoppm.empty() && !pdftotext.empty() && fs::exists(pdftotext.parent_path() / L"pdftoppm.exe", ec))
@@ -310,9 +338,11 @@ void Settings::load() {
                             program_files(L"LibreOffice\\program\\soffice.com"));
     readpst = find_tool(get("strumenti", "readpst"), tools_dir, {L"readpst.exe"}, {});
 
-    ms_client_id = get("microsoft", "client_id");
+    auto& ms=ini["microsoft"];
+    ms_client_id = ms.count("client_id") ? ms.at("client_id") : "9e5f94bc-e8a4-4e73-b8be-63364c29d753";
     ms_tenant = get("microsoft", "tenant", "common");
-    ms_redirect_uri = get("microsoft", "redirect_uri", "http://localhost:" + std::to_string(port) + "/api/oauth/ms/callback");
+    ms_redirect_uri = !ms.count("redirect_uri") && ms_client_id=="9e5f94bc-e8a4-4e73-b8be-63364c29d753"
+        ? "https://localhost" : get("microsoft", "redirect_uri", "http://localhost:" + std::to_string(port) + "/api/oauth/ms/callback");
 }
 
 std::map<std::string, std::string> Settings::tools_status() const {

@@ -8,3 +8,6 @@ third_party/curl-src/
 MailArchiver.ini
 # l'eseguibile compilato si tiene nel repository
 !dist/MailArchiver.exe
+credentials.key
+*.sqlite*
+*.log

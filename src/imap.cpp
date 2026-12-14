@@ -1,8 +1,11 @@
+#include "platform.h"
 #include "imap.h"
 
+#ifdef _WIN32
 #include <winsock2.h>
 #include <windows.h>
 #include <bcrypt.h>
+#endif
 
 #include <algorithm>
 #include <map>
@@ -128,7 +131,7 @@ private:
         FD_ZERO(&fs);
         FD_SET(sock_, &fs);
         timeval tv{300, 0};
-        int r = select(0, for_read ? &fs : nullptr, for_read ? nullptr : &fs, nullptr, &tv);
+        int r = select(int(sock_)+1, for_read ? &fs : nullptr, for_read ? nullptr : &fs, nullptr, &tv);
         if (r == 0) throw std::runtime_error("tempo scaduto in attesa del server IMAP");
         if (r < 0) throw std::runtime_error("errore di rete");
     }
@@ -1034,8 +1037,12 @@ std::string b64url(const std::string& raw) {
 
 std::string random_token(size_t nbytes) {
     std::string b(nbytes, '\0');
+#ifdef _WIN32
     if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&b[0]), ULONG(nbytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
         throw std::runtime_error("generatore casuale non disponibile");
+#else
+    randombytes_buf(b.data(), b.size());
+#endif
     return b64url(b);
 }
 
