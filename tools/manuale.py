@@ -1,0 +1,128 @@
+import sys
+out = sys.argv[1]
+DOC = r"""
+#Mail Archiver Win – Manuale
+!Archivio di posta locale per Windows · versione 1.0
+=1. Che cos'è
+Mail Archiver conserva in un archivio locale le email dei tuoi account e dei file di posta (EML, MSG, MBOX, PST, Google Takeout, archivi ZIP). Ogni email è conservata identica all'originale e si ritrova con una ricerca anche nel testo degli allegati (PDF, Word, Excel, immagini con OCR…).
+Il programma è un solo file, MailArchiver.exe: non si installa e non richiede database. Si usa dal browser all'indirizzo http://127.0.0.1:8765, solo da questo computer (a meno che tu non cambi l'impostazione).
+=2. Primo avvio
+-Crea una cartella, per esempio C:\MailArchiver, e copia dentro MailArchiver.exe. Scegli un disco con spazio: l'archivio occupa circa quanto la posta originale.
+-Fai doppio clic su MailArchiver.exe. Se Windows mostra «PC protetto da Windows», premi «Ulteriori informazioni» e poi «Esegui comunque» (il programma non è firmato digitalmente).
+-Si apre una finestra nera (il programma) e il browser sulla pagina dell'archivio. Non chiudere la finestra nera mentre usi l'archivio: chiudendola il programma termina.
+-Al primo avvio vengono creati il file di configurazione MailArchiver.ini e le cartelle dati (archivio), esportazioni, temp e importa.
+Se fai di nuovo doppio clic con il programma già aperto, si apre solo il browser. Per avviarlo automaticamente all'accensione, metti un collegamento a MailArchiver.exe nella cartella Esecuzione automatica (tasti Windows+R, scrivi shell:startup).
+=3. Le cartelle del programma
+*MailArchiver.exe@il programma.
+*MailArchiver.ini@la configurazione (si modifica con il Blocco note; dopo una modifica riavvia il programma).
+*dati@l'archivio: archivio.sqlite (database con email, allegati e indici) e mailarchiver.log (registro). È la cartella da salvare nei backup.
+*esportazioni@i file creati con «Esporta».
+*temp@spazio di lavoro temporaneo per conversioni e OCR.
+*importa@una cartella comoda in cui copiare i file da importare.
+*strumenti@(da creare) i programmi aggiuntivi descritti nel capitolo 5.
+=4. Configurazione (MailArchiver.ini)
+Le righe che iniziano con punto e virgola sono commenti. Le voci principali:
+*[generale] porta@porta dell'interfaccia web (predefinita 8765).
+*[generale] indirizzo@127.0.0.1 = solo da questo PC; 0.0.0.0 = anche da altri PC della rete (in questo caso imposta anche password_web; utente qualsiasi).
+*[generale] apri_browser@si / no.
+*[generale] cartella_dati, cartella_esportazioni, cartella_temporanea@dove mettere archivio, esportazioni e file temporanei (anche su un altro disco, per esempio D:\Archivio\dati).
+*[generale] deduplica@message-id (consigliato: la stessa email trovata in più posti è conservata una volta) oppure hash (solo file identici).
+*[importazione] cartella1 … cartella9@cartelle da cui importare. Se sono tutte vuote compaiono la cartella importa, la tua cartella utente e i dischi del computer.
+*[indicizzazione] lingue@lingue dei documenti in ordine di priorità (it,en,fr,de…), usate per l'OCR.
+*[indicizzazione] ocr@si / no.
+*[indicizzazione] processi@quanti allegati elaborare in parallelo (2 va bene; di più su PC potenti).
+*[indicizzazione] timeout@secondi massimi per un allegato.
+*[imap] escludi_cartelle@cartelle da non sincronizzare (per esempio \Trash,\Junk o nomi di cartella).
+*[strumenti]@percorsi dei programmi aggiuntivi (capitolo 5); vuoto = ricerca automatica.
+*[microsoft] client_id@per gli account Microsoft 365 / Outlook.com (capitolo 7).
+=5. Programmi aggiuntivi da scaricare
+Senza programmi aggiuntivi l'archivio funziona già: importazione, sincronizzazione, ricerca nelle email e negli allegati di testo, HTML, RTF, Word/Excel/PowerPoint moderni (docx, xlsx, pptx), OpenDocument, SVG, DXF, ZIP ed email allegate. Per gli altri formati servono questi programmi gratuiti:
+*Poppler (PDF)@https://github.com/oschwartz10612/poppler-windows/releases – scarica Release-<versione>.zip ed estrailo in C:\MailArchiver\strumenti\poppler. Serve per il testo dei PDF e per l'OCR dei PDF scansionati.
+*Tesseract (OCR)@https://github.com/UB-Mannheim/tesseract/wiki – scarica tesseract-ocr-w64-setup-<versione>.exe e installalo; durante l'installazione, in «Additional language data», seleziona Italian e le altre lingue che ti servono. In alternativa copia la cartella installata in strumenti\tesseract. Altre lingue: file .traineddata da https://github.com/tesseract-ocr/tessdata_fast, da mettere nella cartella tessdata di Tesseract.
+*Ghostscript (EPS/PS)@https://ghostscript.com/releases/gsdnld.html – versione AGPL per Windows 64 bit; installala normalmente.
+*LibreOffice (doc, xls, ppt)@https://www.libreoffice.org/download/download-libreoffice/ – installalo normalmente. Serve solo per i vecchi formati Office (.doc .xls .ppt e simili).
+*readpst (PST di Outlook)@non ha un sito Windows ufficiale: si trova come pacchetto «readpst» in Cygwin (https://cygwin.com). Copia readpst.exe con le sue DLL in strumenti\readpst. In alternativa apri il PST con Outlook, trascina le email in una cartella del disco (diventano file .msg) e importa quella cartella.
+Il programma trova da solo i programmi nella cartella strumenti (anche in sottocartelle) e nelle installazioni standard in C:\Program Files. Se li hai messi altrove, scrivi il percorso completo nella sezione [strumenti] dell'ini, per esempio:
+>tesseract = C:\Program Files\Tesseract-OCR\tesseract.exe
+>pdftotext = D:\Programmi\poppler\Library\bin\pdftotext.exe
+Dopo aver aggiunto un programma riavvia MailArchiver: nella finestra nera, all'avvio, è elencato cosa è stato trovato. Gli allegati elaborati prima (rimasti senza testo) si rielaborano da «Esporta / Manutenzione → Reindicizza».
+Disposizione consigliata:
+>C:\MailArchiver\MailArchiver.exe
+>C:\MailArchiver\strumenti\poppler\Library\bin\pdftotext.exe
+>C:\MailArchiver\strumenti\tesseract\tesseract.exe   (oppure installato in Program Files)
+>C:\MailArchiver\strumenti\readpst\readpst.exe
+=6. Importare file di posta
+-Copia i file (o intere cartelle) in C:\MailArchiver\importa, oppure configura le tue cartelle nella sezione [importazione] dell'ini.
+-Nella pagina «Importa» scegli la cartella, entra nelle sottocartelle e premi «Importa» accanto a un file, oppure «Importa l'intera cartella corrente».
+-Facoltativo: indica la cartella di destinazione nell'archivio (per esempio Clienti/Rossi); le sottocartelle del file vengono create al suo interno.
+-L'avanzamento si segue nella pagina «Attività». Le email già presenti vengono riconosciute e non duplicate.
+Formati: .eml .emlx .msg .mbox (anche Google Takeout, con le etichette Gmail come cartelle), .zip .tar .tgz, .pst/.ost (con readpst), cartelle intere.
+=7. Account IMAP (Gmail, Microsoft 365, altri)
+Nella pagina «Account IMAP» aggiungi l'account e premi «Prova» per verificare la connessione, poi «Sincronizza». Si possono scaricare tutte le email o solo un intervallo di date; le sincronizzazioni successive scaricano solo le email nuove.
+*Gmail@abilita la verifica in due passaggi e crea una «password per le app» su https://myaccount.google.com/apppasswords; usala come password. Le etichette Gmail diventano cartelle dell'archivio.
+*Microsoft 365 / Outlook.com@serve l'ID di un'applicazione registrata presso Microsoft. Se usi già la versione Docker, copia lo stesso valore di MS_CLIENT_ID (per esempio quello di Thunderbird) in MailArchiver.ini, sezione [microsoft], voce client_id, e riavvia il programma. Poi nella pagina Account IMAP crea l'account con provider Microsoft 365 e premi «Autorizza Microsoft»: si apre la pagina di accesso Microsoft nel browser; dopo l'accesso torni automaticamente a Mail Archiver e l'account risulta collegato (come in Thunderbird). Se la pagina finale dice che il sito non è raggiungibile, copia l'indirizzo dalla barra del browser e incollalo nella finestra «Autorizza account Microsoft». Per registrare un'applicazione propria vedi il file README.md.
+*Altri provider@indica server, porta (993 con SSL/TLS) e password.
+Le password sono cifrate con la protezione di Windows (DPAPI): l'archivio funziona solo con il tuo utente Windows. Se sposti l'archivio su un altro PC o utente, reinserisci le password degli account.
+Dalla stessa pagina puoi eliminare dal server le email già archiviate (prima una simulazione, poi la conferma). Il programma elimina solo le email che riesce a ricostruire identiche dall'archivio.
+=8. Cercare
+Nella casella di ricerca scrivi parole qualsiasi: vengono cercate in oggetto, mittente, destinatari, testo e allegati. Le maiuscole e gli accenti non contano.
+*"frase esatta"@tra virgolette.
+*-parola@esclude le email che la contengono.
+*parola1 or parola2@almeno una delle due.
+La ricerca avanzata permette condizioni per campo (Da, A, CC, Oggetto, Testo, Allegati, Cartella) collegate con E / O, anche «non contiene», più intervallo di date e «solo con allegati». Da una ricerca avanzata puoi creare un filtro.
+=9. Cartelle, filtri, cestino
+*Cartelle@crea, rinomina e sposta le cartelle virtuali (anche trascinandole); assegna le email selezionate a una cartella.
+*Filtri@regole create da una ricerca, applicate in ordine alle email nuove (sincronizzazioni e importazioni). Ogni filtro ha una coda di azioni: assegna a cartella, esporta, elimina dal server IMAP, elimina dall'archivio. «Applica adesso» le esegue sulle email già archiviate.
+*Cestino locale@«Elimina → solo dati» toglie corpo e allegati ma tiene i dati per riconoscere l'email e non riscaricarla; «completa» la cancella del tutto.
+*Compatta database@(Esporta / Manutenzione) restituisce a Windows lo spazio liberato dopo molte eliminazioni.
+=10. Esportare e fare il backup
+*Selezione@dai risultati di ricerca puoi esportare le email in un file .mbox (Thunderbird e altri) o in un .zip con i file .eml divisi per cartella.
+*Intero archivio@«Esporta l'intero archivio» crea in esportazioni un file mailarchive-<data>.sqlite: una copia completa e coerente fatta anche mentre il programma è in uso.
+*Backup@salva regolarmente la cartella dati (a programma chiuso) oppure le copie .sqlite create con l'esportazione.
+*Ripristino@chiudi il programma, rinomina il file esportato in archivio.sqlite e mettilo al posto di dati\archivio.sqlite (cancella anche archivio.sqlite-wal e archivio.sqlite-shm se ci sono), poi riavvia.
+=11. Problemi frequenti
+*Il browser dice che la pagina non è raggiungibile@controlla che la finestra nera sia aperta; se la porta 8765 è occupata cambia «porta» nell'ini.
+*I PDF non vengono trovati per contenuto@manca Poppler: vedi capitolo 5 e poi Reindicizza.
+*Le immagini/scansioni non vengono lette@manca Tesseract o la lingua (.traineddata); controlla anche «ocr = si».
+*Errori di indicizzazione@la pagina Esporta / Manutenzione mostra gli allegati non leggibili con il motivo (protetti da password, danneggiati, programma mancante). «Riprova quelli in errore» li rielabora.
+*Gmail o Microsoft rifiutano l'accesso@per Gmail usa una password per le app; per Microsoft serve l'autorizzazione OAuth del capitolo 7.
+*Dettagli@il registro completo è in dati\mailarchiver.log; il dettaglio di ogni attività si apre dalla pagina «Attività».
+"""
+
+def esc(s):
+    o = []
+    for ch in s:
+        c = ord(ch)
+        if ch in '\\{}': o.append('\\' + ch)
+        elif c < 128: o.append(ch)
+        else:
+            if c > 32767: c -= 65536
+            o.append('\\u%d?' % c)
+    return ''.join(o)
+
+hdr = (r"{\rtf1\ansi\ansicpg1252\deff0\deflang1040{\fonttbl{\f0\fswiss\fcharset0 Calibri;}{\f1\fmodern\fcharset0 Consolas;}}"
+       r"{\colortbl;\red138\green74\blue31;\red90\green90\blue90;}"
+       r"\paperw11906\paperh16838\margl1418\margr1418\margt1418\margb1418\f0\fs22" "\n")
+body = []
+n = 0
+for line in DOC.strip('\n').split('\n'):
+    if not line.strip(): continue
+    t, rest = line[0], line[1:]
+    if t == '#':
+        body.append(r"\pard\sa120\qc\b\fs40\cf1 " + esc(rest) + r"\b0\fs22\cf0\par")
+    elif t == '!':
+        body.append(r"\pard\sa360\qc\i\cf2 " + esc(rest) + r"\i0\cf0\par")
+    elif t == '=':
+        body.append(r"\pard\keepn\sb300\sa120\b\fs28\cf1 " + esc(rest) + r"\b0\fs22\cf0\par")
+        n = 0
+    elif t == '-':
+        n += 1
+        body.append(r"\pard\fi-360\li720\sa80 " + str(n) + r".\tab " + esc(rest) + r"\par")
+    elif t == '*':
+        k, v = rest.split('@', 1)
+        body.append(r"\pard\fi-360\li720\sa80 \u8226?\tab \b " + esc(k) + r"\b0 : " + esc(v) + r"\par")
+    elif t == '>':
+        body.append(r"\pard\li720\sa0\f1\fs19 " + esc(rest) + r"\f0\fs22\par")
+    else:
+        body.append(r"\pard\sa120 " + esc(line) + r"\par")
+open(out, 'w', encoding='ascii').write(hdr + "\n".join(body) + "\n}")

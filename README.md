@@ -90,16 +90,29 @@ Le lingue dell'OCR e del riconoscimento si impostano in `[indicizzazione] lingue
 
 ### Microsoft 365 / Outlook.com (OAuth2)
 
-Microsoft non accetta più la password per IMAP: serve un `client_id` di un'applicazione registrata.
+Microsoft non accetta più la password per IMAP: serve l'ID (`client_id`) di un'applicazione registrata presso Microsoft.
 
-1. https://entra.microsoft.com → *Applicazioni → Registrazioni app → Nuova registrazione*;
-   tipi di account: *qualsiasi organizzazione e account Microsoft personali*.
-2. *Autenticazione → Consenti flussi client pubblici: Sì*.
-3. *Autorizzazioni API → Aggiungi → API usate dall'organizzazione → Office 365 Exchange Online →
-   Autorizzazioni delegate → IMAP.AccessAsUser.All* (più `offline_access`).
-4. Copia l'*ID applicazione (client)* in `MailArchiver.ini`: `[microsoft] client_id = …`.
-5. Nella pagina *Account IMAP* crea l'account con provider *Microsoft 365* e premi *Autorizza Microsoft*:
-   compare un codice da inserire su https://microsoft.com/devicelogin.
+- **Stesso ID della versione Docker**: se nella versione Docker usi un `MS_CLIENT_ID` (per esempio quello di
+  Thunderbird), copialo in `MailArchiver.ini`:
+  ```ini
+  [microsoft]
+  client_id = <lo stesso valore di MS_CLIENT_ID>
+  ```
+  e riavvia il programma.
+- Nella pagina *Account IMAP* crea l'account con provider *Microsoft 365* e premi **Autorizza Microsoft**: si apre
+  la pagina di accesso Microsoft nel browser; dopo l'accesso Microsoft rimanda il browser a
+  `http://localhost:8765/api/oauth/ms/callback` (cioè a Mail Archiver) e l'account risulta collegato.
+  È lo stesso metodo usato da Thunderbird e dalla versione Docker.
+- Se cambi `porta`, l'indirizzo di ritorno cambia di conseguenza; si può forzare con `redirect_uri =` nella sezione
+  `[microsoft]` (deve essere un indirizzo ammesso dalla registrazione dell'app: con l'ID di Thunderbird va bene
+  `http://localhost:<porta>/…`).
+- In alternativa, nella stessa finestra, c'è l'accesso con **codice dispositivo** (microsoft.com/devicelogin): funziona
+  solo con un'app registrata con *"Consenti flussi client pubblici"*; con l'ID di Thunderbird probabilmente no.
+
+Per registrare un'app propria: https://entra.microsoft.com → *Registrazioni app → Nuova registrazione*
+(account di qualsiasi organizzazione e personali) → *Autenticazione → Aggiungi piattaforma → App per dispositivi mobili
+e desktop* con URI di reindirizzamento `http://localhost` → *Autorizzazioni API → Office 365 Exchange Online →
+delegata → IMAP.AccessAsUser.All*; copia l'*ID applicazione (client)* in `client_id`.
 
 Per **Gmail**: attiva la verifica in due passaggi e crea una *password per le app*
 (https://myaccount.google.com/apppasswords); usala come password dell'account.
@@ -217,5 +230,4 @@ Normaliz, msvcrt).
 - "Esporta l'intero archivio" crea una copia `.sqlite` del database (si ripristina sostituendo `dati\archivio.sqlite`
   a programma chiuso); le esportazioni di selezioni e filtri sono `.mbox` o `.zip` con file EML;
 - il server IMAP di deposito non c'è;
-- l'accesso Microsoft usa solo il codice dispositivo;
 - i corpi RTF compressi dei file `.msg` (messaggi salvati solo in RTF) non vengono decodificati.

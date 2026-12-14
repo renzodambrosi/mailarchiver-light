@@ -642,8 +642,48 @@ void setup(httplib::Server& svr) {
         if (r["status"] == "ok") db::run("UPDATE accounts SET last_error=NULL WHERE id=?", id_param(req));
         send_json(res, {{"done", r["status"] == "ok"}});
     }));
-    svr.Post(R"(/api/accounts/(\d+)/oauth/authorize)", wrap([](const httplib::Request&, httplib::Response&) {
-        throw HttpError(400, "in questa versione si usa l'accesso con codice: premi \"Usa un codice\"");
+    svr.Post(R"(/api/accounts/(\d+)/oauth/authorize)", wrap([](const httplib::Request& req, httplib::Response& res) {
+        json a = db::row("SELECT username FROM accounts WHERE id=?", id_param(req));
+        if (a.is_null()) throw HttpError(404, "account inesistente");
+        try {
+            send_json(res, imap::ms_browser_start(id_param(req), a.value("username", "")));
+        } catch (const std::exception& e) {
+            throw HttpError(400, e.what());
+        }
+    }));
+    // pagina a cui Microsoft rimanda il browser dopo l'accesso
+    svr.Get("/api/oauth/ms/callback", [](const httplib::Request& req, httplib::Response& res) {
+        bool ok = true;
+        std::string msg;
+        try {
+            std::string err = qparam(req, "error_description", qparam(req, "error"));
+            imap::ms_browser_finish(qparam(req, "state"), qparam(req, "code"), err);
+            msg = "L'account Microsoft è collegato: ora puoi sincronizzarlo.";
+        } catch (const std::exception& e) {
+            ok = false;
+            msg = e.what();
+        }
+        res.status = ok ? 200 : 400;
+        res.set_content(std::string("<!DOCTYPE html><meta charset=\"utf-8\"><title>Mail Archiver</title>"
+                                    "<body style=\"font-family:system-ui,sans-serif;padding:40px;max-width:640px\"><h2 style=\"color:") +
+                            (ok ? "#2e9a52\">Autorizzazione completata" : "#c0392b\">Autorizzazione non riuscita") + "</h2><p>" +
+                            util::html_escape(msg) + "</p><p>Puoi chiudere questa scheda e tornare a Mail Archiver.</p><script>setTimeout(()=>window.close()," +
+                            (ok ? "3000" : "600000") + ")</script></body>",
+                        "text/html; charset=utf-8");
+    });
+    svr.Get("/api/oauth/ms/status", wrap([](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, imap::ms_browser_status(qparam(req, "state")));
+    }));
+    svr.Post("/api/oauth/ms/complete", wrap([](const httplib::Request& req, httplib::Response& res) {
+        std::string state, code, err;
+        imap::parse_redirect_url(jstr(body(req), "url"), state, code, err);
+        if (state.empty()) throw HttpError(400, "nell'indirizzo incollato non trovo il parametro state");
+        try {
+            imap::ms_browser_finish(state, code, err);
+        } catch (const std::exception& e) {
+            throw HttpError(400, e.what());
+        }
+        send_json(res, {{"done", true}});
     }));
 
     // archivio locale
@@ -849,7 +889,7 @@ void setup(httplib::Server& svr) {
         json tools = json::object();
         for (auto& [k, v] : settings.tools_status()) tools[k] = v.empty() ? json(nullptr) : json(v);
         send_json(res, {{"lang_priority", settings.lang_priority}, {"ocr_enabled", settings.ocr_enabled}, {"tz", "locale"},
-                        {"dedup_mode", settings.dedup_mode}, {"ms_oauth", !settings.ms_client_id.empty()}, {"ms_redirect_uri", ""},
+                        {"dedup_mode", settings.dedup_mode}, {"ms_oauth", !settings.ms_client_id.empty()}, {"ms_redirect_uri", settings.ms_redirect_uri},
                         {"imap_enabled", false}, {"imap_running", false}, {"imap_available", false}, {"windows", true},
                         {"tools", tools}, {"ini_path", util::path_u8(settings.ini_path)}, {"data_dir", util::path_u8(settings.data_dir)},
                         {"export_dir", util::path_u8(settings.export_dir)}});

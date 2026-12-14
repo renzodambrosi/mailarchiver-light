@@ -843,11 +843,29 @@ async function openOAuth(id) {
   const run = ++oauthRun;
   const st = $("#oauth-status");
   st.textContent = "Preparo la richiesta…";
+  $("#oauth-paste").value = "";
   $("#oauthdlg").classList.remove("hidden");
   $("#device-box").classList.add("hidden");
   $("#oauth-device").onclick = () => startDeviceFlow(id);
-  st.textContent = "";
-  startDeviceFlow(id);
+  let d;
+  try { d = await api(`/api/accounts/${id}/oauth/authorize`, { method: "POST" }); }
+  catch (e) { st.textContent = e.message; return; }
+  $("#oauth-open").href = d.auth_url;
+  $("#oauth-redirect").textContent = d.redirect_uri;
+  window.open(d.auth_url, "_blank", "noopener");
+  st.textContent = "In attesa dell'accesso nella scheda Microsoft… (se non si è aperta, usa il pulsante qui sopra)";
+  $("#oauth-paste-go").onclick = async () => {
+    try { await api("/api/oauth/ms/complete", { method: "POST", body: { url: $("#oauth-paste").value } }); }
+    catch (e) { st.textContent = "Errore: " + e.message; }
+  };
+  for (let i = 0; i < 400 && run === oauthRun; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    let s;
+    try { s = await api(`/api/oauth/ms/status?state=${encodeURIComponent(d.state)}`); } catch (_) { continue; }
+    if (s.status === "done") { st.textContent = "Account Microsoft autorizzato ✓"; toast("Account Microsoft autorizzato"); loadAccounts(); setTimeout(() => $("#oauthdlg").classList.add("hidden"), 1500); return; }
+    if (s.status === "error") { st.textContent = "Errore: " + s.error; return; }
+    if (s.status === "unknown") { st.textContent = "Richiesta scaduta: chiudi e riprova."; return; }
+  }
 }
 async function copyText(input) {
   const text = input.value;

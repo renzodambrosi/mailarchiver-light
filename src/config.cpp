@@ -90,9 +90,12 @@ libreoffice =
 readpst =
 
 [microsoft]
-; Accesso OAuth2 a Microsoft 365 / Outlook.com (facoltativo, vedi manuale)
+; Accesso OAuth2 a Microsoft 365 / Outlook.com (facoltativo, vedi manuale).
+; client_id: ID applicazione (lo stesso usato per MS_CLIENT_ID nella versione Docker)
 client_id =
 tenant = common
+; indirizzo di ritorno dopo l'accesso Microsoft (vuoto = http://localhost:<porta>/api/oauth/ms/callback)
+redirect_uri =
 )INI";
 
 void write_default_ini(const fs::path& p) {
@@ -293,6 +296,7 @@ void Settings::load() {
 
     ms_client_id = get("microsoft", "client_id");
     ms_tenant = get("microsoft", "tenant", "common");
+    ms_redirect_uri = get("microsoft", "redirect_uri", "http://localhost:" + std::to_string(port) + "/api/oauth/ms/callback");
 }
 
 std::map<std::string, std::string> Settings::tools_status() const {

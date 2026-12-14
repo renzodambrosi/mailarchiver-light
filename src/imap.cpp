@@ -1,9 +1,12 @@
 #include "imap.h"
 
 #include <winsock2.h>
+#include <windows.h>
+#include <bcrypt.h>
 
 #include <algorithm>
 #include <map>
+#include <mutex>
 #include <set>
 
 #include <curl/curl.h>
@@ -938,6 +941,128 @@ std::pair<json, std::string> delete_job(jobs::Ctx& ctx) {
     }
     if (purged) msg += "; " + std::to_string(purged) + " della selezione sono nel cestino locale";
     return {result, msg};
+}
+
+// ---------------------------------------------------------------- OAuth2 Microsoft con il browser (PKCE)
+namespace {
+
+struct Pending { int64_t account_id; std::string verifier; int64_t created; std::string status, error; };
+std::map<std::string, Pending> g_pending;
+std::mutex g_pending_mu;
+const int64_t PENDING_TTL = 900;
+
+std::string b64url(const std::string& raw) {
+    std::string s = util::b64_encode(raw);
+    std::string o;
+    for (char c : s) {
+        if (c == '+') o += '-';
+        else if (c == '/') o += '_';
+        else if (c == '=' || c == '\r' || c == '\n') continue;
+        else o += c;
+    }
+    return o;
+}
+
+std::string random_token(size_t nbytes) {
+    std::string b(nbytes, '\0');
+    if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&b[0]), ULONG(nbytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+        throw std::runtime_error("generatore casuale non disponibile");
+    return b64url(b);
+}
+
+std::string sha256_raw(const std::string& s) {
+    std::string h = util::sha256_hex(s), out;
+    for (size_t i = 0; i + 1 < h.size(); i += 2) out += char(std::stoi(h.substr(i, 2), nullptr, 16));
+    return out;
+}
+
+std::string ms_base() { return "https://login.microsoftonline.com/" + settings.ms_tenant + "/oauth2/v2.0"; }
+
+}  // namespace
+
+json ms_browser_start(int64_t account_id, const std::string& login_hint) {
+    if (settings.ms_client_id.empty())
+        throw std::runtime_error("imposta client_id nella sezione [microsoft] del file MailArchiver.ini e riavvia il programma");
+    std::string verifier = random_token(64);
+    std::string challenge = b64url(sha256_raw(verifier));
+    std::string state = random_token(24);
+    {
+        std::lock_guard<std::mutex> g(g_pending_mu);
+        int64_t now = util::now();
+        for (auto it = g_pending.begin(); it != g_pending.end();)
+            it = now - it->second.created > PENDING_TTL ? g_pending.erase(it) : std::next(it);
+        g_pending[state] = {account_id, verifier, now, "pending", ""};
+    }
+    // nessun "prompt": come Thunderbird (prompt=select_account può far ripresentare la scelta all'infinito)
+    std::string url = ms_base() + "/authorize?client_id=" + util::url_encode(settings.ms_client_id) +
+                      "&response_type=code&redirect_uri=" + util::url_encode(settings.ms_redirect_uri) +
+                      "&response_mode=query&scope=" + util::url_encode(MS_SCOPE) + "&state=" + state +
+                      "&code_challenge=" + challenge + "&code_challenge_method=S256";
+    if (!login_hint.empty()) url += "&login_hint=" + util::url_encode(login_hint);
+    return {{"auth_url", url}, {"state", state}, {"redirect_uri", settings.ms_redirect_uri}};
+}
+
+json ms_browser_status(const std::string& state) {
+    std::lock_guard<std::mutex> g(g_pending_mu);
+    auto it = g_pending.find(state);
+    if (it == g_pending.end()) return {{"status", "unknown"}, {"error", nullptr}};
+    return {{"status", it->second.status}, {"error", it->second.error.empty() ? json(nullptr) : json(it->second.error)}};
+}
+
+int64_t ms_browser_finish(const std::string& state, const std::string& code, const std::string& error) {
+    Pending p;
+    {
+        std::lock_guard<std::mutex> g(g_pending_mu);
+        auto it = g_pending.find(state);
+        if (it == g_pending.end() || util::now() - it->second.created > PENDING_TTL)
+            throw std::runtime_error("richiesta di autorizzazione sconosciuta o scaduta: riprova dalla pagina Account IMAP");
+        if (it->second.status == "done") throw std::runtime_error("autorizzazione già completata");
+        p = it->second;
+    }
+    auto fail = [&](const std::string& e) {
+        std::lock_guard<std::mutex> g(g_pending_mu);
+        auto it = g_pending.find(state);
+        if (it != g_pending.end()) { it->second.status = "error"; it->second.error = e; }
+        throw std::runtime_error(e);
+    };
+    if (!error.empty()) fail(error);
+    if (code.empty()) fail("codice di autorizzazione mancante");
+    json r;
+    try {
+        r = http_post_form(ms_base() + "/token",
+                           "grant_type=authorization_code&client_id=" + util::url_encode(settings.ms_client_id) + "&code=" +
+                               util::url_encode(code) + "&redirect_uri=" + util::url_encode(settings.ms_redirect_uri) +
+                               "&code_verifier=" + util::url_encode(p.verifier) + "&scope=" + util::url_encode(MS_SCOPE));
+    } catch (const std::exception& e) {
+        fail(e.what());
+    }
+    if (!r.contains("access_token")) fail(r.value("error_description", r.value("error", std::string("errore OAuth"))));
+    r["expires_at"] = util::now() + r.value("expires_in", 3600) - 60;
+    db::run("UPDATE accounts SET oauth_enc=?, auth_type='oauth2_ms', last_error=NULL WHERE id=?", util::dpapi_protect(r.dump()), p.account_id);
+    {
+        std::lock_guard<std::mutex> g(g_pending_mu);
+        auto it = g_pending.find(state);
+        if (it != g_pending.end()) { it->second.status = "done"; it->second.verifier.clear(); }
+    }
+    return p.account_id;
+}
+
+void parse_redirect_url(const std::string& url, std::string& state, std::string& code, std::string& error) {
+    std::string u = util::trim(url);
+    size_t q = u.find('?');
+    std::string qs = q == std::string::npos ? u : u.substr(q + 1);
+    size_t h = qs.find('#');
+    if (h != std::string::npos) qs = qs.substr(0, h);
+    std::string err, desc;
+    for (auto& kv : util::split(qs, '&')) {
+        size_t e = kv.find('=');
+        std::string k = kv.substr(0, e), v = e == std::string::npos ? "" : util::url_decode(util::replace_all(kv.substr(e + 1), "+", " "));
+        if (k == "state") state = v;
+        else if (k == "code") code = v;
+        else if (k == "error") err = v;
+        else if (k == "error_description") desc = v;
+    }
+    error = desc.empty() ? err : desc;
 }
 
 }  // namespace imap

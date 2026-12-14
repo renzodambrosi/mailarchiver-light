@@ -424,10 +424,21 @@
 <div id="oauthdlg" class="overlay hidden">
   <div class="dialog">
     <h3>Autorizza account Microsoft</h3>
-    <p>Accedi da qualsiasi browser su microsoft.com/devicelogin con il codice qui sotto. Serve il <code>client_id</code>
-      di un'app registrata in Microsoft Entra con "Allow public client flows" attivo (vedi manuale).</p>
+    <p>Si apre la pagina di accesso Microsoft in una nuova scheda (come in Thunderbird). Dopo l'accesso verrai
+      riportato a Mail Archiver e l'account risulterà collegato.</p>
+    <div class="form-actions"><a id="oauth-open" class="btn primary" target="_blank" rel="noopener">Apri l'accesso Microsoft</a></div>
     <div id="oauth-status" class="card">In attesa dell'accesso…</div>
-    <div>
+    <details>
+      <summary>La pagina finale dice "impossibile raggiungere il sito"?</summary>
+      <p class="hint">Succede se il browser non è sulla stessa macchina di Mail Archiver (il redirect va a
+        <code id="oauth-redirect"></code>). Copia l'indirizzo completo dalla barra del browser e incollalo qui.</p>
+      <input id="oauth-paste" placeholder="http://localhost:…/api/oauth/ms/callback?code=…&amp;state=…">
+      <div class="form-actions"><button id="oauth-paste-go">Completa</button></div>
+    </details>
+    <details>
+      <summary>Alternativa: codice dispositivo</summary>
+      <p class="hint">Accedi da qualsiasi dispositivo su microsoft.com/devicelogin con un codice.
+        Richiede "Allow public client flows" nella registrazione dell'app.</p>
       <div class="form-actions"><button id="oauth-device">Usa codice dispositivo</button></div>
       <div id="device-box" class="device-box hidden">
         <div>1. Apri <a id="device-url" target="_blank" rel="noopener"></a></div>
@@ -438,7 +449,7 @@
         </div>
         <div class="hint" id="device-expiry"></div>
       </div>
-    </div>
+    </details>
     <div class="form-actions"><button id="oauth-close">Chiudi</button></div>
   </div>
 </div>

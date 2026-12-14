@@ -24,6 +24,13 @@ std::pair<json, std::string> delete_job(jobs::Ctx& ctx);   // cancellazione dal 
 json ms_device_start(int64_t account_id);
 json ms_device_poll(int64_t account_id, const std::string& device_code);
 
+// OAuth2 Microsoft con il browser (authorization code + PKCE, come Thunderbird)
+json ms_browser_start(int64_t account_id, const std::string& login_hint);  // {auth_url, state, redirect_uri}
+json ms_browser_status(const std::string& state);                           // {status, error}
+int64_t ms_browser_finish(const std::string& state, const std::string& code, const std::string& error);  // salva i token
+// Da un indirizzo di ritorno incollato: (state, code, errore)
+void parse_redirect_url(const std::string& url, std::string& state, std::string& code, std::string& error);
+
 void global_init();
 std::string utf7_decode(const std::string& s);
 

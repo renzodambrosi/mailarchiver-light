@@ -47,7 +47,7 @@ struct Settings {
     fs::path tesseract, tessdata, pdftotext, pdftoppm, ghostscript, libreoffice, readpst;
 
     // [microsoft] OAuth2 (facoltativo)
-    std::string ms_client_id, ms_tenant = "common";
+    std::string ms_client_id, ms_tenant = "common", ms_redirect_uri;
 
     void load();
     std::map<std::string, std::string> tools_status() const;  // per la pagina di configurazione
