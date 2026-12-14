@@ -7,7 +7,8 @@ DOC = r"""
 Mail Archiver conserva in un archivio locale le email dei tuoi account e dei file di posta (EML, MSG, MBOX, PST, Google Takeout, archivi ZIP). Ogni email è conservata identica all'originale e si ritrova con una ricerca anche nel testo degli allegati (PDF, Word, Excel, immagini con OCR…).
 SQLite è integrato. Il programma si chiama MailArchiver.exe su Windows e MailArchiver su Linux e macOS. Si usa dal browser all'indirizzo http://127.0.0.1:8765, solo da questo computer (a meno che tu non cambi l'impostazione).
 =2. Primo avvio
-*Linux@Copia MailArchiver in una cartella scrivibile, apri un terminale nella cartella ed esegui chmod +x MailArchiver e poi ./MailArchiver. Usa Ctrl+C per uscire. Per i pacchetti di Debian, Ubuntu, Fedora e Rocky Linux leggi README.md.
+*Linux con pacchetto@Installa il file .deb con sudo apt install ./nomefile.deb oppure il file .rpm con sudo dnf install ./nomefile.rpm. Apri Mail Archiver Light dal menu Applicazioni. Lascia aperto il terminale con il registro e usa Ctrl+C per terminare. Il programma salva configurazione e archivio in ~/.local/share/mailarchiver-light/ o nella cartella XDG_DATA_HOME/mailarchiver-light/.
+*Linux portatile@Copia MailArchiver in una cartella scrivibile, apri un terminale nella cartella ed esegui chmod +x MailArchiver e poi ./MailArchiver. Usa Ctrl+C per uscire. Per i pacchetti di Debian, Ubuntu, Fedora e Rocky Linux leggi README.md.
 *Linux e macOS@Metti i file in importa oppure indica cartella1 nella sezione [importazione]. Gli strumenti come pdftotext sono cercati nel PATH. Conserva separatamente dati/credentials.key con permessi 600 se vuoi ripristinare le credenziali insieme al backup SQLite.
 =Primo avvio su Windows
 -Crea una cartella, per esempio C:\MailArchiver, e copia dentro MailArchiver.exe. Scegli un disco con spazio: l'archivio occupa circa quanto la posta originale.
