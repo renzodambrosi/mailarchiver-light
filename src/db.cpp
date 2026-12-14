@@ -79,7 +79,7 @@ json Stmt::row_json() const {
                 // colonne JSON: params/result/criteria/actions
                 if ((n == "params" || n == "result" || n == "criteria" || n == "actions" || n == "action_params") &&
                     !s.empty() && (s[0] == '{' || s[0] == '[')) {
-                    try { o[n] = json::parse(s); break; } catch (...) {}
+                    try { json v = json::parse(s); json_strip_nulls(v); o[n] = std::move(v); break; } catch (...) {}
                 }
                 o[n] = s;
             }

@@ -12,6 +12,19 @@
 
 using json = nlohmann::json;
 
+// Nei campi degli oggetti null vale "non indicato": si tolgono, così j.value("campo", predefinito) usa il
+// predefinito invece di fallire con "type must be boolean, but is null" (l'interfaccia manda null per i campi vuoti).
+inline void json_strip_nulls(json& j) {
+    if (j.is_object()) {
+        for (auto it = j.begin(); it != j.end();) {
+            if (it->is_null()) it = j.erase(it);
+            else { json_strip_nulls(*it); ++it; }
+        }
+    } else if (j.is_array()) {
+        for (auto& x : j) json_strip_nulls(x);
+    }
+}
+
 namespace db {
 
 struct Error : std::runtime_error {

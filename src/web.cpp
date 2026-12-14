@@ -58,6 +58,7 @@ json body(const httplib::Request& req) {
     if (req.body.empty()) return json::object();
     json j = json::parse(req.body, nullptr, false);
     if (j.is_discarded()) throw HttpError(400, "JSON non valido");
+    json_strip_nulls(j);
     return j;
 }
 

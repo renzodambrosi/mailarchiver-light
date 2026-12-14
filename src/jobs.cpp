@@ -81,6 +81,7 @@ static void loop() {
                     id = s.i64(0);
                     type = s.str(1);
                     params = json::parse(s.str(2), nullptr, false);
+                    json_strip_nulls(params);
                 }
                 s.exec();
             }
