@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Mail Archiver Light
+GenericName=Email archive
+GenericName[it]=Archivio di posta
+Comment=Open the local archive and show the log in a terminal
+Comment[it]=Apri l’archivio locale e mostra il registro in un terminale
+Exec=/usr/bin/mailarchiver-light
+TryExec=/usr/bin/mailarchiver-light
+Icon=mailarchiver-light
+Terminal=true
+Categories=Network;Email;
+Keywords=mail;IMAP;archive;
+Keywords[it]=posta;archivio;IMAP;

@@ -14,9 +14,12 @@ for line in (folder/"SHA256SUMS").read_text().splitlines():
     path=folder/name
     if hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
         raise SystemExit("Impronta errata: "+name)
+    if path.suffix in (".deb",".rpm"):
+        (out/name).write_bytes(path.read_bytes())
+        continue
     if path.parent==folder:
         common.append(path)
-hashes=[]
+hashes=[hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name+"\n" for p in sorted(out.iterdir()) if p.suffix in (".deb",".rpm")]
 for target in sorted(folder.iterdir()):
     if not target.is_dir():
         continue

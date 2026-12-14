@@ -245,6 +245,20 @@ std::vector<fs::path> program_files(const std::wstring& rel) {
 
 void Settings::load() {
     base_dir = util::exe_dir();
+#ifdef __linux__
+    // Il pacchetto installa il binario in /usr/bin. La build portatile
+    // conserva invece tutti i percorsi relativi alla propria directory.
+    if (fs::canonical("/proc/self/exe").filename() == "mailarchiver-light") {
+        const char* data = std::getenv("XDG_DATA_HOME");
+        const char* home = std::getenv("HOME");
+        if (data && *data == '/') base_dir = fs::path(data);
+        else if (home && *home == '/') base_dir = fs::path(home) / ".local/share";
+        else throw std::runtime_error("Impostare HOME o XDG_DATA_HOME");
+        base_dir /= "mailarchiver-light";
+        fs::create_directories(base_dir);
+        LOG("Configurazione e dati in " << base_dir.string());
+    }
+#endif
     ini_path = base_dir / L"MailArchiver.ini";
     std::error_code ec;
     if (!fs::exists(ini_path, ec)) {

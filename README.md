@@ -3,7 +3,49 @@
 Archivio di posta monoutente in C++17 con SQLite FTS5 integrato e interfaccia web locale.
 Deriva da Mail Archiver Win. La versione corrente si legge in [VERSION](VERSION) e nella barra dell’applicazione.
 
-## Scaricare e aggiornare
+## Installare su Linux con il gestore pacchetti
+
+Dalla [pagina Release](https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light/releases)
+scarica il pacchetto x86_64 adatto e apri il terminale nella cartella del download.
+Esegui solo il comando per il tuo sistema. I nomi seguenti sono quelli della 1.0.2.
+
+**Debian 12/13 e Ubuntu 22.04/24.04**
+
+```bash
+sudo apt update
+sudo apt install ./mailarchiver-light_1.0.2-1_amd64.deb
+```
+
+**Fedora e Rocky Linux 9/10**
+
+```bash
+sudo dnf install ./mailarchiver-light-1.0.2-1.x86_64.rpm
+```
+
+Usa APT o DNF per risolvere le dipendenze dai repository abilitati. I pacchetti locali non sono firmati.
+Verifica le impronte con SHA256SUMS della release. APT e DNF installano libcurl, certificati, supporto
+desktop, Poppler, Ghostscript e Tesseract con italiano, inglese, francese e tedesco.
+Per i PST, APT installa pst-utils. DNF installa [libpst](https://packages.fedoraproject.org/pkgs/libpst/libpst/)
+se disponibile con le dipendenze consigliate attive. Su Rocky 9 può mancare. Controlla con
+`command -v readpst` e, se serve, `dnf provides '*/readpst'`. LibreOffice rimane facoltativo.
+
+### Avvio, dati e aggiornamenti
+
+Apri **Applicazioni → Mail Archiver Light** (categoria Rete/Internet). Il collegamento usa il terminale
+predefinito del desktop per mostrare il registro e avvia il browser. Lascia aperto il terminale
+durante l’uso e premi Ctrl+C per uscire. In alternativa esegui `mailarchiver-light` senza sudo.
+Con `mailarchiver-light --no-browser` puoi aprire manualmente http://127.0.0.1:8765.
+
+Il pacchetto usa **~/.local/share/mailarchiver-light/** (oppure $XDG_DATA_HOME/mailarchiver-light/).
+Qui trovi MailArchiver.ini, dati/, esportazioni/, importa/ e temp/. Per passare dalla versione portatile
+chiudi l’app e fai una copia di sicurezza. Prima di avviare il pacchetto copia INI e tutta la cartella
+dati, inclusa credentials.key, nella directory personale indicata. Non unire due database.
+La documentazione installata si trova in /usr/share/doc/mailarchiver-light/.
+
+Per aggiornare chiudi l’app e ripeti il comando di installazione con il nuovo file. La rimozione
+con `sudo apt remove mailarchiver-light` o `sudo dnf remove mailarchiver-light` lascia intatti i dati personali.
+
+## Scaricare e aggiornare la versione portatile
 
 Apri [dist](dist) e scegli la versione desiderata. Ogni cartella contiene le impronte SHA-256, il manuale RTF,
 un esempio di configurazione e i programmi compilati per quella versione.
@@ -19,12 +61,12 @@ chiudi il programma e sostituisci solo il file eseguibile. Non avviare il progra
 lo storico se vuoi mantenere lo stesso archivio tra versioni. Per tornare a una versione precedente usa anche
 il backup corrispondente in una cartella separata.
 
-**Linux** — per esempio dalla radice del repository, con la prima release:
+**Linux** — per esempio dalla radice del repository, con la release 1.0.2:
 
 ```bash
-(cd dist/v1.0.0 && sha256sum -c SHA256SUMS)
+(cd dist/v1.0.2 && sha256sum -c SHA256SUMS)
 mkdir -p "$HOME/MailArchiver"
-install -m 755 dist/v1.0.0/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
+install -m 755 dist/v1.0.2/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
 cd "$HOME/MailArchiver"
 ./MailArchiver
 ```
@@ -150,7 +192,7 @@ Il **manuale per l'utente** è [`Manuale MailArchiver.rtf`](Manuale%20MailArchiv
 
 ## 1. Windows • primo avvio
 
-1. Copia `dist\v1.0.0\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
+1. Copia `dist\v1.0.2\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
 2. Avvialo con un doppio clic. Al primo avvio crea `MailArchiver.ini` e le cartelle `dati`, `esportazioni`,
    `temp`, `importa`, poi apre il browser su http://127.0.0.1:8765.
 3. La finestra nera è il programma: **chiudila per uscire**. Contiene anche il registro (copiato in `dati\mailarchiver.log`).
@@ -326,6 +368,8 @@ Su Linux il comando corrispondente è `python3 tools/smoke.py build/linux/MailAr
 ### Pubblicare una nuova release
 
 Usa un checkout pulito su Linux x86_64 con gli strumenti di compilazione Linux e Windows.
+Da 1.0.2 servono anche dpkg-deb, rpmbuild e objdump. Su Debian installali con
+`sudo apt install dpkg rpm binutils desktop-file-utils`. Il rilascio produce anche i due pacchetti Linux.
 `make` da solo non modifica VERSION. Per una release coordinata:
 
 ```bash

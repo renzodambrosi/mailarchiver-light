@@ -31,6 +31,9 @@ def package(version, targets):
         for item in ["MailArchiver.esempio.ini","README.md","VERSION","LIBSODIUM-LICENSE.txt"]:
             shutil.copy2(item,stage/item)
         run(sys.executable,"tools/manuale.py",str(stage/"Manuale MailArchiver.rtf"))
+        if "linux" in targets:
+            from linux_packages import build
+            build(stage,version)
         hashes=[]
         for path in sorted(stage.rglob("*")):
             if path.is_file():
