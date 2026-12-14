@@ -16,17 +16,12 @@ def build(stage,version):
     minimum=".".join(map(str,glibc))
     deb=[f"libc6 (>= {minimum})","libgcc-s1","libcurl4t64 | libcurl4","ca-certificates",
          "xdg-utils","x-terminal-emulator","poppler-utils","ghostscript","pst-utils","tesseract-ocr"]
-    rpm=[f"glibc >= {minimum}", "libgcc","libcurl.so.4()(64bit)","ca-certificates",
-         "xdg-utils","poppler-utils","ghostscript","tesseract"]
     deb.extend("tesseract-ocr-"+lang for lang in LANGS)
-    rpm.extend("tesseract-langpack-"+lang for lang in LANGS)
     if "libsodium.so." in needed:
         soname=re.search(r"libsodium\.so\.(\d+)",needed).group(1)
         deb.append("libsodium"+soname)
-        rpm.append("libsodium.so."+soname+"()(64bit)")
     if "libstdc++.so" in needed:
         deb.append("libstdc++6")
-        rpm.append("libstdc++")
     with tempfile.TemporaryDirectory() as tmp:
         top=Path(tmp)
         payload=top/"payload"
@@ -40,33 +35,7 @@ def build(stage,version):
         install("packaging/"+NAME+".svg","usr/share/icons/hicolor/scalable/apps/"+NAME+".svg")
         for doc in ["README.md","Manuale MailArchiver.rtf","MailArchiver.esempio.ini","LIBSODIUM-LICENSE.txt"]:
             install(stage/doc,"usr/share/doc/"+NAME+"/"+doc)
-        spec=top/(NAME+".spec")
-        spec.write_text(f"""Name: {NAME}
-Version: {version}
-Release: 1
-Summary: Archivio locale di posta con ricerca e OCR
-License: LicenseRef-Unspecified
-BuildArch: x86_64
-AutoReqProv: no
-Requires: {', '.join(rpm)}
-Recommends: libpst, xterm
-%description
-Mail Archiver Light con interfaccia web locale, SQLite e IMAP.
-%install
-mkdir -p "%{{buildroot}}"
-cp -a "{payload}/usr" "%{{buildroot}}/"
-%files
-%defattr(-,root,root,-)
-/usr/bin/{NAME}
-/usr/share/applications/{NAME}.desktop
-/usr/share/icons/hicolor/scalable/apps/{NAME}.svg
-/usr/share/doc/{NAME}
-""")
-        subprocess.run(["rpmbuild","-bb","--define","_topdir "+tmp,
-                        "--define","_tmppath "+tmp,"--define","_dbpath "+tmp+"/db",
-                        "--define","__os_install_post %{nil}",str(spec)],check=True)
-        result,=(top/"RPMS").rglob("*.rpm")
-        shutil.copyfile(result,stage/result.name)
+        subprocess.run(["bash","build-env/rocky.sh",str(stage.resolve())],check=True)
         metadata=payload/"DEBIAN"
         metadata.mkdir()
         (metadata/"control").write_text(f"""Package: {NAME}

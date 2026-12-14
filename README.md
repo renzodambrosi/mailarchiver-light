@@ -7,27 +7,31 @@ Deriva da Mail Archiver Win. La versione corrente si legge in [VERSION](VERSION)
 
 Dalla [pagina Release](https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light/releases)
 scarica il pacchetto x86_64 adatto e apri il terminale nella cartella del download.
-Esegui solo il comando per il tuo sistema. I nomi seguenti sono quelli della 1.0.2.
+Esegui solo il comando per il tuo sistema. I nomi seguenti sono quelli della 1.0.3.
 
 **Debian 12/13 e Ubuntu 22.04/24.04**
 
 ```bash
 sudo apt update
-sudo apt install ./mailarchiver-light_1.0.2-1_amd64.deb
+sudo apt install ./mailarchiver-light_1.0.3-1_amd64.deb
 ```
 
 **Fedora e Rocky Linux 9/10**
 
 ```bash
-sudo dnf install ./mailarchiver-light-1.0.2-1.x86_64.rpm
+sudo dnf install ./mailarchiver-light-1.0.3-1.x86_64.rpm
 ```
 
 Usa APT o DNF per risolvere le dipendenze dai repository abilitati. I pacchetti locali non sono firmati.
 Verifica le impronte con SHA256SUMS della release. APT e DNF installano libcurl, certificati, supporto
 desktop, Poppler, Ghostscript e Tesseract con italiano, inglese, francese e tedesco.
-Per i PST, APT installa pst-utils. DNF installa [libpst](https://packages.fedoraproject.org/pkgs/libpst/libpst/)
-se disponibile con le dipendenze consigliate attive. Su Rocky 9 può mancare. Controlla con
-`command -v readpst` e, se serve, `dnf provides '*/readpst'`. LibreOffice rimane facoltativo.
+Per i PST, APT installa pst-utils. Dalla versione 1.0.3 il pacchetto RPM contiene
+`/usr/libexec/mailarchiver-light/readpst` (libpst 0.6.76), utilizzabile anche senza EPEL.
+Se hai impostato `readpst` in MailArchiver.ini, il tuo percorso ha precedenza. Lascia la voce vuota
+per utilizzare la copia inclusa. Il comando non viene aggiunto al PATH di sistema.
+La licenza si trova in /usr/share/licenses/mailarchiver-light/COPYING.libpst.
+Il sorgente completo e non modificato è disponibile come libpst_0.6.76.orig.tar.gz nella stessa release.
+LibreOffice rimane facoltativo.
 
 ### Avvio, dati e aggiornamenti
 
@@ -61,12 +65,12 @@ chiudi il programma e sostituisci solo il file eseguibile. Non avviare il progra
 lo storico se vuoi mantenere lo stesso archivio tra versioni. Per tornare a una versione precedente usa anche
 il backup corrispondente in una cartella separata.
 
-**Linux** — per esempio dalla radice del repository, con la release 1.0.2:
+**Linux** — per esempio dalla radice del repository, con la release 1.0.3:
 
 ```bash
-(cd dist/v1.0.2 && sha256sum -c SHA256SUMS)
+(cd dist/v1.0.3 && sha256sum -c SHA256SUMS)
 mkdir -p "$HOME/MailArchiver"
-install -m 755 dist/v1.0.2/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
+install -m 755 dist/v1.0.3/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
 cd "$HOME/MailArchiver"
 ./MailArchiver
 ```
@@ -192,7 +196,7 @@ Il **manuale per l'utente** è [`Manuale MailArchiver.rtf`](Manuale%20MailArchiv
 
 ## 1. Windows • primo avvio
 
-1. Copia `dist\v1.0.2\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
+1. Copia `dist\v1.0.3\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
 2. Avvialo con un doppio clic. Al primo avvio crea `MailArchiver.ini` e le cartelle `dati`, `esportazioni`,
    `temp`, `importa`, poi apre il browser su http://127.0.0.1:8765.
 3. La finestra nera è il programma: **chiudila per uscire**. Contiene anche il registro (copiato in `dati\mailarchiver.log`).
@@ -368,8 +372,17 @@ Su Linux il comando corrispondente è `python3 tools/smoke.py build/linux/MailAr
 ### Pubblicare una nuova release
 
 Usa un checkout pulito su Linux x86_64 con gli strumenti di compilazione Linux e Windows.
-Da 1.0.2 servono anche dpkg-deb, rpmbuild e objdump. Su Debian installali con
-`sudo apt install dpkg rpm binutils desktop-file-utils`. Il rilascio produce anche i due pacchetti Linux.
+Servono anche dpkg-deb, Docker, curl e objdump. Su Debian installali con
+`sudo apt install dpkg docker.io curl binutils desktop-file-utils` e verifica l’accesso a Docker.
+La compilazione del pacchetto RPM avviene in Rocky Linux 9 mediante build-env/rocky.sh.
+Il Dockerfile verifica gli hash dei sorgenti e compila libsodium e readpst (libpst statica).
+Il container compila l’app con il libcurl di Rocky ed esegue rpmbuild con dipendenze ELF automatiche.
+Per ricostruire solo l’RPM dalla radice del progetto:
+```bash
+mkdir -p build/rpm-out
+python3 tools/manuale.py "build/rpm-out/Manuale MailArchiver.rtf"
+bash build-env/rocky.sh build/rpm-out
+```
 `make` da solo non modifica VERSION. Per una release coordinata:
 
 ```bash

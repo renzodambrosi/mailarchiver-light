@@ -350,7 +350,11 @@ void Settings::load() {
                             program_files_glob(L"gs", L"bin\\gswin64c.exe"));
     libreoffice = find_tool(get("strumenti", "libreoffice"), tools_dir, {L"soffice.com", L"soffice.exe"},
                             program_files(L"LibreOffice\\program\\soffice.com"));
-    readpst = find_tool(get("strumenti", "readpst"), tools_dir, {L"readpst.exe"}, {});
+    auto pst_path = get("strumenti", "readpst");
+#ifdef MAILARCHIVER_RPM
+    if (pst_path.empty()) pst_path = "/usr/libexec/mailarchiver-light/readpst";
+#endif
+    readpst = find_tool(pst_path, tools_dir, {L"readpst.exe"}, {});
 
     auto& ms=ini["microsoft"];
     ms_client_id = ms.count("client_id") ? ms.at("client_id") : "9e5f94bc-e8a4-4e73-b8be-63364c29d753";

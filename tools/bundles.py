@@ -1,6 +1,7 @@
 """Pacchetti per la pagina Release di Gitea da una versione già presente in dist."""
 from pathlib import Path
 import hashlib
+import shutil
 import tarfile
 import zipfile
 
@@ -17,9 +18,13 @@ for line in (folder/"SHA256SUMS").read_text().splitlines():
     if path.suffix in (".deb",".rpm"):
         (out/name).write_bytes(path.read_bytes())
         continue
+    if path.name.startswith("libpst_"): continue
     if path.parent==folder:
         common.append(path)
-hashes=[hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name+"\n" for p in sorted(out.iterdir()) if p.suffix in (".deb",".rpm")]
+# Sorgenti corrispondenti al convertitore GPL distribuito con il pacchetto.
+if any(out.glob("*.rpm")) and (folder/"libpst_0.6.76.orig.tar.gz").exists():
+    shutil.copyfile(folder/"libpst_0.6.76.orig.tar.gz",out/"libpst_0.6.76.orig.tar.gz")
+hashes=[hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name+"\n" for p in sorted(out.iterdir()) if p.suffix in (".deb",".rpm") or p.name.startswith("libpst_")]
 for target in sorted(folder.iterdir()):
     if not target.is_dir():
         continue

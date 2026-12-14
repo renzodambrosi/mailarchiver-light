@@ -1,0 +1,13 @@
+FROM rockylinux/rockylinux:9
+RUN dnf -y --enablerepo=crb install gcc-c++ make python3 rpm-build libcurl-devel libgsf-devel zlib-devel pkgconf-pkg-config tar gzip xz patch diffutils which && dnf clean all
+WORKDIR /deps
+RUN dnf -y install autoconf automake libtool && dnf clean all
+COPY libsodium_1.0.18.orig.tar.gz libsodium_1.0.18-1+deb13u1.debian.tar.xz libpst.tar.gz ./
+RUN echo "d59323c6b712a1519a5daf710b68f5e7fde57040845ffec53850911f10a5d4f4  libsodium_1.0.18.orig.tar.gz" | sha256sum -c - && \
+    echo "86110bbca36b16567bc35971486c4e6bd4aaf59e74310bc0faf76840ac4e2afe  libsodium_1.0.18-1+deb13u1.debian.tar.xz" | sha256sum -c - && \
+    tar xf libsodium_1.0.18.orig.tar.gz && cd libsodium-1.0.18 && tar xf ../libsodium_1.0.18-1+deb13u1.debian.tar.xz && \
+    patch -p1 < debian/patches/CVE-2025-69277.patch && autoreconf -fi && ./configure --disable-shared --prefix=/opt/sodium && make -j4 && make install
+RUN echo "3d291beebbdb48d2b934608bc06195b641da63d2a8f5e0d386f2e9d6d05a0b42  libpst.tar.gz" | sha256sum -c - && \
+    tar xf libpst.tar.gz && cd libpst-0.6.76 && ./configure --disable-python --disable-dii --enable-static-tools --disable-libpst-shared --disable-nls && \
+    make -C src -j4 readpst && install -m755 src/readpst /opt/readpst && ldd /opt/readpst && ! ldd /opt/readpst | grep -q libpst
+RUN mkdir /work && chmod 1777 /work
