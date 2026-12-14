@@ -483,6 +483,47 @@ bool excluded(const Account& a, const Folder& f) {
     return false;
 }
 
+// Exchange / Microsoft 365: se non riesce a convertire un messaggio non dà errore ma restituisce un messaggio
+// sostitutivo con oggetto "Retrieval using the IMAP4 protocol failed for the following message: ...".
+// Non va archiviato al posto dell'email vera.
+bool exchange_placeholder(const std::string& raw) {
+    if (raw.size() > 65536) return false;
+    std::string head = util::lower(raw.substr(0, std::min<size_t>(raw.size(), 16384)));
+    size_t hend = head.find("\r\n\r\n");
+    std::string hdr = head.substr(0, hend == std::string::npos ? head.size() : hend);
+    auto header = [&](const std::string& name) {  // primo campo con quel nome (hdr è già in minuscolo)
+        size_t p = hdr.rfind(name + ":", 0) == 0 ? 0 : hdr.find("\n" + name + ":");
+        if (p == std::string::npos) return std::string();
+        if (hdr[p] == '\n') p++;
+        size_t e = hdr.find('\n', p);
+        return hdr.substr(p, e == std::string::npos ? std::string::npos : e - p);
+    };
+    std::string subj = header("subject"), from = header("from");
+    if (subj.find("retrieval using the imap4 protocol failed") != std::string::npos) return true;
+    // varianti tradotte: oggetto con "IMAP4" e mittente Microsoft Exchange
+    return subj.find("imap4") != std::string::npos && from.find("exchange") != std::string::npos;
+}
+
+// Toglie dall'archivio i messaggi sostitutivi di Exchange scaricati in precedenza per questo account,
+// così la sincronizzazione li riscarica. Ritorna quanti ne ha tolti.
+int64_t remove_exchange_placeholders(int64_t account_id) {
+    std::vector<int64_t> ids;
+    auto s = db::q("SELECT DISTINCT e.id FROM emails e JOIN email_locations l ON l.email_id=e.id "
+                   "WHERE l.account_id=? AND e.raw_size<=65536 AND ulower(e.subject) LIKE '%imap4%' "
+                   "AND NOT EXISTS (SELECT 1 FROM email_locations o WHERE o.email_id=e.id AND (o.account_id IS NOT ? OR o.source_type<>'imap'))",
+                   account_id, account_id);
+    while (s.step()) ids.push_back(s.i64(0));
+    std::vector<int64_t> bad;
+    for (auto id : ids) {
+        try { if (exchange_placeholder(store::load_raw(id))) bad.push_back(id); } catch (...) {}
+    }
+    if (bad.empty()) return 0;
+    db::Tx tx;
+    archive::delete_emails(bad);
+    tx.commit();
+    return (int64_t)bad.size();
+}
+
 const Folder* all_mail(const std::vector<Folder>& fs) {
     for (auto& f : fs) if (f.flags.count("\\all")) return &f;
     for (auto& f : fs) {
@@ -573,10 +614,14 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
     if (ranged)
         ctx.log("intervallo (data di ricezione sul server): " + (dt_from ? util::fmt_local(*dt_from) : std::string("inizio")) + " → " +
                 (dt_to ? util::fmt_local(*dt_to) : std::string("oggi")));
-    int64_t n_new = 0, n_dup = 0, n_err = 0, processed = 0;
+    int64_t n_new = 0, n_dup = 0, n_err = 0, processed = 0, n_exch = 0;
     try {
         Client cl(acc);
         cl.connect();
+        if (!cl.is_gmail()) {
+            int64_t n = remove_exchange_placeholders(acc.id);
+            if (n) ctx.log("tolti dall'archivio " + std::to_string(n) + " messaggi sostitutivi di Exchange (\"Retrieval using the IMAP4 protocol failed\"): verranno riscaricati");
+        }
         auto folders = cl.folders();
         std::vector<Folder> targets;
         if (cl.is_gmail()) {
@@ -636,6 +681,24 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                 db::Tx tx;
                 for (auto& it : fetched) {
                     if (!it.has_body) continue;
+                    if (!cl.is_gmail() && exchange_placeholder(it.body)) {
+                        // riprova il singolo messaggio in due modi; se Exchange insiste, non archiviare il sostitutivo
+                        bool ok = false;
+                        for (const char* alt : {"(UID BODY.PEEK[])", "(UID RFC822)"}) {
+                            try {
+                                for (auto& again : cl.fetch({it.uid}, alt))
+                                    if (again.uid == it.uid && again.has_body && !exchange_placeholder(again.body)) { it.body = again.body; ok = true; }
+                            } catch (const std::exception&) {}
+                            if (ok) break;
+                        }
+                        if (!ok) {
+                            n_err++;
+                            if (++n_exch <= 20)
+                                ctx.log("ERRORE uid " + std::to_string(it.uid) + " in " + p.f.name +
+                                        ": Exchange non riesce a fornire il messaggio via IMAP (\"Retrieval using the IMAP4 protocol failed\"); non archiviato, verrà ritentato alla prossima sincronizzazione");
+                            continue;
+                        }
+                    }
                     std::vector<std::string> vfs;
                     if (cl.is_gmail() && !it.labels.empty()) {
                         for (auto& l : it.labels) {
@@ -681,7 +744,13 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                 ctx.update(processed, {}, "nuove " + std::to_string(n_new) + ", già presenti " + std::to_string(n_dup) + ", errori " + std::to_string(n_err));
             }
         }
-        db::run("UPDATE accounts SET last_sync_at=?, last_error=NULL WHERE id=?", util::now(), acc.id);
+        if (n_exch > 20) ctx.log("... e altri " + std::to_string(n_exch - 20) + " messaggi che Exchange non ha fornito");
+        if (n_exch)
+            db::run("UPDATE accounts SET last_sync_at=?, last_error=? WHERE id=?", util::now(),
+                    std::to_string(n_exch) + " messaggi non forniti da Exchange via IMAP (\"Retrieval using the IMAP4 protocol failed\"): "
+                    "controlla che l'accesso IMAP sia attivo per la casella; vengono ritentati a ogni sincronizzazione", acc.id);
+        else
+            db::run("UPDATE accounts SET last_sync_at=?, last_error=NULL WHERE id=?", util::now(), acc.id);
     } catch (const jobs::Cancelled&) {
         throw;
     } catch (const std::exception& e) {
