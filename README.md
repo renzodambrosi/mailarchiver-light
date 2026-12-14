@@ -224,13 +224,13 @@ Le lingue dell'OCR e del riconoscimento si impostano in `[indicizzazione] lingue
 
 ### Microsoft 365 / Outlook.com (OAuth2)
 
-Il programma crea questa sezione al primo avvio. Il tenant vuoto viene risolto come `common`.
+Il programma crea questa sezione al primo avvio. Il tenant vuoto o assente usa `organizations` per gli account aziendali. Per includere gli account personali imposta `tenant = common`.
 
 ```ini
 [microsoft]
 client_id = 9e5f94bc-e8a4-4e73-b8be-63364c29d753
 redirect_uri = https://localhost
-tenant =
+tenant = organizations
 ```
 
 L’ID pubblico appartiene a Thunderbird. La schermata Microsoft può mostrare quel nome e le regole aziendali

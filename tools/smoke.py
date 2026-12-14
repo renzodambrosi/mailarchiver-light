@@ -33,7 +33,9 @@ with tempfile.TemporaryDirectory() as tmp:
     exe=shutil.copy2(sys.argv[1],root)
     port,imap=free_port(),free_port()
     base=f"http://127.0.0.1:{port}/api/"
-    (root/"MailArchiver.ini").write_text(f"[generale]\nporta={port}\n[imap_deposito]\nporta={imap}\n")
+    tenant=sys.argv[2] if len(sys.argv)>2 else None
+    microsoft="" if tenant is None else f"[microsoft]\ntenant = {tenant}\n"
+    (root/"MailArchiver.ini").write_text(f"{microsoft}[generale]\nporta={port}\n[imap_deposito]\nporta={imap}\n")
     folder=root/"importa"
     folder.mkdir()
     raw=b"From: Test <a@example.org>\r\nTo: b@example.org\r\nSubject: Fattura\r\nMessage-ID: <light@example.org>\r\nContent-Type: text/plain; charset=windows-1252\r\n\r\nCitt\xe0 Venezia\r\n"
@@ -49,7 +51,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert a["has_password"]
         url=urlparse(api(f"accounts/{a['id']}/oauth/authorize",{})["auth_url"])
         fields=parse_qs(url.query)
-        assert "/common/" in url.path and fields["redirect_uri"]==["https://localhost"]
+        assert f"/{tenant or 'organizations'}/" in url.path and fields["redirect_uri"]==["https://localhost"]
         assert fields["client_id"]==["9e5f94bc-e8a4-4e73-b8be-63364c29d753"]
         job=api("import/path",dict(root="i",path="città.eml"))["job_id"]
         wait(lambda:api(f"jobs/{job}")["status"] in ("done","error"))

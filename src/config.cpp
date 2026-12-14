@@ -110,8 +110,8 @@ readpst =
 ; ID pubblico di Thunderbird. Per una propria app Entra sostituire ID e redirect.
 client_id = 9e5f94bc-e8a4-4e73-b8be-63364c29d753
 redirect_uri = https://localhost
-; Vuoto usa common.
-tenant =
+; Vuoto usa organizations.
+tenant = organizations
 )INI";
 
 void write_default_ini(const fs::path& p) {
@@ -340,7 +340,7 @@ void Settings::load() {
 
     auto& ms=ini["microsoft"];
     ms_client_id = ms.count("client_id") ? ms.at("client_id") : "9e5f94bc-e8a4-4e73-b8be-63364c29d753";
-    ms_tenant = get("microsoft", "tenant", "common");
+    ms_tenant = get("microsoft", "tenant", "organizations");
     ms_redirect_uri = !ms.count("redirect_uri") && ms_client_id=="9e5f94bc-e8a4-4e73-b8be-63364c29d753"
         ? "https://localhost" : get("microsoft", "redirect_uri", "http://localhost:" + std::to_string(port) + "/api/oauth/ms/callback");
 }
