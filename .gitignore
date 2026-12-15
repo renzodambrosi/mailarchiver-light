@@ -11,3 +11,5 @@ MailArchiver.ini
 credentials.key
 *.sqlite*
 *.log
+
+__pycache__/

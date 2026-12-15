@@ -712,7 +712,7 @@ void setup(httplib::Server& svr) {
     }));
     svr.Post(R"(/api/accounts/(\d+)/sync)", wrap([](const httplib::Request& req, httplib::Response& res) {
         json b = body(req);
-        json params = {{"account_id", id_param(req)}};
+        json params = {{"account_id", id_param(req)}, {"account_name", imap::load_account(id_param(req)).name}};
         for (auto k : {"date_from", "date_to"}) {
             std::string v = jstr(b, k);
             if (v.empty()) continue;
@@ -816,8 +816,9 @@ void setup(httplib::Server& svr) {
     svr.Post("/api/archive/export", wrap([](const httplib::Request& req, httplib::Response& res) {
         json b = body(req);
         std::string f = jstr(b, "format");
-        if (f != "mbox" && f != "tgz" && f != "zip") throw HttpError(400, "formato non valido");
+        if (!archive::normalize_format(f)) throw HttpError(400, "formato non valido");
         if (!has_selection(b)) throw HttpError(400, "nessuna email selezionata");
+        b["format"]=f;
         send_json(res, {{"job_id", jobs::enqueue("export_selection", b)}});
     }));
     svr.Post("/api/folders", wrap([](const httplib::Request& req, httplib::Response& res) {
@@ -941,9 +942,20 @@ void setup(httplib::Server& svr) {
     svr.Get("/api/jobs", wrap([](const httplib::Request& req, httplib::Response& res) {
         int64_t limit = std::max<int64_t>(1, std::min<int64_t>(std::stoll(qparam(req, "limit", "50")), 1000));
         auto rows = db::rows("SELECT id, type, params, status, progress, total, message, result, created_at, started_at, finished_at "
-                                "FROM jobs ORDER BY id DESC LIMIT ?", limit);
-        for (auto& row : rows) localize(req,row,"message");
+                                "FROM jobs WHERE status IN ('waiting','indexing','running','queued') OR id IN "
+                                "(SELECT id FROM jobs ORDER BY id DESC LIMIT ?) ORDER BY id DESC", limit);
+        for (auto& row : rows) {
+            row["params"].erase("sync_filters");
+            localize(req,row,"message");
+        }
         send_json(res,rows);
+    }));
+    svr.Post(R"(/api/jobs/(\d+)/filters)", wrap([](const httplib::Request& req, httplib::Response& res) {
+        auto action=jstr(body(req),"action");
+        if (action!="apply" && action!="skip") throw HttpError(400,"azione non valida");
+        if (!filters::confirm_sync(id_param(req),action=="apply"))
+            throw HttpError(409,"attività non in attesa");
+        send_json(res,{{"ok",true}});
     }));
     svr.Post("/api/jobs/clean", wrap([](const httplib::Request& req, httplib::Response& res) {
         std::string what = jstr(body(req), "what");
@@ -961,17 +973,19 @@ void setup(httplib::Server& svr) {
     }));
     svr.Post(R"(/api/jobs/(\d+)/cancel)", wrap([](const httplib::Request& req, httplib::Response& res) {
         int64_t id = id_param(req);
-        db::run("UPDATE jobs SET status='cancelled', finished_at=? WHERE id=? AND status='queued'", util::now(), id);
+        db::run("UPDATE jobs SET status='cancelled', finished_at=? WHERE id=? AND status IN ('queued','indexing')", util::now(), id);
         db::run("UPDATE jobs SET cancel_requested=1 WHERE id=? AND status='running'", id);
         send_json(res, {{"ok", true}});
     }));
 
     // esportazioni
     svr.Post("/api/export", wrap([](const httplib::Request& req, httplib::Response& res) {
-        std::string fmt = req.body.empty() ? "sqlite" : body(req).value("format", "sqlite");
+        auto options = req.body.empty() ? json::object() : body(req);
+        auto fmt = options.value("format", "sqlite");
+        bool include = fmt=="sqlite" && options.contains("include_credentials") && options["include_credentials"]==true;
         if (fmt!="sqlite" && fmt!="eml-folders" && fmt!="mbox-folders" && fmt!="mbox" && fmt!="mbox.gz")
             throw HttpError(400, "formato non valido");
-        send_json(res, {{"job_id", jobs::enqueue("export", {{"format",fmt}})}});
+        send_json(res, {{"job_id", jobs::enqueue("export", {{"format",fmt},{"include_credentials",include}})}});
     }));
     svr.Get("/api/exports", wrap([](const httplib::Request&, httplib::Response& res) {
         std::vector<json> out;

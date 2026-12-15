@@ -153,6 +153,8 @@
     {"creato ", "created "},
     {"azione ", "action "},
     {"ERRORE ", "ERROR "},
+    {"email con azioni", "messages with actions"},
+    {"attività non in attesa", "job is not waiting"},
     {"nuove ", "new "},
     {" nuovi", " new"},
     {"avvio", "starting"},

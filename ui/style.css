@@ -242,3 +242,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 #query-guide::backdrop { background:rgba(0,0,0,.55) }
 #query-guide code { color:var(--text); font:bold 1em monospace; overflow-wrap:anywhere; box-decoration-break:clone; }
 #query-guide h4 { border-top:1px solid var(--line); padding-top:12px }
+
+.status-waiting, .status-indexing { color: var(--accent); font-weight: 600; }
+#jobs-table [data-sync-job] { margin: 2px; }

@@ -32,8 +32,7 @@ json validate_action(const std::string& t, const json& p0) {
     }
     if (t == "export") {
         std::string f = p.value("format", "");
-        if (f == "tgz") f = "zip";
-        if (f != "mbox" && f != "zip") throw std::runtime_error("formato non valido");
+        if (!archive::normalize_format(f)) throw std::runtime_error("formato non valido");
         return {{"format", f}};
     }
     if (t == "adel") return {{"mode", p.value("mode", "") == "full" ? "full" : "purge"}};
@@ -52,7 +51,11 @@ std::string action_detail(const json& a, const std::map<int64_t, std::string>& a
     json p = a.value("params", json::object());
     std::string t = a.value("type", "");
     if (t == "assign") return p.value("folder", "") + (p.value("exclusive", false) ? (en ? " (only this folder)" : " (solo questa)") : "");
-    if (t == "export") return p.value("format", "") == "mbox" ? "mbox" : "EML in .zip";
+    if (t == "export") {
+        auto fmt=p.value("format","");
+        if (fmt=="mbox" || fmt=="mbox.gz") return fmt;
+        return std::string(fmt=="mbox-folders"?"mbox":"EML")+(en?" by folder (.zip)":" per cartella (.zip)");
+    }
     if (t == "adel") return p.value("mode", "") == "full" ? (en ? "complete" : "completa") : (en ? "remove contents (local trash)" : "solo dati (cestino locale)");
     if (t == "del") {
         auto it = accnames.find(p.value("account_id", int64_t(0)));
@@ -261,10 +264,75 @@ std::pair<json, std::string> filter_run_job(jobs::Ctx& ctx) {
     return {{{"emails", ids.size()}, {"steps", steps}}, std::to_string(ids.size()) + " email · " + util::join(msgs, " · ")};
 }
 
+// Only the waiting -> queued/indexing transition may authorize actions.
+// Freeze the rules here so a later edit cannot change an approved batch.
+bool confirm_sync(int64_t job, bool apply) {
+    db::Tx tx;
+    auto row=db::row("SELECT params FROM jobs WHERE id=? AND type='imap_sync' AND status='waiting'",job);
+    if (row.is_null()) return false;
+    if (!apply) {
+        db::run("DELETE FROM sync_members WHERE job_id=?",job);
+        db::run("UPDATE jobs SET status='done',finished_at=?,log=log||? WHERE id=?",util::now(),
+                "Conclusa senza filtri\n",job);
+    } else {
+        auto rules=db::rows("SELECT id,name,criteria,actions FROM filters WHERE enabled=1 ORDER BY position,id");
+        bool needs_index=false;
+        for (auto& f:rules) needs_index |= uses_content(f["criteria"]);
+        if (needs_index)
+            needs_index=db::scalar("SELECT EXISTS(SELECT 1 FROM sync_members m JOIN parts p ON p.email_id=m.email_id "
+                                   "WHERE m.job_id=? AND p.extract_status IN ('pending','running'))",job);
+        row["params"]["sync_filters"]=rules;
+        db::run("UPDATE jobs SET status=?, params=?,progress=0,total=NULL,cancel_requested=0 WHERE id=?",
+                needs_index?"indexing":"queued",row["params"].dump(),job);
+    }
+    tx.commit();
+    return true;
+}
+
+std::pair<json,std::string> run_sync_filters(jobs::Ctx& ctx) {
+    auto rules=ctx.params.at("sync_filters");
+    json result=db::row("SELECT result FROM jobs WHERE id=?",ctx.id)["result"];
+    result["filters"]=json::array();
+    int64_t count=0;
+    for (auto& f:rules) {
+        ctx.check_cancel();
+        auto w=search::build_where(f["criteria"]);
+        std::vector<int64_t> ids;
+        {
+            auto q=db::q("SELECT e.id FROM sync_members m JOIN emails e ON e.id=m.email_id "
+                         "WHERE m.job_id=? AND m.matched=0 AND e.purged_at IS NULL AND ("+w.sql+")");
+            q.bind(ctx.id);
+            for (auto& a:w.args) q.bind_json(a);
+            while(q.step()) ids.push_back(q.i64(0));
+        }
+        if (ids.empty()) continue;
+        {
+            db::Tx tx;
+            auto upd=db::q("UPDATE sync_members SET matched=1 WHERE job_id=? AND email_id=?");
+            for (auto id:ids) { upd.reset(); upd.args(ctx.id,id).exec(); }
+            db::run("UPDATE filters SET matched_total=matched_total+?,last_matched_at=? WHERE id=?",
+                    int64_t(ids.size()),util::now(),f["id"].get<int64_t>());
+            tx.commit();
+        }
+        ctx.log(f["name"].get<std::string>()+" · "+std::to_string(ids.size())+" email");
+        if (f["actions"].empty()) continue;
+        ctx.params={{"filter",f["name"]},{"email_ids",ids},{"actions",f["actions"]}};
+        auto r=filter_run_job(ctx);
+        r.first["filter"]=f["name"];
+        result["filters"].push_back(r.first);
+        count+=int64_t(ids.size());
+    }
+    return {result,"nuove "+std::to_string(result.at("new").get<int64_t>())+" · "+std::to_string(count)+" email con azioni"};
+}
+
 void start_loop() {
     std::thread([] {
         while (true) {
             try {
+                if (db::scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE status='indexing')"))
+                    db::run("UPDATE jobs SET status='queued' WHERE status='indexing' AND NOT EXISTS "
+                            "(SELECT 1 FROM sync_members m JOIN parts p ON p.email_id=m.email_id "
+                            "WHERE m.job_id=jobs.id AND p.extract_status IN ('pending','running'))");
                 int n = apply_pending();
                 if (n) {
                     LOG("filtri: esaminate " << n << " email nuove");

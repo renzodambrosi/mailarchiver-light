@@ -104,6 +104,8 @@ Lascia `tessdata` vuoto per usare i modelli installati dal sistema. Controlla il
 
 ### Credenziali e backup
 
+Per impostazione predefinita il backup SQLite esclude password e token OAuth. Dopo il ripristino dovrai reinserire le password e autorizzare nuovamente gli account OAuth. Per salvare anche le credenziali cifrate seleziona Includi credenziali degli account prima di ciascuna esportazione. Su Windows sono legate al profilo utente. Su Linux e macOS conserva separatamente dati/credentials.key. Email, allegati e impostazioni degli account restano leggibili. Senza credenziali serve temporaneamente spazio nella cartella dati per una copia del database.
+
 Windows usa DPAPI. Linux e macOS usano libsodium (secretbox) con chiave in `dati/credentials.key`,
 creata al primo salvataggio di credenziali, permessi 0600. Il backup SQLite non contiene la chiave:
 conservala separatamente in luogo protetto. Se cambi piattaforma, reinserisci le password e riautorizza
@@ -460,7 +462,7 @@ al posto di `make release`.
 
 - database SQLite invece di PostgreSQL; nessun Tika: l'estrazione usa codice interno e i programmi del capitolo 2;
 - "Esporta l'intero archivio" usa SQLite come formato predefinito e crea una copia `.sqlite` del database (si ripristina sostituendo `dati\archivio.sqlite`
-  a programma chiuso); le esportazioni di selezioni e filtri sono `.mbox` o `.zip` con file EML;
+  a programma chiuso);
 - Scegli EML divisi in cartelle o un mbox per cartella per scaricare uno ZIP con la gerarchia originale. Ogni messaggio compare in tutte le cartelle assegnate. Il mbox unico, anche compresso con gzip, contiene ogni messaggio una volta sola. Questi quattro formati escludono il cestino locale privo di contenuto, gli indici dei testi e i risultati OCR di immagini e PDF. Alla reimportazione servirà ripetere l’indicizzazione. Per il backup completo scegli SQLite.
 - il server IMAP di deposito è solo in chiaro (niente STARTTLS/IMAPS) e per questo ascolta di base solo su `127.0.0.1`;
 - i corpi RTF compressi dei file `.msg` (messaggi salvati solo in RTF) non vengono decodificati.
@@ -476,3 +478,9 @@ La guida ⓘ è disponibile sia in **Cerca ovunque** sia in **Testo**. Il primo 
 Attivando **Regex** sul singolo campo, il modello viene interpretato da [RE2](https://github.com/google/re2) (versione 2022-06-01 incorporata, licenza in third_party/re2/LICENSE). Scrivi ad esempio `scontrino\s+\d+` senza delimitatori per trovare Scontrino 123. Ogni campo viene confrontato separatamente. La ricerca distingue gli accenti e ignora le maiuscole, salvo prefisso `(?-i)`. Il limite è 2048 byte. Lookaround e riferimenti all'indietro non sono supportati. Le scansioni regex possono essere lente, soprattutto senza limiti di data o cartella.
 
 I filtri ricordano le caselle Regex. I filtri precedenti alla 1.1.0 conservano la sintassi originale per evitare modifiche involontarie alle azioni automatiche. Modificando il testo e creando un nuovo filtro si usa la nuova sintassi.
+
+## Sincronizzazioni IMAP e azioni dei filtri
+
+Quando una sincronizzazione IMAP aggiunge email e almeno un filtro attivo ha azioni, l’attività resta in attesa anche dopo un riavvio. In Attività scegli Applica filtri per usare le regole attive al momento della conferma solo sulle nuove email di quella sincronizzazione. Vale il primo filtro corrispondente in ordine di priorità, anche senza azioni. Le ricerche sul contenuto attendono l’indicizzazione. Ogni azione di esportazione produce un file per filtro sull’intera sincronizzazione, disponibile in Esporta / Manutenzione. La stessa attività passa a completata alla fine delle azioni. Concludi senza filtri conserva le email senza eseguire azioni. Importazioni da file e deposito IMAP restano automatici. Applica adesso nella pagina Filtri cerca invece in tutto l’archivio.
+
+Per le email selezionate, tutti i risultati e le azioni dei filtri puoi scegliere un unico .mbox, un .mbox.gz compresso, EML divisi per cartella in uno ZIP o un mbox per cartella in uno ZIP. SQLite è disponibile solo per l’intero archivio.

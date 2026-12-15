@@ -43,7 +43,7 @@ new ResizeObserver(([entry]) => {
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtBytes = (n) => { if (n == null) return ""; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; };
 // istanti del server (ISO con fuso) mostrati nell'ora locale del browser
-const STATUS_IT = { queued: "In coda", running: "In corso", done: "Completato", error: "Errore", cancelled: "Annullato" };
+const STATUS_IT = { waiting: "In attesa dei filtri", indexing: "Attesa indicizzazione", queued: "In coda", running: "In corso", done: "Completato", error: "Errore", cancelled: "Annullato" };
 const statusLabel = (st) => STATUS_IT[st] || st;
 const fmtTs = (s) => { if (!s) return ""; const d = new Date(s); if (isNaN(d)) return s.replace("T", " ").slice(0, 16); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
@@ -1055,10 +1055,14 @@ function jobDetail0(j) {
   const p = j.params || {};
   if (j.type === "filter_run") return (p.apply_now ? "applica adesso" : `${(p.email_ids || []).length} email nuove`) + ` · ${(p.actions || []).length} azioni`;
   if (j.type === "import_path") return p.display || p.path;
-  if (j.type === "imap_sync" && (p.date_from || p.date_to)) return `${p.date_from ? fmtTs(p.date_from) : "…"} → ${p.date_to ? fmtTs(p.date_to) : "…"}`;
+  if (j.type === "imap_sync") return (p.account_name || "Account #"+p.account_id) + (!(p.date_from || p.date_to) ? "" : ` · ${p.date_from ? fmtTs(p.date_from) : "…"} → ${p.date_to ? fmtTs(p.date_to) : "…"}`);
   if (j.type === "move_folder") return `${p.src} → ${p.dst}`;
   if (j.type === "assign_folder") return `${p.folder}${p.exclusive ? " (solo questa)" : ""}` + (p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca");
-  if (j.type === "export_selection") return (p.format === "mbox" ? "mbox" : "EML in .zip") + (p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca");
+  if (j.type === "export_selection") {
+    const format = ["zip","tgz"].includes(p.format) ? "eml-folders" : p.format;
+    const label = [...$("#full-format").options].find(o => o.value === format)?.textContent;
+    return (label || format) + (p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca");
+  }
   if (j.type === "archive_delete") return (p.mode === "purge" ? "solo dati → cestino locale" : "completa") + (p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca");
   if (j.type === "imap_delete") return (p.dry_run ? "simulazione · " : "") + (p.mode === "permanent" ? "definitiva" : "cestino") + (p.date_from || p.date_to ? ` · ${p.date_from || "…"} → ${p.date_to || "…"}` : p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca") + (p.delete_local ? " · anche dall'archivio locale" : "");
   if (j.type === "import_archive") return p.path;
@@ -1081,19 +1085,37 @@ async function loadJobs() {
   const jobs = await api("/api/jobs");
   $("#jobs-table tbody").innerHTML = jobs.map((j) => {
     const pct = j.total ? Math.min(100, Math.round(100 * j.progress / j.total)) : (j.status === "done" ? 100 : 0);
+    const groups = j.result?.filters || (j.result?.steps ? [j.result] : []);
+    const downloads = groups.flatMap(group => group.steps || [])
+      .filter(step => step.type === "export" && step.result?.file)
+      .map(({result}) => `<br><a class="btn" href="/api/exports/${encodeURIComponent(result.file)}">↓ ${esc(result.file)}</a>`).join("");
     return `<tr><td>${j.id}</td><td>${esc(JOB_NAMES[j.type] || j.type)}</td><td>${esc(jobDetail(j))}</td>
       <td class="status-${esc(j.status)}">${statusLabel(j.status)}</td>
       <td><span class="progress"><div style="width:${pct}%"></div></span> ${pct}%</td>
-      <td>${esc(j.message || "")}</td>
-      <td><button data-log="${j.id}">Log</button>${["queued", "running"].includes(j.status) ? ` <button data-cancel="${j.id}">Annulla</button>` : ""}</td></tr>`;
+      <td>${esc(j.message || "")}${downloads}</td>
+      <td>${j.status==="waiting" ? `<button class="primary" data-sync-job="${j.id}" data-choice="apply">Applica filtri</button>
+        <button data-sync-job="${j.id}" data-choice="skip">Concludi senza filtri</button>` : ""}
+        <button data-log="${j.id}">Log</button>${["queued", "running","indexing"].includes(j.status) ? ` <button data-cancel="${j.id}">Annulla</button>` : ""}</td></tr>`;
   }).join("");
+  $$("#jobs-table [data-sync-job]").forEach(b => b.onclick = async () => {
+    const id = Number(b.dataset.syncJob), action = b.dataset.choice;
+    const job = jobs.find(j => j.id === id);
+    const question = action === "skip" ? "Concludere senza applicare i filtri?" :
+      "Applicare i filtri attivi alle sole email nuove? Le azioni possono includere eliminazioni locali o sul server IMAP.";
+    if (!confirm(`#${id} · ${jobDetail(job)} · ${job.result.new} email nuove\n${question}`)) return;
+    b.disabled = true;
+    try {
+      await api(`/api/jobs/${id}/filters`, { method: "POST", body: {action} });
+    } catch (e) { toast(e.message,8000); }
+    await loadJobs(); refreshBadge();
+  });
   $$("#jobs-table [data-log]").forEach((b) => b.addEventListener("click", async () => { const j = await api(`/api/jobs/${b.dataset.log}`); const el = $("#job-log"); el.textContent = j.log || "(vuoto)"; el.classList.remove("hidden"); }));
   $$("#jobs-table [data-cancel]").forEach((b) => b.addEventListener("click", async () => { await api(`/api/jobs/${b.dataset.cancel}/cancel`, { method: "POST" }); loadJobs(); }));
 }
 async function refreshBadge() {
   try {
     const jobs = await api("/api/jobs?limit=30");
-    const n = jobs.filter((j) => ["queued", "running"].includes(j.status)).length;
+    const n = jobs.filter((j) => ["queued", "running","waiting","indexing"].includes(j.status)).length;
     const b = $("#jobs-badge"); b.textContent = n; b.classList.toggle("hidden", !n);
   } catch (_) { /* ignore */ }
 }
@@ -1171,12 +1193,28 @@ $("#vacuum").addEventListener("click", async () => {
   if (!confirm("Compattare il database? Durante l'operazione archivio e importazioni restano bloccati.")) return;
   const r = await api("/api/vacuum", { method: "POST" }); toast(`Compattazione avviata (#${r.job_id})`); refreshBadge();
 });
-$("#full-format").addEventListener("change", e => {
-  const sqlite = e.target.value === "sqlite";
+function updateExportOptions() {
+  const sqlite = $("#full-format").value === "sqlite";
+  const credentials = $("#include-credentials").checked;
   $("#mail-info").classList.toggle("hidden", sqlite);
   $("#sqlite-info").classList.toggle("hidden", !sqlite);
+  $("#sqlite-options").classList.toggle("hidden", !sqlite);
+  $("#credentials-warning").classList.toggle("hidden", credentials);
+  $("#credentials-info").classList.toggle("hidden", !credentials);
+}
+$("#full-format").addEventListener("change", updateExportOptions);
+$("#include-credentials").addEventListener("change", updateExportOptions);
+updateExportOptions();
+$("#do-export").addEventListener("click", async () => {
+  const format = $("#full-format").value;
+  const include_credentials = format === "sqlite" && $("#include-credentials").checked;
+  try {
+    const r = await api("/api/export", { method: "POST", body: {format, include_credentials} });
+    toast(`Esportazione avviata (#${r.job_id})`); refreshBadge();
+    $("#include-credentials").checked = false;
+    updateExportOptions();
+  } catch (e) { toast(e.message,8000); }
 });
-$("#do-export").addEventListener("click", async () => { const r = await api("/api/export", { method: "POST", body: {format: $("#full-format").value} }); toast(`Esportazione avviata (#${r.job_id})`); refreshBadge(); });
 $("#reindex-errors").addEventListener("click", async () => { await api("/api/reindex?only_errors=true", { method: "POST" }); toast("Parti in errore rimesse in coda"); $("#idx-errors").classList.add("hidden"); setTimeout(loadIndexProgress, 1500); });
 $("#reindex-all").addEventListener("click", async () => { if (confirm("Reindicizzare tutti gli allegati (OCR incluso)? Può richiedere molto tempo.")) { await api("/api/reindex", { method: "POST" }); toast("Reindicizzazione avviata"); } });
 

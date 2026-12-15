@@ -219,6 +219,7 @@
 <!-- ============ ATTIVITÀ ============ -->
 <section id="tab-filters" class="tab">
   <h2>Filtri</h2>
+  <p class="card">Dopo una sincronizzazione IMAP con nuove email e azioni attive, scegli Applica filtri in Attività. Ogni azione di esportazione produce un file per filtro e sincronizzazione. Le importazioni da file e il deposito IMAP restano automatici.</p>
   <p class="hint">Le email nuove (sincronizzazioni, importazioni, server IMAP di deposito) vengono confrontate con i filtri
     attivi dal primo all'ultimo: il <b>primo</b> che corrisponde esegue la sua azione e i successivi non vengono considerati.
     Usa ↑ ↓ per cambiare la priorità. Ogni filtro ha una coda di azioni eseguite in ordine; se un'azione non riesce le
@@ -260,6 +261,13 @@
   <p id="sqlite-info" class="hint">Crea una copia completa e coerente del database (<code>.sqlite</code>): email originali, cartelle, flag, filtri, account e testo
     già estratto/OCR. Si può fare mentre usi il programma. Il file va nella cartella <code>esportazioni</code>; per ripristinarlo
     chiudi il programma e mettilo al posto di <code>dati\archivio.sqlite</code> (vedi manuale).</p>
+  <div id="sqlite-options">
+    <label class="chk"><input type="checkbox" autocomplete="off" id="include-credentials" aria-describedby="credentials-note"> Includi credenziali degli account</label>
+    <div id="credentials-note" aria-live="polite">
+      <p class="warn" id="credentials-warning">Attenzione! Le password e i token OAuth saranno esclusi. Dopo il ripristino dovrai reinserire le password degli account e autorizzare di nuovo gli account OAuth.</p>
+      <p class="hint hidden" id="credentials-info">Le credenziali restano cifrate. Su Windows sono legate al profilo utente. Su Linux e macOS conserva separatamente dati/credentials.key. Il backup non include la chiave e non cifra email e allegati.</p>
+    </div>
+  </div>
   <button id="do-export" class="primary">Avvia esportazione</button>
   <table class="grid" id="exports"><thead><tr><th>File</th><th>Dimensione</th><th></th></tr></thead><tbody></tbody></table>
   <h2>Indicizzazione</h2>
@@ -393,8 +401,11 @@
       <label class="chk"><input type="checkbox" id="fa-excl"> Togli l'assegnazione alle altre cartelle, lasciando solo questa</label>
     </div>
     <div data-fa="export">
-      <label class="radio"><input type="radio" name="fa-fmt" value="mbox" checked><span><b>mbox</b></span></label>
-      <label class="radio"><input type="radio" name="fa-fmt" value="zip"><span><b>.zip con i file EML</b></span></label>
+      <label class="radio"><input type="radio" name="fa-fmt" value="eml-folders"><span>EML divisi in cartelle (.zip)</span></label>
+    <label class="radio"><input type="radio" name="fa-fmt" value="mbox-folders"><span>Un mbox per cartella (.zip)</span></label>
+    <label class="radio"><input type="radio" name="fa-fmt" value="mbox" checked><span>Mbox unico (.mbox)</span></label>
+    <label class="radio"><input type="radio" name="fa-fmt" value="mbox.gz"><span>Mbox unico compresso (.mbox.gz)</span></label>
+    <p class="hint">Questi formati non includono gli indici dei testi e i risultati OCR. Gli ZIP conservano tutte le cartelle assegnate. Il mbox unico include ogni email una sola volta.</p>
       <p class="hint">Ad ogni gruppo di email nuove che corrispondono viene creato un file <code>filtro-…</code> nella cartella <code>esportazioni</code>.</p>
     </div>
     <div data-fa="adel">
@@ -445,15 +456,11 @@
   <div class="dialog">
     <h3>Esporta in un file</h3>
     <p id="exp-desc"></p>
-    <label class="radio"><input type="radio" name="exp-fmt" value="mbox" checked>
-      <span><b>mbox</b> (un unico file)<br><small>Si apre con Thunderbird (estensione ImportExportTools NG), Apple Mail,
-      e si reimporta in questo archivio.</small></span></label>
-    <label class="radio"><input type="radio" name="exp-fmt" value="zip">
-      <span><b>.zip con i file EML</b><br><small>Un file .eml per email, originale byte per byte, in sottocartelle come
-      nell'archivio. Gli .eml si aprono con Outlook, Thunderbird e quasi tutti i client.</small></span></label>
-    <label class="radio disabled"><input type="radio" name="exp-fmt" value="pst" disabled>
-      <span><b>PST</b> (non disponibile)<br><small>Non esistono strumenti liberi in grado di scrivere file PST: Outlook
-      importa però gli .eml trascinandoli in una cartella, oppure si passa da Thunderbird.</small></span></label>
+    <label class="radio"><input type="radio" name="exp-fmt" value="eml-folders"><span>EML divisi in cartelle (.zip)</span></label>
+    <label class="radio"><input type="radio" name="exp-fmt" value="mbox-folders"><span>Un mbox per cartella (.zip)</span></label>
+    <label class="radio"><input type="radio" name="exp-fmt" value="mbox" checked><span>Mbox unico (.mbox)</span></label>
+    <label class="radio"><input type="radio" name="exp-fmt" value="mbox.gz"><span>Mbox unico compresso (.mbox.gz)</span></label>
+    <p class="hint">Questi formati non includono gli indici dei testi e i risultati OCR. Gli ZIP conservano tutte le cartelle assegnate. Il mbox unico include ogni email una sola volta.</p>
     <p class="hint">Le email nel cestino locale vengono escluse (non hanno più il contenuto). Il file viene salvato anche
       nella cartella <code>esportazioni</code> ed è elencato in Esporta / Manutenzione.</p>
     <div id="exp-result" class="card hidden"></div>

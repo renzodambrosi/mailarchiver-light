@@ -222,8 +222,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert load_mixed()["duplicates"]==6
         print("Maildir + mbox OK")
         import gzip, zipfile, io
-        def export_all(fmt=None):
-            jid=api("export",{"format":fmt} if fmt else {})["job_id"]
+        def export_all(fmt=None, **options):
+            jid=api("export",dict(format=fmt,**options) if fmt else {})["job_id"]
             wait(lambda:api(f"jobs/{jid}")["status"] in ("done","error"))
             job=api(f"jobs/{jid}")
             assert job["status"]=="done",job
@@ -231,7 +231,25 @@ with tempfile.TemporaryDirectory() as tmp:
             data=api("exports/"+res["file"],raw=True)
             assert len(data)==res["size"]
             return data
-        assert export_all().startswith(b"SQLite format 3")
+        import sqlite3
+        def credentials(data):
+            assert data.startswith(b"SQLite format 3")
+            path=root/"inspect.sqlite"
+            path.write_bytes(data)
+            conn=sqlite3.connect(path)
+            try:
+                assert conn.execute("SELECT count(*) FROM emails").fetchone()[0]>0
+                return conn.execute("SELECT username,secret_enc,oauth_enc FROM accounts WHERE name='Test'").fetchone()
+            finally:
+                conn.close()
+        default=export_all()
+        saved=export_all("sqlite",include_credentials=True)
+        assert credentials(default)==("test@example.org",None,None)
+        _,secret,_=credentials(saved)
+        assert secret and secret.encode() not in default and b"test-secret" not in saved
+        assert credentials(export_all("sqlite",include_credentials=False))==credentials(default)
+        assert credentials(export_all("sqlite",include_credentials=True))==credentials(saved)
+        print("SQLite credential handling OK")
         def quoted(msg):
             return msg.replace(b"\n>From ",b"\n>>From ").replace(b"\nFrom ",b"\n>From ")
         one=export_all("mbox")
@@ -248,6 +266,31 @@ with tempfile.TemporaryDirectory() as tmp:
                     else:
                         assert quoted(data) in files[path+"messages.mbox"]
         print("Full export OK")
+        target=api("search",dict(q="thundercase21"))["items"][0]["id"]
+        for sel in [dict(email_ids=[target]),dict(search=dict(q="thundercase21"))]:
+            for fmt in ("mbox","mbox.gz","eml-folders","mbox-folders"):
+                jid=api("archive/export",dict(format=fmt,**sel))["job_id"]
+                wait(lambda:api(f"jobs/{jid}")["status"] in ("done","error"))
+                job=api(f"jobs/{jid}")
+                assert job["status"]=="done",job
+                data=api("exports/"+job["result"]["file"],raw=True)
+                if fmt.endswith("folders"):
+                    with zipfile.ZipFile(io.BytesIO(data)) as z:
+                        assert len(z.namelist())>=2
+                        for fn in z.namelist():
+                            assert z.read(fn).count(b"Message-ID:")==1 and b"<tb21@" in z.read(fn)
+                else:
+                    if fmt=="mbox.gz": data=gzip.decompress(data)
+                    assert data.count(b"Message-ID:")==1 and b"<tb21@" in data
+        print("Selection exports OK")
+        from sync_test import test_batch
+        def restart():
+            global proc
+            proc.terminate()
+            proc.wait(timeout=15)
+            proc=subprocess.Popen(cmd,cwd=root)
+            wait(lambda:api("config"))
+        test_batch(api,wait,restart, 55 if exe.endswith(".exe") else 2005)
         print("OK",version,sys.argv[1])
     finally:
         proc.terminate()

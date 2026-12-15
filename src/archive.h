@@ -6,6 +6,8 @@
 
 namespace archive {
 
+bool normalize_format(std::string& fmt);
+
 std::pair<int64_t, int64_t> purge_emails(const std::vector<int64_t>& ids);   // (email, byte liberati) - dentro Tx
 std::pair<int64_t, int64_t> delete_emails(const std::vector<int64_t>& ids);  // idem
 

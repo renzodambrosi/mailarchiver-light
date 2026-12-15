@@ -282,5 +282,11 @@
   " originali)": " original size)",
   "nel cestino locale ${s.trash": "in local trash ${s.trash",
   "${state.total.toLocaleString(\"it-IT\")} email": "${state.total.toLocaleString(\"en-US\")} ${state.total === 1 ? \"message\" : \"messages\"}",
-  "Abilita i cookie per cambiare lingua.": "Enable cookies to change language."
+  "Abilita i cookie per cambiare lingua.": "Enable cookies to change language.",
+  "In attesa dei filtri": "Waiting for filters",
+  "Attesa indicizzazione": "Waiting for indexing",
+  "Applica filtri": "Apply filters",
+  "Concludi senza filtri": "Finish without filters",
+  "Concludere senza applicare i filtri?": "Finish without applying filters?",
+  "Applicare i filtri attivi alle sole email nuove? Le azioni possono includere eliminazioni locali o sul server IMAP.": "Apply enabled filters to new messages only? Actions may delete messages locally or on the IMAP server."
 }

@@ -327,6 +327,14 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS jobs_status_idx ON jobs (status, id);
 
+CREATE TABLE IF NOT EXISTS sync_members (
+  job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  email_id INTEGER NOT NULL REFERENCES emails(id) ON DELETE CASCADE,
+  matched INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(job_id,email_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS sync_members_email ON sync_members(email_id);
+
 CREATE TABLE IF NOT EXISTS filters (
   id              INTEGER PRIMARY KEY,
   name            TEXT NOT NULL,

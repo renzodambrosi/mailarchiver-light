@@ -9,6 +9,8 @@ bool is_terminal(const json& action);
 json clean_criteria(const json& c);
 json list(bool en = false);                                   // {filters:[...], pending}
 std::pair<json, std::string> filter_run_job(jobs::Ctx& ctx);
+bool confirm_sync(int64_t job, bool apply);
+std::pair<json,std::string> run_sync_filters(jobs::Ctx& ctx);
 void start_loop();                             // thread che valuta le email nuove
 
 }  // namespace filters

@@ -230,72 +230,9 @@ static std::string mbox_record(const json& m, const std::string& raw, int64_t d)
     return out;
 }
 
-std::pair<json, std::string> export_selection_job(jobs::Ctx& ctx) {
-    std::string fmt = ctx.params.value("format", "");
-    if (fmt == "tgz") fmt = "zip";
-    if (fmt != "mbox" && fmt != "zip") throw std::runtime_error("formato non valido");
-    std::error_code ec;
-    fs::create_directories(settings.export_dir, ec);
-    auto ids = search::resolve_target_ids(ctx.params);
-    ctx.update(0, int64_t(ids.size()), {}, true);
-    std::string prefix = "selezione";
-    if (ctx.params.value("prefix", "") == "filtro") prefix = "filtro-" + util::replace_all(safe_name(ctx.params.value("filter", ""), 40), " ", "_");
-    std::string name = prefix + "-" + ts_name() + "." + fmt;
-    fs::path final_p = settings.export_dir / util::u8path(name);
-    fs::path tmp = settings.export_dir / util::u8path("." + name + ".part");
-    int64_t n = 0, skipped = 0;
-    FILE* f = open_path(tmp, "wb");
-    if (!f) throw std::runtime_error("impossibile scrivere nella cartella delle esportazioni: " + util::path_u8(settings.export_dir));
-    mz_zip_archive za{};
-    bool zip = fmt == "zip";
-    if (zip && !mz_zip_writer_init_cfile(&za, f, 0)) { fclose(f); throw std::runtime_error("creazione zip fallita"); }
-    std::set<std::string> used;
-    try {
-        for (size_t i = 0; i < ids.size(); i += BATCH) {
-            ctx.check_cancel();
-            for (size_t k = i; k < std::min(ids.size(), i + BATCH); k++) {
-                int64_t id = ids[k];
-                auto m = db::row("SELECT e.date, e.subject, e.from_addr, e.purged_at, (SELECT l.vfolder FROM email_locations l "
-                                 "WHERE l.email_id=e.id AND l.hidden=0 ORDER BY l.id LIMIT 1) AS vfolder FROM emails e WHERE e.id=?", id);
-                if (m.is_null()) continue;
-                if (!m["purged_at"].is_null()) { skipped++; continue; }
-                std::string raw = store::load_raw(id);
-                int64_t d = m["date"].is_null() ? util::now() : m["date"].get<int64_t>();
-                if (!zip) {
-                    auto out = mbox_record(m,raw,d);
-                    fwrite(out.data(), 1, out.size(), f);
-                } else {
-                    std::string vf = m["vfolder"].is_null() ? "Archivio" : m["vfolder"].get<std::string>();
-                    std::vector<std::string> segs;
-                    for (auto& x : util::split(vf, '/')) segs.push_back(safe_name(x, 60));
-                    std::string base = util::join(segs, "/") + "/" + util::replace_all(util::fmt_local(d), ":", "") + " - " +
-                                       safe_name(m.value("subject", ""));
-                    std::string fn = base + ".eml";
-                    for (int c = 2; used.count(fn); c++) fn = base + " (" + std::to_string(c) + ").eml";
-                    used.insert(fn);
-                    if (!mz_zip_writer_add_mem(&za, fn.c_str(), raw.data(), raw.size(), MZ_DEFAULT_COMPRESSION))
-                        throw std::runtime_error("scrittura zip fallita");
-                }
-                n++;
-            }
-            ctx.update(int64_t(std::min(ids.size(), i + BATCH)), {}, "esportate " + std::to_string(n));
-        }
-        if (zip) {
-            mz_zip_writer_finalize_archive(&za);
-            mz_zip_writer_end(&za);
-        }
-        fclose(f);
-        f = nullptr;
-        fs::rename(tmp, final_p);
-    } catch (...) {
-        if (zip) mz_zip_writer_end(&za);
-        if (f) fclose(f);
-        fs::remove(tmp, ec);
-        throw;
-    }
-    std::string msg = "creato " + name + ": " + std::to_string(n) + " email";
-    if (skipped) msg += " (" + std::to_string(skipped) + " nel cestino locale escluse: non hanno più il contenuto)";
-    return {{{"file", name}, {"emails", n}, {"skipped_purged", skipped}, {"size", int64_t(fs::file_size(final_p, ec))}}, msg};
+bool normalize_format(std::string& fmt) {
+    if (fmt=="tgz" || fmt=="zip") fmt="eml-folders";
+    return fmt=="eml-folders" || fmt=="mbox-folders" || fmt=="mbox" || fmt=="mbox.gz";
 }
 
 namespace {
@@ -380,10 +317,20 @@ struct FolderNames {
     }
 };
 
-std::pair<json,std::string> export_all(jobs::Ctx& ctx,const std::string& fmt) {
+std::pair<json,std::string> export_messages(jobs::Ctx& ctx,const std::string& fmt, bool selected) {
     const bool eml=fmt=="eml-folders", zip=eml || fmt=="mbox-folders";
     if (!zip && fmt!="mbox" && fmt!="mbox.gz") throw std::runtime_error("formato non valido");
-    auto name="mailarchive-"+ts_name()+"-"+std::to_string(ctx.id)+(zip?"-"+fmt+".zip":"."+fmt);
+    std::string prefix=selected?"selezione":"mailarchive";
+    if (selected && ctx.params.value("prefix","")=="filtro") {
+        auto label=safe_name(ctx.params.value("filter",""),40);
+        while (label.find("..")!=std::string::npos) label=util::replace_all(label,"..","_");
+        prefix="filtro-"+util::replace_all(label," ","_");
+    }
+    auto base=prefix+"-"+ts_name()+"-"+std::to_string(ctx.id);
+    auto suffix=zip?"-"+fmt+".zip":"."+fmt;
+    auto name=base+suffix;
+    for (int i=2;fs::exists(settings.export_dir/util::u8path(name));i++)
+        name=base+"-"+std::to_string(i)+suffix;
     fs::create_directories(settings.export_dir);
     util::TempDir tmp(settings.export_dir);
     auto dest=settings.export_dir/util::u8path(name), partial=tmp.path/"output";
@@ -393,15 +340,35 @@ std::pair<json,std::string> export_all(jobs::Ctx& ctx,const std::string& fmt) {
     struct ZipGuard { mz_zip_archive& a; ~ZipGuard(){ if (a.m_pState) mz_zip_writer_end(&a); } } guard{za};
     std::unique_ptr<Gzip> gz;
     if (fmt=="mbox.gz") gz=std::make_unique<Gzip>(out);
+    // Temporary tables are private to the worker connection. Freeze all matching
+    // IDs without pagination or the limit used for interactive search results.
+    struct Targets {
+        bool active;
+        ~Targets() { if (active) try { db::exec("DROP TABLE IF EXISTS temp.export_ids"); } catch (...) {} }
+    } targets{selected};
+    if (selected) {
+        db::exec("DROP TABLE IF EXISTS temp.export_ids; CREATE TEMP TABLE export_ids(id INTEGER PRIMARY KEY)");
+        auto& p=ctx.params;
+        if (p.contains("email_ids") && p["email_ids"].is_array() && !p["email_ids"].empty()) {
+            auto insert=db::q("INSERT OR IGNORE INTO temp.export_ids VALUES(?)");
+            for (auto& id:p["email_ids"]) { insert.reset(); insert.bind_json(id).exec(); }
+        } else if (p.contains("search") && p["search"].is_object()) {
+            auto w=search::build_where(p["search"]);
+            auto insert=db::q("INSERT INTO temp.export_ids SELECT e.id FROM emails e WHERE "+w.sql);
+            for (auto& a:w.args) insert.bind_json(a);
+            insert.exec();
+        } else throw std::runtime_error("nessuna email selezionata");
+    }
+    const std::string scope=selected?" AND id IN (SELECT id FROM temp.export_ids) ":"";
+    const std::string locations=selected?" AND email_id IN (SELECT id FROM temp.export_ids) ":"";
     auto last=db::scalar("SELECT max(id) FROM emails");
-    auto skipped=db::scalar("SELECT count(*) FROM emails WHERE id<=? AND purged_at IS NOT NULL",last);
-    // Empty key is the single-file pass, or messages with no visible location.
+    auto skipped=db::scalar("SELECT count(*) FROM emails WHERE id<=? AND purged_at IS NOT NULL"+scope,last);
     std::vector<std::string> folders{""};
     if (zip) {
-        auto q=db::q("SELECT DISTINCT vfolder FROM email_locations WHERE hidden=0 AND vfolder<>'' AND email_id<=?",last);
+        auto q=db::q("SELECT DISTINCT vfolder FROM email_locations WHERE hidden=0 AND vfolder<>'' AND email_id<=?"+locations,last);
         while(q.step()) folders.push_back(q.str(0));
     }
-    int64_t total=db::scalar("SELECT count(*) FROM emails WHERE id<=? AND purged_at IS NULL",last);
+    int64_t total=db::scalar("SELECT count(*) FROM emails WHERE id<=? AND purged_at IS NULL"+scope,last);
     int64_t n=0;
     FolderNames names;
     ctx.update(0,zip?std::optional<int64_t>{}:std::optional<int64_t>{total},{},true);
@@ -411,9 +378,9 @@ std::pair<json,std::string> export_all(jobs::Ctx& ctx,const std::string& fmt) {
         int64_t cursor=0;
         for (;;) {
             ctx.check_cancel();
-            std::string sql="SELECT e.id,e.date,e.from_addr,e.subject FROM emails e WHERE e.id>? AND e.id<=? AND e.purged_at IS NULL ";
+            std::string sql="SELECT e.id,e.date,e.from_addr,e.subject FROM emails e WHERE e.id>? AND e.id<=? AND e.purged_at IS NULL "+scope;
             if (zip && vf.empty()) sql+="AND NOT EXISTS(SELECT 1 FROM email_locations l WHERE l.email_id=e.id AND hidden=0 AND vfolder<>'') ";
-            if (!vf.empty()) sql="SELECT e.id,e.date,e.from_addr,e.subject FROM (SELECT DISTINCT email_id FROM email_locations WHERE email_id>? AND email_id<=? AND hidden=0 AND vfolder=? AND EXISTS (SELECT 1 FROM emails WHERE id=email_id AND purged_at IS NULL) ORDER BY email_id LIMIT 200) l JOIN emails e ON e.id=l.email_id WHERE e.purged_at IS NULL ";
+            if (!vf.empty()) sql="SELECT e.id,e.date,e.from_addr,e.subject FROM (SELECT DISTINCT email_id FROM email_locations WHERE email_id>? AND email_id<=? AND hidden=0 AND vfolder=? "+locations+" AND EXISTS (SELECT 1 FROM emails WHERE id=email_id AND purged_at IS NULL) ORDER BY email_id LIMIT 200) l JOIN emails e ON e.id=l.email_id WHERE e.purged_at IS NULL ";
             sql+="ORDER BY e.id LIMIT 200";
             auto batch=vf.empty()?db::rows(sql,cursor,last):db::rows(sql,cursor,last,vf);
             if (batch.empty()) break;
@@ -452,21 +419,61 @@ std::pair<json,std::string> export_all(jobs::Ctx& ctx,const std::string& fmt) {
 }
 }
 
-// Copia completa e coerente del database (si può fare con l'applicazione in uso)
+std::pair<json,std::string> export_selection_job(jobs::Ctx& ctx) {
+    auto fmt=ctx.params.value("format","");
+    if (!normalize_format(fmt)) throw std::runtime_error("formato non valido");
+    return export_messages(ctx,fmt,true);
+}
+
+// Open only the private snapshot. Never clear secrets on the live connection.
+// Secure deletion also clears the original cells and overflow pages of long tokens.
+static void strip_credentials(const fs::path& file) {
+    sqlite3* handle=nullptr;
+    int rc=sqlite3_open_v2(util::path_u8(file).c_str(), &handle, SQLITE_OPEN_READWRITE, nullptr);
+    std::unique_ptr<sqlite3,decltype(&sqlite3_close)> copy(handle,sqlite3_close);
+    if (rc!=SQLITE_OK) throw std::runtime_error("impossibile aprire la copia SQLite");
+    if (sqlite3_exec(handle,"PRAGMA journal_mode=MEMORY; PRAGMA secure_delete=ON; "
+                     "UPDATE accounts SET secret_enc=NULL,oauth_enc=NULL "
+                     "WHERE secret_enc IS NOT NULL OR oauth_enc IS NOT NULL;",
+                     nullptr,nullptr,nullptr)!=SQLITE_OK)
+        throw std::runtime_error(sqlite3_errmsg(handle));
+    db::Stmt check(handle,"SELECT count(*) FROM accounts WHERE secret_enc IS NOT NULL OR oauth_enc IS NOT NULL");
+    if (!check.step() || check.i64(0)!=0) throw std::runtime_error("verifica credenziali fallita");
+}
+
 std::pair<json, std::string> backup_job(jobs::Ctx& ctx) {
     auto fmt=ctx.params.value("format","sqlite");
-    if (fmt!="sqlite") return export_all(ctx,fmt);
-    std::error_code ec;
-    fs::create_directories(settings.export_dir, ec);
-    std::string name = "mailarchive-" + ts_name() + ".sqlite";
-    fs::path p = settings.export_dir / util::u8path(name);
+    if (fmt!="sqlite") return export_messages(ctx,fmt,false);
+    const bool include=ctx.params.value("include_credentials",false);
+    fs::create_directories(settings.export_dir);
+    auto base="mailarchive-"+ts_name()+"-"+std::to_string(ctx.id)+(include?"-with-credentials":"-no-credentials");
+    auto name=base+".sqlite";
+    for (int i=2;fs::exists(settings.export_dir/util::u8path(name));i++)
+        name=base+"-"+std::to_string(i)+".sqlite";
+    auto dest=settings.export_dir/util::u8path(name);
+    // Keep the unredacted work file outside the public exports directory.
+    util::TempDir tmp(include?settings.export_dir:settings.data_dir);
+#ifndef _WIN32
+    fs::permissions(tmp.path,fs::perms::owner_all,fs::perm_options::replace);
+#endif
+    auto snapshot=tmp.path/"snapshot";
     ctx.update(0, 1, "copia del database in corso…", true);
-    db::run("VACUUM INTO ?", util::path_u8(p));
+    db::run("VACUUM INTO ?", util::path_u8(snapshot));
+    if (!include) strip_credentials(snapshot);
+    ctx.check_cancel();
+    int64_t size=int64_t(fs::file_size(snapshot));
+    std::error_code ec;
+    fs::rename(snapshot,dest,ec);
+    if (ec) {
+        // Different volumes: publish only after the entire sanitized file arrived.
+        util::TempDir staging(settings.export_dir);
+        fs::copy_file(snapshot,staging.path/"ready");
+        fs::rename(staging.path/"ready",dest);
+    }
     ctx.update(1, {}, {}, true);
-    int64_t size = int64_t(fs::file_size(p, ec));
     char mb[32];
     snprintf(mb, sizeof mb, "%.1f", size / 1048576.0);
-    return {{{"file", name}, {"size", size}}, "creato " + name + " (" + mb + " MB)"};
+    return {{{"file", name}, {"size", size}, {"include_credentials",include}}, "creato " + name + " (" + mb + " MB)"};
 }
 
 std::pair<json, std::string> vacuum_job(jobs::Ctx& ctx) {

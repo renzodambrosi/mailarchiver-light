@@ -96,7 +96,19 @@ static void loop() {
             Ctx ctx(id, params.is_discarded() ? json::object() : params);
             auto [result, msg] = it->second(ctx);
             ctx.flush(true);
-            finish(id, "done", msg, result);
+            if (type=="imap_sync") {
+                db::Tx tx;
+                if (!params.contains("sync_filters") &&
+                    db::scalar("SELECT EXISTS(SELECT 1 FROM sync_members WHERE job_id=?)",id) &&
+                    db::scalar("SELECT EXISTS(SELECT 1 FROM filters WHERE enabled=1 AND json_array_length(actions)>0)")) {
+                    db::run("UPDATE jobs SET status='waiting',message=?,result=? WHERE id=?",msg,result.dump(),id);
+                    tx.commit();
+                    continue;
+                }
+                db::run("DELETE FROM sync_members WHERE job_id=?",id);
+                finish(id,"done",msg,result);
+                tx.commit();
+            } else finish(id, "done", msg, result);
             LOG("lavoro " << id << " completato: " << msg);
         } catch (const Cancelled&) {
             finish(id, "cancelled", "annullato dall'utente");

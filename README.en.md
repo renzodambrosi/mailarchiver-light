@@ -73,6 +73,8 @@ Tools are found using explicit paths in `[strumenti]`, then `strumenti/` beside 
 
 ### Credentials and backups
 
+SQLite exports exclude account passwords and OAuth tokens by default. After restoring, re-enter passwords and authorize OAuth accounts again. To keep encrypted credentials, select Include account credentials before each export. On Windows they are tied to the user profile. On Linux and macOS keep dati/credentials.key separately. Messages, attachments and account settings remain readable. A backup without credentials temporarily needs space in the data directory for a database snapshot.
+
 Windows uses DPAPI. Linux and macOS use libsodium secretbox with a key in `dati/credentials.key`, created with permissions 0600 when credentials are first saved. A SQLite backup does not include that key. Keep it separately in a secure place. When switching platforms, enter passwords again and reauthorize OAuth accounts. The database stores messages and attachments unencrypted. Keep services on localhost.
 
 ## Build and dependencies on Linux
@@ -372,7 +374,7 @@ Standard Linux builds depend on the build system’s libraries including libsodi
 ### Differences from the Docker version of *mailarchive*
 
 - SQLite replaces PostgreSQL. Built-in readers and the tools in section 2 handle extraction without Tika.
-- **Export the entire archive** defaults to SQLite and creates a .sqlite snapshot. Restore it by replacing `dati/archivio.sqlite` while the application is closed. Selection and filter exports produce mbox files or ZIP archives containing EML files.
+- **Export the entire archive** defaults to SQLite and creates a .sqlite snapshot. Restore it by replacing `dati/archivio.sqlite` while the application is closed.
 - Choose EML by folder or one mbox per folder to download a ZIP containing the folder tree. Each message appears in all its assigned folders. Single mbox and gzip-compressed mbox include each message once. These four formats omit local trash without content, text indexes and OCR results for images and PDFs. Reimporting requires indexing again. Use SQLite for a full backup.
 - The deposit server uses plain IMAP without STARTTLS or IMAPS. It listens only on 127.0.0.1 by default.
 - Compressed RTF bodies in RTF-only .msg files are not decoded.
@@ -388,3 +390,9 @@ Click ⓘ beside **Search everywhere** or **Text**. The former also searches hea
 Enable **Regex** for an individual field to use [RE2](https://github.com/google/re2) (bundled version 2022-06-01, license in `third_party/re2/LICENSE`). Enter `receipt\s+\d+` without delimiters to find Receipt 123. Fields are matched separately. Matching distinguishes accents and ignores case unless prefixed with `(?-i)`. The limit is 2048 bytes. Lookaround and backreferences are unsupported. Regex scans can be slow, especially without date or folder limits.
 
 Filters remember both Regex settings. Filters saved before 1.1.0 retain their original syntax to prevent unintended automatic actions. Edit the text and create a new filter to use the new syntax.
+
+## IMAP sync and filter actions
+
+When an IMAP sync adds new messages and at least one enabled filter has actions, the job waits for confirmation, even across restarts. In Jobs, choose Apply filters to run the currently enabled rules in priority order on just those new messages. The first matching rule wins, even with no actions. Content searches wait for indexing. Each export action creates one file per matching filter for the whole sync, available in Export / Maintenance. The same job completes when all actions finish. Finish without filters keeps the messages without running any actions. File imports and IMAP deposits still run filters automatically. Apply now on the Filters page searches the entire archive.
+
+Selected messages, all search results and filter actions support a single .mbox, a compressed .mbox.gz, EML by folder in a ZIP or one mbox per folder in a ZIP. SQLite is only available for the entire archive.
