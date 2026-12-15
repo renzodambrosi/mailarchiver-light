@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 out = sys.argv[1]
 DOC = r"""
 #Mail Archiver Light – Manuale
@@ -61,6 +62,9 @@ Disposizione consigliata:
 -Facoltativo: indica la cartella di destinazione nell'archivio (per esempio Clienti/Rossi); le sottocartelle del file vengono create al suo interno.
 -L'avanzamento si segue nella pagina «Attività». Le email già presenti vengono riconosciute e non duplicate.
 Formati: .eml .emlx .msg .mbox (anche Google Takeout, con le etichette Gmail come cartelle), .zip .tar .tgz, .pst/.ost (con readpst), cartelle intere.
++Thunderbird (mbox)
+In Attività trovi il numero di indici senza posta locale e di messaggi saltati perché già contrassegnati come eliminati.
+Chiudi Thunderbird e copia la cartella dell’account da Mail o ImapMail. Importa la cartella intera per conservare la gerarchia .sbd, oppure scegli Inbox o Inbox.msf per una sola casella. L’indice .msf richiede il file dei messaggi accanto. Per IMAP scarica prima le email per l’uso offline. I messaggi disponibili solo sul server non sono nella copia.
 =7. Account IMAP (Gmail, Microsoft 365, altri)
 Nella pagina «Account IMAP» aggiungi l'account e premi «Prova» per verificare la connessione, poi «Sincronizza». Si possono scaricare tutte le email o solo un intervallo di date; le sincronizzazioni successive scaricano solo le email nuove.
 *Gmail@abilita la verifica in due passaggi e crea una «password per le app» su https://myaccount.google.com/apppasswords; usala come password. Le etichette Gmail diventano cartelle dell'archivio.
@@ -119,6 +123,9 @@ def esc(s):
 hdr = (r"{\rtf1\ansi\ansicpg1252\deff0\deflang1040{\fonttbl{\f0\fswiss\fcharset0 Calibri;}{\f1\fmodern\fcharset0 Consolas;}}"
        r"{\colortbl;\red138\green74\blue31;\red90\green90\blue90;}"
        r"\paperw11906\paperh16838\margl1418\margr1418\margt1418\margb1418\f0\fs22" "\n")
+if "--en" in sys.argv[2:]:
+    DOC = Path(__file__).with_name("manual.en.txt").read_text(encoding="utf-8")
+    hdr = hdr.replace(r"\deflang1040", r"\deflang1033")
 body = []
 n = 0
 DOC=DOC.replace("@VERSION@",open("VERSION").read().strip())

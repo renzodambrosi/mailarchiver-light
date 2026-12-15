@@ -21,12 +21,15 @@ struct Importer {
     jobs::Ctx* ctx;
     std::string label_root;
     int64_t n_new = 0, n_dup = 0, n_err = 0;
-    int64_t bytes_done = 0;
+    int64_t bytes_done = 0, missing_stores = 0, skipped_deleted = 0;
     int pending = 0;
     std::unique_ptr<db::Tx> tx;
 
     std::string summary() const {
-        return "nuove " + std::to_string(n_new) + ", già presenti " + std::to_string(n_dup) + ", errori " + std::to_string(n_err);
+        std::string counts = "nuove " + std::to_string(n_new) + ", già presenti " + std::to_string(n_dup) + ", errori " + std::to_string(n_err);
+        if (missing_stores) counts += ", indici senza posta locale " + std::to_string(missing_stores);
+        if (skipped_deleted) counts += ", messaggi già eliminati " + std::to_string(skipped_deleted);
+        return counts;
     }
 
     // Google Takeout: X-Gmail-Labels diventa una cartella per etichetta
@@ -63,10 +66,10 @@ struct Importer {
         return out.empty() ? std::vector<std::string>{vfolder} : out;
     }
 
-    void ingest(const std::string& raw, const std::string& vfolder, const std::string& source_path) {
+    void ingest(const std::string& raw, const std::string& vfolder, const std::string& source_path, bool keep_folder = false) {
         if (raw.empty()) return;
         std::vector<store::Location> locs;
-        for (auto& v : vfolders(raw, vfolder)) {
+        for (auto& v : (keep_folder ? std::vector<std::string>{vfolder} : vfolders(raw, vfolder))) {
             store::Location l;
             l.vfolder = v;
             l.source_type = "file";
@@ -127,9 +130,71 @@ bool looks_like_eml(const fs::path& p) {
     return checked > 0;
 }
 
+// Thunderbird: .msf is the index, the sibling without that suffix is the store.
+// Never follow an index to a symlink outside the selected directory.
+bool regular_store(const fs::path& file) {
+    std::error_code ec;
+    return fs::is_regular_file(fs::symlink_status(file, ec));
+}
+
+fs::path store_for_index(const fs::path& index) {
+    auto stem = index.stem();
+    if (stem == index.filename() || stem == "." || stem == "..") return {};
+    return index.parent_path() / stem;
+}
+
+bool thunderbird_store(const fs::path& file) {
+    auto index = file;
+    index += ".msf";
+    if (regular_store(index)) return true;
+    if (util::iends(util::path_u8(file.parent_path().filename()), ".sbd")) return head_of(file,5) == "From ";
+    if (file.has_extension()) return false;
+    return head_of(file,5) == "From ";
+}
+
+std::string folder_name(const fs::path& dir) {
+    auto name = util::path_u8(dir.filename());
+    if (name.size() > 4 && util::iends(name, ".sbd")) name.resize(name.size()-4);
+    return name;
+}
+
+bool expunged(const std::string& raw) {
+    // Read only top-level headers. Never inspect a forwarded message's flags.
+    size_t pos = 0;
+    while (pos < raw.size()) {
+        auto end = raw.find('\n', pos);
+        if (end == std::string::npos || end == pos || raw[pos] == '\r') break;
+        constexpr std::string_view key = "X-Mozilla-Status:";
+        if (end-pos >= key.size() && util::iequals(std::string_view(raw).substr(pos,key.size()),key)) {
+            auto value = util::trim(raw.substr(pos+key.size(),end-pos-key.size()));
+            if (value.size()!=4 || value.find_first_not_of("0123456789abcdefABCDEF")!=std::string::npos) return false;
+            return (std::stoul(value,nullptr,16) & 8) != 0;
+        }
+        pos = end+1;
+    }
+    return false;
+}
+
+// Confirm separators with a header lookahead. Some Thunderbird stores do not
+// leave an empty line between records. Preserve ordinary "From ..." body lines.
+bool next_is_header(std::istream& in) {
+    auto pos = in.tellg();
+    if (pos == std::streampos(-1)) return false;
+    char c;
+    bool ok = false;
+    for (int i=0; i<128 && in.get(c); ++i) {
+        if (c == ':') { ok = i>0; break; }
+        if (c <= ' ' || c > '~') break;
+    }
+    in.clear();
+    in.seekg(pos);
+    if (!in) throw std::runtime_error("Thunderbird: cannot read mailbox");
+    return ok;
+}
+
 // mbox (mboxrd): i messaggi iniziano con "From " dopo una riga vuota
 template <class Emit>
-void iter_mbox(std::istream& in, Emit&& emit, const std::function<void(int64_t)>& progress) {
+void iter_mbox(std::istream& in, Emit&& emit, const std::function<void(int64_t)>& progress, bool thunderbird = false) {
     std::string buf, line;
     bool started = false, prev_blank = true;
     auto finish = [&] {
@@ -141,7 +206,9 @@ void iter_mbox(std::istream& in, Emit&& emit, const std::function<void(int64_t)>
     while (std::getline(in, line)) {
         bool had_nl = !in.eof();
         if (had_nl) line += '\n';
-        if (line.rfind("From ", 0) == 0 && (prev_blank || !started)) {
+        if (line.rfind("From ", 0) == 0 &&
+            (!started || (thunderbird ? ((prev_blank || line.rfind("From - ",0)==0 ||
+                line.find(':')!=std::string::npos) && next_is_header(in)) : prev_blank))) {
             if (started) { finish(); progress((int64_t)in.tellg()); }
             started = true;
             prev_blank = false;
@@ -387,7 +454,31 @@ void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) 
     if (ec) size = 0;
     std::string src = util::path_u8(fp);
     try {
-        if (util::iends(low, ".zip") || util::iends(low, ".tgz") || util::iends(low, ".tar.gz") || util::iends(low, ".tar")) {
+        bool tb = thunderbird_store(fp);
+        if (util::iends(low,".msf")) {
+            // In a tree walk the sibling store has its own entry.
+            auto mb = store_for_index(fp);
+            if (!regular_store(mb) || fs::file_size(mb,ec)==0) {
+                ++imp.missing_stores;
+                if (imp.ctx) imp.ctx->log("Indice Thunderbird senza posta locale: " + src);
+            }
+        } else if (tb || has_ext(low,MBOX_EXT) || head_of(fp,5) == "From ") {
+            std::string base_name = name;
+            if (!tb) for (auto& e : MBOX_EXT) if (util::iends(base_name,e)) base_name.resize(base_name.size()-e.size());
+            std::string vf = vfolder + "/" + base_name;
+            int64_t base = imp.bytes_done;
+            std::ifstream in(fp,std::ios::binary);
+            if (!in) throw std::runtime_error("impossibile aprire " + src);
+            if (tb && size && head_of(fp,5) != "From ")
+                throw std::runtime_error("Casella Thunderbird non in formato mbox");
+            iter_mbox(in,[&](const std::string& raw) {
+                if (imp.ctx) imp.ctx->check_cancel();
+                if (tb && expunged(raw)) { ++imp.skipped_deleted; return; }
+                imp.ingest(raw,vf,src,tb);
+            },[&](int64_t pos) { if (pos>0) imp.bytes_done = base+pos; },tb);
+            if (in.bad()) throw std::runtime_error("Errore di lettura mbox");
+            imp.bytes_done = base;
+        } else if (util::iends(low, ".zip") || util::iends(low, ".tgz") || util::iends(low, ".tar.gz") || util::iends(low, ".tar")) {
             imp.commit();
             util::TempDir tmp(settings.work_dir);
             if (imp.ctx) imp.ctx->log("estraggo archivio " + src);
@@ -407,17 +498,6 @@ void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) 
             imp.ingest(msg::to_eml(data), vfolder, src);
         } else if (util::iends(low, ".emlx")) {
             imp.ingest(read_emlx(fp), vfolder, src);
-        } else if (has_ext(low, MBOX_EXT) || head_of(fp, 5) == "From ") {
-            std::string base_name = name;
-            for (auto& e : MBOX_EXT) if (util::iends(base_name, e)) base_name = base_name.substr(0, base_name.size() - e.size());
-            std::string vf = vfolder + "/" + base_name;
-            int64_t base = imp.bytes_done;
-            std::ifstream in(fp, std::ios::binary);
-            iter_mbox(in, [&](const std::string& raw) {
-                imp.ingest(raw, vf, src);
-                if (imp.ctx) imp.ctx->check_cancel();
-            }, [&](int64_t pos) { if (pos > 0) imp.bytes_done = base + pos; });
-            imp.bytes_done = base;
         } else if (has_ext(low, EML_EXT) || looks_like_eml(fp)) {
             std::string data;
             util::read_file(fp, data);
@@ -441,6 +521,7 @@ void import_path(Importer& imp, const fs::path& path, const std::string& vfolder
     // file della cartella, poi sottocartelle (ordinati)
     std::vector<fs::path> files, dirs;
     for (auto& e : fs::directory_iterator(path, fs::directory_options::skip_permission_denied, ec)) {
+        if (e.is_symlink(ec)) continue;
         if (e.is_directory(ec)) dirs.push_back(e.path());
         else if (e.is_regular_file(ec)) files.push_back(e.path());
     }
@@ -450,7 +531,7 @@ void import_path(Importer& imp, const fs::path& path, const std::string& vfolder
         if (imp.ctx) imp.ctx->check_cancel();
         import_file(imp, f, vfolder);
     }
-    for (auto& d : dirs) import_path(imp, d, vfolder + "/" + util::path_u8(d.filename()));
+    for (auto& d : dirs) import_path(imp, d, vfolder + "/" + folder_name(d));
 }
 
 int64_t walk_size(const fs::path& p) {
@@ -459,7 +540,7 @@ int64_t walk_size(const fs::path& p) {
     int64_t total = 0;
     for (auto it = fs::recursive_directory_iterator(p, fs::directory_options::skip_permission_denied, ec);
          !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
-        if (it->is_regular_file(ec)) total += (int64_t)it->file_size(ec);
+        if (!it->is_symlink(ec) && it->is_regular_file(ec)) total += (int64_t)it->file_size(ec);
     return total;
 }
 
@@ -471,6 +552,17 @@ std::pair<json, std::string> run_import_job(jobs::Ctx& ctx) {
     if (vfolder.empty()) vfolder = "Import/" + util::path_u8(path.filename());
     std::error_code ec;
     if (!fs::exists(path, ec)) throw std::runtime_error("percorso inesistente: " + util::path_u8(path));
+    bool index = fs::is_regular_file(path,ec) && util::iends(util::path_u8(path.filename()),".msf");
+    if (index) {
+        auto mb = store_for_index(path);
+        if (!regular_store(mb) || fs::file_size(mb,ec)==0)
+            throw std::runtime_error("Indice Thunderbird senza posta locale: " + util::path_u8(path));
+        path = mb;
+    }
+    if (!ctx.params.value("explicit_vfolder",false)) {
+        if (index || (fs::is_regular_file(path,ec) && thunderbird_store(path))) vfolder = "Import";
+        else if (fs::is_directory(path,ec) && util::iends(vfolder,".sbd")) vfolder.resize(vfolder.size()-4);
+    }
     ctx.update(0, walk_size(path), "avvio", true);
     Importer imp{&ctx, ctx.params.value("explicit_vfolder", false) ? vfolder : "Gmail"};
     try {
@@ -481,7 +573,7 @@ std::pair<json, std::string> run_import_job(jobs::Ctx& ctx) {
         throw;
     }
     ctx.update(ctx.total ? *ctx.total : 0, {}, {}, true);
-    return {{{"new", imp.n_new}, {"duplicates", imp.n_dup}, {"errors", imp.n_err}}, imp.summary()};
+    return {{{"new", imp.n_new}, {"duplicates", imp.n_dup}, {"errors", imp.n_err}, {"missing_stores", imp.missing_stores}, {"skipped_deleted", imp.skipped_deleted}}, imp.summary()};
 }
 
 }  // namespace importer

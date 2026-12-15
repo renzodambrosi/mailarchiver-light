@@ -137,6 +137,42 @@ with tempfile.TemporaryDirectory() as tmp:
         saved=api("filters")["filters"][-1]["criteria"]
         assert saved==c and api("search",saved)["total"]==1
         print("Boolean & RE2 OK")
+        # Offline Thunderbird mbox tree, including orphan indexes and deleted records.
+        tb = folder / "Local Folders"
+        sub = tb / "Clienti.sbd" / "Rossi.sbd"
+        sub.mkdir(parents=True)
+        separator = b"From - Tue Dec 15 08:00:00 2026\r\n"
+        def mail(n, status="0001"):
+            return (f"X-Mozilla-Status: {status}\r\nX-Mozilla-Status2: 00000000\r\n"
+                    f"Message-ID: <tb{n}@example.org>\r\nSubject: thundercase{n}\r\n"
+                    "From: sender@example.org\r\nX-Gmail-Labels: Inbox\r\n\r\n"
+                    "first line\r\nFrom a colleague\r\n>From quoted text\r\n").encode()
+        for box in (tb/"Clienti", sub.parent/"Rossi", sub/"Archivio.2025"):
+            (box.parent/(box.name+".msf")).write_bytes(b"// <!-- <mdb:mork:z -->\n")
+        (tb/"Clienti").write_bytes(separator+mail(1)+separator+mail(2)+separator+mail(3,"0009"))
+        (sub.parent/"Rossi").write_bytes(separator+mail(4))
+        (sub/"Archivio.2025").write_bytes(separator+mail(5))
+        (tb/"Sent").write_bytes(separator+mail(6))
+        (tb/"Ghost.msf").write_bytes(b"Subject: fake index\r\n\r\n")
+        def import_tb(path, dest="", expect="done"):
+            jid=api("import/path",dict(root="i",path="Local Folders"+path,vfolder=dest))["job_id"]
+            wait(lambda:api(f"jobs/{jid}")["status"] in ("done","error"))
+            job=api(f"jobs/{jid}")
+            assert job["status"]==expect, job
+            return job
+        result=import_tb("", "TestTB")["result"]
+        assert result==dict(new=5,errors=0,duplicates=0,skipped_deleted=1,missing_stores=1),result
+        assert api("search",dict(vfolder="TestTB/Clienti/Rossi"))["total"]==2
+        assert api("search",dict(vfolder="TestTB/Clienti/Rossi/Archivio.2025"))["total"]==1
+        assert api("search",dict(q="thundercase3"))["total"]==0
+        record=api("search",dict(q="thundercase1"))["items"][0]
+        assert api(f"emails/{record['id']}/eml",raw=True)==mail(1).replace(b">From ",b"From ")
+        assert import_tb("/Clienti.msf")["result"]["duplicates"]==2
+        assert api("search",dict(vfolder="Import/Clienti"))["total"]==2
+        assert import_tb("/Sent","Other")["result"]["duplicates"]==1
+        assert import_tb("/Ghost.msf",expect="error")["message"].find("Thunderbird")>=0
+        assert import_tb("","TestTB")["result"]["duplicates"]==5
+        print("Thunderbird OK")
         print("OK",version,sys.argv[1])
     finally:
         proc.terminate()

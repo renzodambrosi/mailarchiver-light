@@ -28,9 +28,11 @@ def package(version, targets):
             folder=stage/(target+"-"+arch)
             folder.mkdir()
             shutil.copy2(source,folder/exe)
-        for item in ["MailArchiver.esempio.ini","README.md","VERSION","LIBSODIUM-LICENSE.txt"]:
+        for item in ["MailArchiver.esempio.ini","MailArchiver.example.ini","README.md","README.en.md","VERSION","LIBSODIUM-LICENSE.txt"]:
             shutil.copy2(item,stage/item)
         run(sys.executable,"tools/manuale.py",str(stage/"Manuale MailArchiver.rtf"))
+        run(sys.executable,"tools/manuale.py",str(stage/"MailArchiver Manual.rtf"),"--en")
+        run(sys.executable,"tools/check_docs.py",str(stage))
         if "linux" in targets:
             from linux_packages import build
             build(stage,version)
@@ -42,6 +44,7 @@ def package(version, targets):
                 hashes.append(digest+"  "+path.relative_to(stage).as_posix()+"\n")
         (stage/"SHA256SUMS").write_bytes("".join(hashes).encode())
         shutil.copy2(stage/"Manuale MailArchiver.rtf","Manuale MailArchiver.rtf")
+        shutil.copy2(stage/"MailArchiver Manual.rtf","MailArchiver Manual.rtf")
         stage.rename(dest)
     print("Release pronta:",dest)
 

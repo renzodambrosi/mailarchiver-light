@@ -1,3 +1,8 @@
+    {"Indice Thunderbird senza posta locale", "Thunderbird index with no local mail"},
+    {"Casella Thunderbird non in formato mbox", "Thunderbird mailbox is not in mbox format"},
+    {"Errore di lettura mbox", "Error reading mbox"},
+    {", indici senza posta locale ", ", indexes with no local mail "},
+    {", messaggi già eliminati ", ", previously deleted messages "},
     {" azioni per filtro", " actions per filter"},
     {"per i file PST serve readpst.exe (vedi manuale, sezione PST) oppure converti il PST in mbox", "PST import requires readpst. Alternatively, convert PST to mbox"},
     {"dopo un'azione che elimina le email dall'archivio non si possono aggiungere altre azioni", "no further actions are allowed after deleting messages from the archive"},

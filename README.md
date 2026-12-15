@@ -1,5 +1,7 @@
 # Mail Archiver Light
 
+**Italiano** · [English](README.en.md) · [Manuale](Manuale%20MailArchiver.rtf) · [Esempio INI](MailArchiver.esempio.ini)
+
 Archivio di posta monoutente in C++17 con SQLite FTS5 integrato e interfaccia web locale.
 Deriva da Mail Archiver Win. La versione corrente si legge in [VERSION](VERSION) e nella barra dell’applicazione.
 
@@ -17,19 +19,19 @@ Dalla [pagina Release](https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/m
 scarica il pacchetto x86_64 adatto e apri il terminale nella cartella del download.
 Nella barra dei menu seleziona l’icona circolare del tema. Automatico segue il sistema anche quando cambia, Chiaro e Scuro mantengono la scelta. La preferenza viene salvata in questo browser per questo indirizzo.
 
-Esegui solo il comando per il tuo sistema. I nomi seguenti sono quelli della 1.2.0.
+Esegui solo il comando per il tuo sistema. I nomi seguenti sono quelli della 1.2.1.
 
 **Debian 12/13 e Ubuntu 22.04/24.04**
 
 ```bash
 sudo apt update
-sudo apt install ./mailarchiver-light_1.2.0-1_amd64.deb
+sudo apt install ./mailarchiver-light_1.2.1-1_amd64.deb
 ```
 
 **Fedora e Rocky Linux 9/10**
 
 ```bash
-sudo dnf install ./mailarchiver-light-1.2.0-1.x86_64.rpm
+sudo dnf install ./mailarchiver-light-1.2.1-1.x86_64.rpm
 ```
 
 Usa APT o DNF per risolvere le dipendenze dai repository abilitati. I pacchetti locali non sono firmati.
@@ -75,12 +77,12 @@ chiudi il programma e sostituisci solo il file eseguibile. Non avviare il progra
 lo storico se vuoi mantenere lo stesso archivio tra versioni. Per tornare a una versione precedente usa anche
 il backup corrispondente in una cartella separata.
 
-**Linux** — per esempio dalla radice del repository, con la release 1.2.0:
+**Linux** — per esempio dalla radice del repository, con la release 1.2.1:
 
 ```bash
-(cd dist/v1.2.0 && sha256sum -c SHA256SUMS)
+(cd dist/v1.2.1 && sha256sum -c SHA256SUMS)
 mkdir -p "$HOME/MailArchiver"
-install -m 755 dist/v1.2.0/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
+install -m 755 dist/v1.2.1/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
 cd "$HOME/MailArchiver"
 ./MailArchiver
 ```
@@ -204,9 +206,17 @@ Il **manuale per l'utente** è [`Manuale MailArchiver.rtf`](Manuale%20MailArchiv
 
 ---
 
+### Importare da Thunderbird
+
+Chiudi Thunderbird e lavora su una copia della cartella dell’account in `Mail` o `ImapMail`. Indicala in `[importazione]`, riavvia e scegli **Importa l’intera cartella corrente**. Per una sola casella puoi selezionare `Inbox` o `Inbox.msf`. Il file senza estensione contiene i messaggi in formato mbox. L’indice `.msf` da solo non basta. Durante l’importazione ricorsiva ogni casella viene letta una sola volta e `Clienti.sbd/Rossi` diventa `Clienti/Rossi` sotto la destinazione scelta.
+
+Il riepilogo in **Attività** conta gli indici senza posta locale e i messaggi ignorati perché già contrassegnati come eliminati in `X-Mozilla-Status`. La copia di origine resta invariata.
+
+Sono disponibili solo i messaggi scaricati localmente. Prima di copiare un profilo IMAP completa la sincronizzazione offline oppure usa la sincronizzazione IMAP diretta. Questa procedura riguarda le cartelle mbox, non gli archivi Maildir. Vedi la [documentazione di Thunderbird](https://source-docs.thunderbird.net/en/latest/backend/folder_storage.html).
+
 ## 1. Windows • primo avvio
 
-1. Copia `dist\v1.2.0\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
+1. Copia `dist\v1.2.1\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
 2. Avvialo con un doppio clic. Al primo avvio crea `MailArchiver.ini` e le cartelle `dati`, `esportazioni`,
    `temp`, `importa`, poi apre il browser su http://127.0.0.1:8765.
 3. La finestra nera è il programma: **chiudila per uscire**. Contiene anche il registro (copiato in `dati\mailarchiver.log`).
@@ -398,6 +408,7 @@ Per ricostruire solo l’RPM dalla radice del progetto:
 ```bash
 mkdir -p build/rpm-out
 python3 tools/manuale.py "build/rpm-out/Manuale MailArchiver.rtf"
+python3 tools/manuale.py "build/rpm-out/MailArchiver Manual.rtf" --en
 bash build-env/rocky.sh build/rpm-out
 ```
 `make` da solo non modifica VERSION. Per una release coordinata:
@@ -405,7 +416,7 @@ bash build-env/rocky.sh build/rpm-out
 ```bash
 make release
 python3 tools/bundles.py  # pacchetti per Gitea in build/bundles/vX.Y.Z
-git add VERSION dist "Manuale MailArchiver.rtf"
+git add VERSION dist "Manuale MailArchiver.rtf" "MailArchiver Manual.rtf"
 git commit -m "Mail Archiver Light v$(cat VERSION)"
 git tag "v$(cat VERSION)"
 git push origin main "v$(cat VERSION)"

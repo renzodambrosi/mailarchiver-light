@@ -17,7 +17,7 @@ install -Dm644 /work/third_party/re2/LICENSE %{buildroot}/usr/share/licenses/%{n
 install -Dm644 /work/packaging/%{name}.desktop %{buildroot}/usr/share/applications/%{name}.desktop
 install -Dm644 /work/packaging/%{name}.svg %{buildroot}/usr/share/icons/hicolor/scalable/apps/%{name}.svg
 install -d %{buildroot}/usr/share/doc/%{name}
-install -m644 /work/README.md /work/MailArchiver.esempio.ini /work/LIBSODIUM-LICENSE.txt "/work/Manuale MailArchiver.rtf" %{buildroot}/usr/share/doc/%{name}/
+install -m644 /work/README.md /work/README.en.md /work/MailArchiver.example.ini "/work/MailArchiver Manual.rtf" /work/MailArchiver.esempio.ini /work/LIBSODIUM-LICENSE.txt "/work/Manuale MailArchiver.rtf" %{buildroot}/usr/share/doc/%{name}/
 %files
 %defattr(-,root,root,-)
 /usr/bin/%{name}

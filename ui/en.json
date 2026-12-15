@@ -259,5 +259,6 @@
   "☀ Chiaro": "☀ Light",
   "☾ Scuro": "☾ Dark",
   "Lingua": "Language",
-  "Lingua · Auto segue la lingua del browser": "Language · Auto follows the browser language"
+  "Lingua · Auto segue la lingua del browser": "Language · Auto follows the browser language",
+  "Thunderbird: importa la cartella dell’account per mantenere le sottocartelle .sbd. Per una sola casella scegli Inbox o Inbox.msf. L’indice .msf richiede il file dei messaggi accanto.": "Thunderbird: import the account folder to preserve .sbd subfolders. For a single mailbox choose Inbox or Inbox.msf. An .msf index requires its companion message file."
 }

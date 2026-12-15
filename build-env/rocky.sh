@@ -15,7 +15,7 @@ done
 docker build -t mailarchiver-rocky:9 -f build-env/Dockerfile.rocky build/rocky
 out=$(mktemp -d "$PWD/build/rpm.XXXXXXXX")
 trap 'rm -rf "$out"' EXIT
-tar cf - Makefile VERSION src third_party ui packaging tools/embed.py README.md MailArchiver.esempio.ini LIBSODIUM-LICENSE.txt -C "$1" "Manuale MailArchiver.rtf" |
+tar cf - Makefile VERSION src third_party ui packaging tools/embed.py README.md README.en.md MailArchiver.example.ini MailArchiver.esempio.ini LIBSODIUM-LICENSE.txt -C "$1" "Manuale MailArchiver.rtf" "MailArchiver Manual.rtf" |
 docker run --rm -i --network none --user "$(id -u):$(id -g)" -v "$out:/out" -w /tmp mailarchiver-rocky:9 bash -ec '
     export HOME=/tmp
     cd /work

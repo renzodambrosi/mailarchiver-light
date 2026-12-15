@@ -39,7 +39,7 @@ def build_deb(stage,version):
         install("packaging/"+NAME+".desktop","usr/share/applications/"+NAME+".desktop")
         install("packaging/"+NAME+".svg","usr/share/icons/hicolor/scalable/apps/"+NAME+".svg")
         install("third_party/re2/LICENSE","usr/share/doc/"+NAME+"/RE2-LICENSE.txt")
-        for doc in ["README.md","Manuale MailArchiver.rtf","MailArchiver.esempio.ini","LIBSODIUM-LICENSE.txt"]:
+        for doc in ["README.en.md","MailArchiver.example.ini","MailArchiver Manual.rtf","README.md","Manuale MailArchiver.rtf","MailArchiver.esempio.ini","LIBSODIUM-LICENSE.txt"]:
             install(stage/doc,"usr/share/doc/"+NAME+"/"+doc)
         metadata=payload/"DEBIAN"
         metadata.mkdir()
