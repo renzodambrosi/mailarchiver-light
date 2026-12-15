@@ -264,9 +264,74 @@ std::pair<json, std::string> filter_run_job(jobs::Ctx& ctx) {
     return {{{"emails", ids.size()}, {"steps", steps}}, std::to_string(ids.size()) + " email · " + util::join(msgs, " · ")};
 }
 
-// Only the waiting -> queued/indexing transition may authorize actions.
-// Freeze the rules here so a later edit cannot change an approved batch.
-bool confirm_batch(int64_t job, bool apply) {
+namespace {
+struct Preview {
+    json data;
+    std::vector<std::pair<int64_t,int64_t>> targets;
+};
+
+Preview plan(int64_t job, bool en) {
+    Preview p;
+    auto rules=list(en)["filters"];
+    json rows=json::array();
+    bool needs_index=false;
+    for (auto& f:rules) if (f["enabled"]==true) {
+        needs_index |= uses_content(f["criteria"]);
+        rows.push_back({{"id",f["id"]},{"name",f["name"]},{"criteria",f["criteria"]},
+                        {"actions",f["actions"]},{"count",0}});
+    }
+    if (needs_index && db::scalar("SELECT EXISTS(SELECT 1 FROM sync_members m JOIN parts p ON p.email_id=m.email_id "
+                                "WHERE m.job_id=? AND p.extract_status IN ('pending','running'))",job)) {
+        p.data={{"indexing",true}};
+        return p;
+    }
+    auto total=db::scalar("SELECT count(*) FROM sync_members m JOIN emails e ON e.id=m.email_id "
+                          "WHERE m.job_id=? AND e.purged_at IS NULL",job);
+    std::set<int64_t> seen;
+    std::string digest=std::to_string(job)+":"+std::to_string(total);
+    for (auto& f:rows) {
+        auto w=search::build_where(f["criteria"]);
+        auto q=db::q("SELECT e.id FROM sync_members m JOIN emails e ON e.id=m.email_id "
+                     "WHERE m.job_id=? AND e.purged_at IS NULL AND ("+w.sql+") ORDER BY e.id");
+        q.bind(job);
+        for (auto& a:w.args) q.bind_json(a);
+        auto fid=f["id"].get<int64_t>();
+        auto before=p.targets.size();
+        while(q.step()) {
+            auto id=q.i64(0);
+            if (seen.insert(id).second) p.targets.emplace_back(id,fid);
+        }
+        f["count"]=p.targets.size()-before;
+        json acts=json::array();
+        for (auto& a:f["actions"]) {
+            json item={{"type",a["type"]},{"params",a["params"]}};
+            if (a["type"]=="del")
+                item["server"]=db::row("SELECT name,host,port,username FROM accounts WHERE id=?",a["params"]["account_id"].get<int64_t>());
+            acts.push_back(item);
+        }
+        digest+=json::array({fid,f["name"],f["criteria"],acts}).dump();
+    }
+    if (!p.targets.empty()) {
+        for(auto& target:p.targets)
+            digest+=":"+std::to_string(target.first)+"/"+std::to_string(target.second);
+    }
+    p.data={{"filters",rows},{"total",total},{"unmatched",total-int64_t(seen.size())},{"token",util::sha256_hex(digest)}};
+    return p;
+}
+}
+
+json preview_batch(int64_t job,bool en) {
+    db::exec("BEGIN");
+    try {
+        if (!db::scalar("SELECT count(*) FROM jobs WHERE id=? AND status='waiting' AND type IN ('imap_sync','import_path')",job))
+            throw std::runtime_error("attività non in attesa");
+        auto p=plan(job,en);
+        db::exec("COMMIT");
+        return p.data;
+    } catch (...) { db::exec("ROLLBACK"); throw; }
+}
+
+bool confirm_batch(int64_t job, bool apply, const std::string& token) {
     db::Tx tx;
     auto row=db::row("SELECT params FROM jobs WHERE id=? AND type IN ('imap_sync','import_path') AND status='waiting'",job);
     if (row.is_null()) return false;
@@ -275,15 +340,18 @@ bool confirm_batch(int64_t job, bool apply) {
         db::run("UPDATE jobs SET status='done',finished_at=?,log=log||? WHERE id=?",util::now(),
                 "Conclusa senza filtri\n",job);
     } else {
-        auto rules=db::rows("SELECT id,name,criteria,actions FROM filters WHERE enabled=1 ORDER BY position,id");
-        bool needs_index=false;
-        for (auto& f:rules) needs_index |= uses_content(f["criteria"]);
-        if (needs_index)
-            needs_index=db::scalar("SELECT EXISTS(SELECT 1 FROM sync_members m JOIN parts p ON p.email_id=m.email_id "
-                                   "WHERE m.job_id=? AND p.extract_status IN ('pending','running'))",job);
-        row["params"]["sync_filters"]=rules;
-        db::run("UPDATE jobs SET status=?, params=?,progress=0,total=NULL,cancel_requested=0 WHERE id=?",
-                needs_index?"indexing":"queued",row["params"].dump(),job);
+        auto p=plan(job,false);
+        if (token.empty() || p.data.value("token","")!=token) return false;
+        // Freeze both the rules and exact first-match membership before any action runs.
+        auto upd=db::q("UPDATE sync_members SET matched=? WHERE job_id=? AND email_id=?");
+        for (auto& target:p.targets) {
+            upd.reset();
+            upd.args(target.second,job,target.first).exec();
+        }
+        row["params"]["sync_filters"]=p.data["filters"];
+        row["params"]["planned"]=true;
+        db::run("UPDATE jobs SET status='queued',params=?,progress=0,total=NULL,cancel_requested=0 WHERE id=?",
+                row["params"].dump(),job);
     }
     tx.commit();
     return true;
@@ -291,14 +359,21 @@ bool confirm_batch(int64_t job, bool apply) {
 
 std::pair<json,std::string> run_batch_filters(jobs::Ctx& ctx) {
     auto rules=ctx.params.at("sync_filters");
+    const bool planned=ctx.params.value("planned",false);
     json result=db::row("SELECT result FROM jobs WHERE id=?",ctx.id)["result"];
     result["filters"]=json::array();
     int64_t count=0;
     for (auto& f:rules) {
         ctx.check_cancel();
-        auto w=search::build_where(f["criteria"]);
         std::vector<int64_t> ids;
-        {
+        if (planned) {
+            auto q=db::q("SELECT m.email_id FROM sync_members m JOIN emails e ON e.id=m.email_id "
+                         "WHERE m.job_id=? AND m.matched=? AND e.purged_at IS NULL ORDER BY m.email_id",
+                         ctx.id,f["id"].get<int64_t>());
+            while(q.step()) ids.push_back(q.i64(0));
+            if (ids.size()!=f.at("count").get<size_t>()) throw std::runtime_error("anteprima non più valida");
+        } else {
+            auto w=search::build_where(f["criteria"]);
             auto q=db::q("SELECT e.id FROM sync_members m JOIN emails e ON e.id=m.email_id "
                          "WHERE m.job_id=? AND m.matched=0 AND e.purged_at IS NULL AND ("+w.sql+")");
             q.bind(ctx.id);
@@ -309,7 +384,7 @@ std::pair<json,std::string> run_batch_filters(jobs::Ctx& ctx) {
         {
             db::Tx tx;
             auto upd=db::q("UPDATE sync_members SET matched=1 WHERE job_id=? AND email_id=?");
-            for (auto id:ids) { upd.reset(); upd.args(ctx.id,id).exec(); }
+            if (!planned) for (auto id:ids) { upd.reset(); upd.args(ctx.id,id).exec(); }
             db::run("UPDATE filters SET matched_total=matched_total+?,last_matched_at=? WHERE id=?",
                     int64_t(ids.size()),util::now(),f["id"].get<int64_t>());
             tx.commit();

@@ -74,7 +74,17 @@ def test_batch(api, wait, restart, count=2005):
         assert finished(sync())["result"]["new"]==0
         assert len(api("exports"))==before
         endpoint=f"jobs/{job}/filters"
-        api(endpoint,dict(action="apply"))
+        rejected(endpoint,dict(action="apply"),409)
+        preview=api(endpoint+"/preview")
+        assert preview["total"]==count-1 and preview["unmatched"]==0,preview
+        amounts={f["name"]:f["count"] for f in preview["filters"]}
+        assert amounts["Exception"]==1 and amounts["Group"]==count-2,amounts
+        assert len(api("exports"))==before
+        api("filters",dict(name="Added",criteria=dict(q="nevermatch126")))
+        rejected(endpoint,dict(action="apply",token=preview["token"]),409)
+        updated=api(endpoint+"/preview")
+        assert updated["filters"][-1]["count"]==0 and updated["token"]!=preview["token"]
+        api(endpoint,dict(action="apply",token=updated["token"]))
         rejected(endpoint,dict(action="apply"),409)
         result=finished(job)["result"]
         assert result["new"]==count-1 and len(result["filters"])==1,result

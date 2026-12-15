@@ -245,3 +245,13 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 
 .status-waiting, .status-indexing { color: var(--accent); font-weight: 600; }
 #jobs-table [data-sync-job] { margin: 2px; }
+.full-row { grid-column:1/-1; }
+#timer-fields { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+#timer-fields small { flex:1 1 200px; }
+#detected button { display:block; white-space:normal; text-align:left; margin-top:6px; }
+#preview-dlg { width:min(820px,94vw); max-height:90vh; border:1px solid var(--line); background:var(--panel); color:var(--text); border-radius:12px; padding:20px; }
+#preview-dlg::backdrop { background:#0008; }
+#preview-dlg .table-wrap { max-height:46vh; overflow:auto; }
+#preview-dlg ol { margin:0; padding-left:20px; }
+#preview-dlg td { vertical-align:top; white-space:normal; overflow-wrap:anywhere; }
+#preview-dlg .form-actions { margin-top:16px; }

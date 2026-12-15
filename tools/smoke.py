@@ -325,7 +325,12 @@ with tempfile.TemporaryDirectory() as tmp:
         assert api(f"jobs/{skip}")["status"]==api(f"jobs/{apply}")["status"]=="waiting"
         # A confirmed batch must not try to import from disk again.
         sub.parent.rename(folder/"Moved")
-        api(f"jobs/{apply}/filters",dict(action="apply"))
+        endpoint=f"jobs/{apply}/filters"
+        preview=api(endpoint+"/preview")
+        assert preview["total"]==n and preview["filters"][-1]["count"]==n
+        assert [x["type"] for x in preview["filters"][-1]["actions"]]==["export","assign"]
+        assert api(f"jobs/{apply}")["status"]=="waiting"
+        api(endpoint,dict(action="apply",token=preview["token"]))
         wait(lambda:api(f"jobs/{apply}")["status"] in ("done","error"))
         job=api(f"jobs/{apply}")
         assert job["status"]=="done" and job["result"]["duplicates"]==1,job

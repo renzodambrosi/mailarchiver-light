@@ -288,5 +288,11 @@
   "Applica filtri": "Apply filters",
   "Concludi senza filtri": "Finish without filters",
   "Concludere senza applicare i filtri?": "Finish without applying filters?",
-  "Applicare i filtri attivi alle sole email nuove? Le azioni possono includere eliminazioni locali o sul server IMAP.": "Apply enabled filters to new messages only? Actions may delete messages locally or on the IMAP server."
+  "Applicare i filtri attivi alle sole email nuove? Le azioni possono includere eliminazioni locali o sul server IMAP.": "Apply enabled filters to new messages only? Actions may delete messages locally or on the IMAP server.",
+  "Indica il server IMAP o un indirizzo email": "Enter an IMAP host or email address",
+  "Nessuna configurazione verificata. Inserisci i parametri manualmente.": "No settings verified. Enter them manually.",
+  "Calcolo delle corrispondenze…": "Counting matches…",
+  "Indicizzazione in corso. L’anteprima si aggiornerà automaticamente.": "Indexing in progress. Preview will refresh automatically.",
+  "senza corrispondenza": "unmatched",
+  "Riapri l’anteprima.": "Reopen the preview."
 }

@@ -350,6 +350,13 @@ CREATE TABLE IF NOT EXISTS filters (
 
 void init_schema() {
     exec(SCHEMA);
+    for (const char* column: {"starttls INTEGER NOT NULL DEFAULT 0","cert_path TEXT NOT NULL DEFAULT ''",
+                              "sync_minutes INTEGER NOT NULL DEFAULT 0","sync_range TEXT NOT NULL DEFAULT 'last'",
+                              "sync_cursor INTEGER","next_check INTEGER NOT NULL DEFAULT 0"}) {
+        std::string definition(column);
+        if (!scalar("SELECT count(*) FROM pragma_table_info('accounts') WHERE name=?",definition.substr(0,definition.find(' '))))
+            exec("ALTER TABLE accounts ADD COLUMN "+definition);
+    }
     if (meta_get("boolean_filters").empty()) {
         exec("UPDATE filters SET criteria=json_set(criteria,'$.legacy_search',1) WHERE json_valid(criteria)");
         meta_set("boolean_filters","1");

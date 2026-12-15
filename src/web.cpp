@@ -437,15 +437,16 @@ const std::map<std::string, std::pair<std::string, int>> PROVIDERS = {{"gmail", 
 json public_account(json a) {
     json d = json::object();
     for (auto k : {"id", "name", "provider", "host", "port", "username", "auth_type", "folders_exclude", "last_sync_at",
-                   "last_error", "created_at"})
+                   "last_error", "created_at","sync_minutes","sync_range","cert_path"})
         d[k] = a[k];
     for (auto k : {"use_ssl", "tls_verify", "enabled"}) d[k] = a[k].get<int64_t>() != 0;
+    d["security"]=a["starttls"]==1?"starttls":(a["use_ssl"]==1?"tls":"none");
     d["has_password"] = !a["secret_enc"].is_null();
     d["authorized"] = !a["oauth_enc"].is_null();
     return d;
 }
 
-struct AccVals { std::string host; int port; std::string auth_type; };
+struct AccVals { std::string host; int port; std::string auth_type, security, cert; int minutes; std::string range; };
 
 AccVals acc_values(const json& r) {
     std::string prov = r.value("provider", "generic");
@@ -454,10 +455,21 @@ AccVals acc_values(const json& r) {
     if (host.empty() && p != PROVIDERS.end()) host = p->second.first;
     if (host.empty()) throw HttpError(400, "host obbligatorio");
     int port = r.contains("port") && r["port"].is_number() ? r["port"].get<int>() : 0;
-    if (!port) port = p != PROVIDERS.end() ? p->second.second : 993;
+    auto security=r.value("security",r.value("use_ssl",true)?"tls":"none");
+    if (security!="none" && security!="tls" && security!="starttls") throw HttpError(400,"sicurezza non valida");
+    if (!port) port = security=="tls"?993:143;
+    if (port<1 || port>65535 || host.find_first_of("/?#@ \\\r\n\t")!=std::string::npos) throw HttpError(400,"server o porta non validi");
+    auto minutes=r.value("sync_minutes",0);
+    if (minutes<0 || minutes>10080) throw HttpError(400,"intervallo non valido");
+    auto cert=util::trim(r.value("cert_path",""));
     std::string at = r.value("auth_type", "password");
-    if (at == "oauth2_ms" && prov != "office365") at = "password";
-    return {host, port, at};
+    if (at!="password" && at!="oauth2_ms" && at!="external" && at!="scram") throw HttpError(400,"autenticazione non valida");
+    if (at=="oauth2_ms" && prov!="office365") throw HttpError(400,"OAuth2 richiede Microsoft 365");
+    if (security=="none" && (at=="oauth2_ms" || at=="external")) throw HttpError(400,"TLS obbligatorio");
+    if (at=="external" && !util::iends(cert,".p12") && !util::iends(cert,".pfx")) throw HttpError(400,"certificato P12 o PFX richiesto");
+    auto range=r.value("sync_range","last");
+    if (range!="last" && range!="all" && range!="24h" && range!="7d" && range!="30d") throw HttpError(400,"intervallo non valido");
+    return {host, port, at, security, cert, minutes,range};
 }
 
 std::string jstr(const json& j, const char* k) {
@@ -674,6 +686,12 @@ void setup(httplib::Server& svr) {
         for (auto& row : out) localize(req,row,"last_error");
         send_json(res, out);
     }));
+    svr.Post("/api/accounts/discover", wrap([](const httplib::Request& req,httplib::Response& res){
+        auto host=util::lower(util::trim(jstr(body(req),"host")));
+        if (host.empty() || host.size()>253 || host.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-")!=std::string::npos)
+            throw HttpError(400,"server o porta non validi");
+        send_json(res,imap::discover(host));
+    }));
     svr.Post("/api/accounts", wrap([](const httplib::Request& req, httplib::Response& res) {
         json b = body(req);
         auto v = acc_values(b);
@@ -681,10 +699,10 @@ void setup(httplib::Server& svr) {
         if (name.empty() || user.empty()) throw HttpError(400, "nome e utente sono obbligatori");
         if (db::scalar("SELECT count(*) FROM accounts WHERE name=?", name)) throw HttpError(400, "esiste già un account con questo nome");
         db::run("INSERT INTO accounts(name, provider, host, port, use_ssl, tls_verify, username, auth_type, secret_enc, folders_exclude, "
-                "enabled, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                name, b.value("provider", "generic"), v.host, v.port, b.value("use_ssl", true), b.value("tls_verify", true), user,
+                "enabled, created_at,starttls,cert_path,sync_minutes,next_check,sync_range) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                name, b.value("provider", "generic"), v.host, v.port, v.security=="tls", b.value("tls_verify", true), user,
                 v.auth_type, pw.empty() ? std::optional<std::string>() : std::optional<std::string>(util::dpapi_protect(pw)),
-                jstr(b, "folders_exclude"), b.value("enabled", true), util::now());
+                jstr(b, "folders_exclude"), b.value("enabled", true), util::now(),v.security=="starttls",v.cert,v.minutes,util::now()+60*v.minutes,v.range);
         send_json(res, public_account(db::row("SELECT * FROM accounts WHERE id=?", db::last_id())));
     }));
     svr.Put(R"(/api/accounts/(\d+))", wrap([](const httplib::Request& req, httplib::Response& res) {
@@ -692,10 +710,10 @@ void setup(httplib::Server& svr) {
         int64_t id = id_param(req);
         auto v = acc_values(b);
         db::run("UPDATE accounts SET name=?, provider=?, host=?, port=?, use_ssl=?, tls_verify=?, username=?, auth_type=?, "
-                "folders_exclude=?, enabled=? WHERE id=?",
-                util::trim(jstr(b, "name")), b.value("provider", "generic"), v.host, v.port, b.value("use_ssl", true),
+                "folders_exclude=?, enabled=?,starttls=?,cert_path=?,sync_minutes=?,next_check=?,sync_range=? WHERE id=?",
+                util::trim(jstr(b, "name")), b.value("provider", "generic"), v.host, v.port, v.security=="tls",
                 b.value("tls_verify", true), util::trim(jstr(b, "username")), v.auth_type, jstr(b, "folders_exclude"),
-                b.value("enabled", true), id);
+                b.value("enabled", true),v.security=="starttls",v.cert,v.minutes,util::now()+60*v.minutes,v.range,id);
         if (!jstr(b, "password").empty()) db::run("UPDATE accounts SET secret_enc=? WHERE id=?", util::dpapi_protect(jstr(b, "password")), id);
         send_json(res, {{"ok", true}});
     }));
@@ -712,7 +730,7 @@ void setup(httplib::Server& svr) {
     }));
     svr.Post(R"(/api/accounts/(\d+)/sync)", wrap([](const httplib::Request& req, httplib::Response& res) {
         json b = body(req);
-        json params = {{"account_id", id_param(req)}, {"account_name", imap::load_account(id_param(req)).name}};
+        json params = {{"account_id", id_param(req)}};
         for (auto k : {"date_from", "date_to"}) {
             std::string v = jstr(b, k);
             if (v.empty()) continue;
@@ -720,7 +738,9 @@ void setup(httplib::Server& svr) {
             if (!util::parse_iso(v, t)) throw HttpError(400, "data non valida: " + v);
             params[k] = v;
         }
-        send_json(res, {{"job_id", jobs::enqueue("imap_sync", params)}});
+        auto job=jobs::queue_sync(params,false);
+        if (!job) throw HttpError(409,"sincronizzazione già in corso");
+        send_json(res, {{"job_id", job}});
     }));
     svr.Post(R"(/api/accounts/(\d+)/delete)", wrap([](const httplib::Request& req, httplib::Response& res) {
         json b = body(req);
@@ -950,11 +970,16 @@ void setup(httplib::Server& svr) {
         }
         send_json(res,rows);
     }));
+    svr.Get(R"(/api/jobs/(\d+)/filters/preview)", wrap([](const httplib::Request& req, httplib::Response& res) {
+        res.set_header("Cache-Control","no-store");
+        send_json(res,filters::preview_batch(id_param(req),!italian(req)));
+    }));
     svr.Post(R"(/api/jobs/(\d+)/filters)", wrap([](const httplib::Request& req, httplib::Response& res) {
-        auto action=jstr(body(req),"action");
+        auto b=body(req);
+        auto action=jstr(b,"action");
         if (action!="apply" && action!="skip") throw HttpError(400,"azione non valida");
-        if (!filters::confirm_batch(id_param(req),action=="apply"))
-            throw HttpError(409,"attività non in attesa");
+        if (!filters::confirm_batch(id_param(req),action=="apply",jstr(b,"token")))
+            throw HttpError(409,"anteprima non più valida");
         send_json(res,{{"ok",true}});
     }));
     svr.Post("/api/jobs/clean", wrap([](const httplib::Request& req, httplib::Response& res) {

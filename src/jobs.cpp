@@ -113,7 +113,10 @@ static void loop() {
                     continue;
                 }
                 db::run("DELETE FROM sync_members WHERE job_id=?",id);
-                finish(id,"done",msg,result);
+                if (!params.contains("sync_filters") && params.value("automatic",false) &&
+                    result.value("new",0)==0 && result.value("errors",0)==0)
+                    db::run("DELETE FROM jobs WHERE id=?",id);
+                else finish(id,"done",msg,result);
                 tx.commit();
             } else finish(id, "done", msg, result);
             LOG("lavoro " << id << " completato: " << msg);
@@ -130,7 +133,51 @@ static void loop() {
     }
 }
 
+// Both the timer and manual requests check and enqueue under BEGIN IMMEDIATE.
+int64_t queue_sync(json params, bool automatic) {
+    auto id=params.at("account_id").get<int64_t>();
+    db::Tx tx;
+    auto row=db::row("SELECT name,sync_minutes,enabled,next_check,sync_range,coalesce(sync_cursor,last_sync_at) AS cursor, "
+        "CASE WHEN auth_type='oauth2_ms' THEN oauth_enc IS NOT NULL WHEN auth_type='external' THEN cert_path<>'' "
+        "ELSE secret_enc IS NOT NULL END AS ready FROM accounts WHERE id=?",id);
+    if (row.is_null()) throw std::runtime_error("account IMAP non valido");
+    auto interval=row["sync_minutes"].get<int64_t>();
+    auto now=util::now();
+    if (automatic && (!interval || row["enabled"]==0 || row["ready"]==0 || row["next_check"].get<int64_t>()>now)) return 0;
+    if (db::scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE type='imap_sync' AND status IN ('queued','running','indexing') "
+                   "AND json_extract(params,'$.account_id')=?)",id)) return 0;
+    params["account_name"]=row["name"];
+    params["automatic"]=automatic;
+    if (automatic) {
+        auto range=row["sync_range"].get<std::string>();
+        params["sync_range"]=range;
+        if (range=="last") {
+            if (!row["cursor"].is_null()) params["date_from"]=util::fmt_iso_utc(row["cursor"].get<int64_t>()-3600);
+        } else if (range!="all") {
+            auto hours=range=="24h"?24:range=="7d"?168:720;
+            params["date_from"]=util::fmt_iso_utc(now-hours*3600);
+        }
+    }
+    auto job=enqueue("imap_sync",params);
+    db::run("UPDATE accounts SET next_check=? WHERE id=?",now+interval*60,id);
+    tx.commit();
+    return job;
+}
+
+static void scheduler() {
+    for (;;) {
+        try {
+            auto due=db::rows("SELECT id FROM accounts WHERE enabled=1 AND sync_minutes>0 AND next_check<=? "
+                              "AND (CASE WHEN auth_type='oauth2_ms' THEN oauth_enc IS NOT NULL WHEN auth_type='external' THEN cert_path<>'' "
+                              "ELSE secret_enc IS NOT NULL END)",util::now());
+            for (auto& row:due) queue_sync({{"account_id",row["id"]}},true);
+        } catch (const std::exception& e) { LOG("timer IMAP: "<<e.what()); }
+        std::this_thread::sleep_for(std::chrono::seconds(5));
+    }
+}
+
 void start_workers(int n) {
+    std::thread(scheduler).detach();
     for (int i = 0; i < n; i++) std::thread(loop).detach();
 }
 

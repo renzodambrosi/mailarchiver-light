@@ -184,13 +184,23 @@
         <option value="office365">Microsoft 365 / Outlook (OAuth2)</option>
         <option value="generic">Altro IMAP</option>
       </select></label>
-    <label>Server <input name="host" placeholder="automatico per Gmail/Office365"></label>
-    <label>Porta <input name="port" type="number" placeholder="993"></label>
-    <label class="chk"><input type="checkbox" name="use_ssl" checked> SSL/TLS</label>
-    <label class="chk"><input type="checkbox" name="tls_verify" checked> verifica certificato TLS</label>
     <label>Utente <input name="username" required></label>
+    <label>Server <input name="host" placeholder="automatico per Gmail/Office365"></label>
+    <div class="full-row"><button type="button" id="discover">Rileva impostazioni IMAP</button>
+      <span class="hint">Facoltativo. Controlla solo le porte 993 e 143 senza inviare credenziali. Scegli una proposta per usarla.</span>
+      <div id="detected" role="status"></div></div>
+    <label>Porta <input name="port" type="number" min="1" max="65535" placeholder="993"></label>
+    <label>Sicurezza della connessione<select name="security"><option value="tls">SSL/TLS</option>
+      <option value="starttls">STARTTLS</option><option value="none">Nessuna</option></select></label>
+    <label class="chk"><input type="checkbox" name="tls_verify" checked> verifica certificato TLS</label>
+    <p class="warn hidden full-row" id="clear-warning">La connessione non è cifrata. Con password normale anche la password viaggia in chiaro.</p>
     <label>Autenticazione
-      <select name="auth_type"><option value="password">Password / password per le app</option><option value="oauth2_ms">OAuth2 Microsoft</option></select></label>
+      <select name="auth_type"><option value="password">Password / password per le app</option>
+      <option value="scram">SCRAM-SHA-256</option><option value="external">Certificato TLS (SASL EXTERNAL)</option>
+      <option value="oauth2_ms">OAuth2 Microsoft</option></select></label>
+    <label class="hidden" id="cert-field">Certificato client (.p12 o .pfx)<input name="cert_path" placeholder="Percorso completo">
+      <small>Usa il campo Password per la password del certificato.</small></label>
+    <p class="hint hidden" id="scram-note">SCRAM verifica la password senza inviarla. Usa credenziali ASCII e preferisci TLS.</p>
     <div>
       <label>Password <input name="password" type="password" autocomplete="new-password" placeholder="vuota = invariata" aria-describedby="gmail-password-hint microsoft-password-hint"></label>
       <div id="gmail-password-hint" class="hint hidden">Per ottenere la password, vai su
@@ -201,7 +211,15 @@
         incollalo nella finestra di autorizzazione e premi <b>Completa</b>.</div>
     </div>
     <label>Cartelle escluse <input name="folders_exclude" placeholder="es. Spam, \Junk (oltre a IMAP_EXCLUDE_FOLDERS)"></label>
-    <label class="chk"><input type="checkbox" name="enabled" checked> sincronizzazione automatica</label>
+    <label class="chk"><input type="checkbox" name="enabled"> sincronizzazione automatica</label>
+    <div id="timer-fields" class="hidden full-row">
+      <label>Intervallo in minuti<input name="sync_minutes" type="number" min="1" max="10080" value="15" required></label>
+      <label>Email da sincronizzare<select name="sync_range">
+        <option value="last">Dall'ultima sincronizzazione</option><option value="all">Tutto</option>
+        <option value="24h">Ultime 24 ore</option><option value="7d">Ultimi 7 giorni</option>
+        <option value="30d">Ultimi 30 giorni</option></select></label>
+      <small class="hint" id="range-hint">Al primo controllo importa tutta la posta. In seguito include un’ora di margine e salta i duplicati.</small>
+    </div>
     <div class="form-actions"><button class="primary" type="submit">Salva</button> <button type="button" id="acc-new">Nuovo</button></div>
   </form>
 
@@ -365,6 +383,15 @@
 </div>
 
 <!-- ============ SINCRONIZZAZIONE ============ -->
+<dialog id="preview-dlg">
+  <h3>Anteprima filtri</h3>
+  <div id="preview-job" class="hint"></div>
+  <p>Ogni email è contata solo nel primo filtro corrispondente. Le azioni seguono l’ordine indicato.</p>
+  <p id="preview-info" role="status"></p>
+  <div class="table-wrap"><table class="grid"><thead><tr><th>Filtro</th><th>Email</th><th>Azioni</th></tr></thead><tbody id="preview-body"></tbody></table></div>
+  <p id="preview-danger" class="warn hidden">Attenzione! Sono previste eliminazioni locali o sul server, senza simulazione.</p>
+  <div class="form-actions"><button id="preview-cancel">Annulla</button><button class="primary" id="preview-confirm">Conferma e applica</button></div>
+</dialog>
 <div id="syncdlg" class="overlay hidden">
   <div class="dialog">
     <h3>Sincronizza <span id="sync-acc"></span></h3>

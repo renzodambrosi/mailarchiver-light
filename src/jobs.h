@@ -38,6 +38,7 @@ using Handler = std::function<std::pair<json, std::string>(Ctx&)>;
 
 int64_t enqueue(const std::string& type, const json& params = json::object());
 void register_handler(const std::string& type, Handler h);
+int64_t queue_sync(json params,bool automatic);
 void start_workers(int n);
 void recover_after_restart();
 

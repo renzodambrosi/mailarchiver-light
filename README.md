@@ -484,3 +484,23 @@ I filtri ricordano le caselle Regex. I filtri precedenti alla 1.1.0 conservano l
 Quando una sincronizzazione IMAP o un’importazione di file o cartelle aggiunge email e almeno un filtro attivo ha azioni, l’attività resta in attesa anche dopo un riavvio. In Attività scegli Applica filtri per usare le regole attive al momento della conferma solo sulle nuove email di quella attività, escludendo i duplicati. Vale il primo filtro corrispondente in ordine di priorità, anche senza azioni. Le ricerche sul contenuto attendono l’indicizzazione. Ogni azione di esportazione produce un file per filtro e attività, disponibile in Esporta / Manutenzione. La stessa attività passa a completata alla fine delle azioni. Concludi senza filtri conserva le email senza eseguire azioni. Il deposito IMAP resta automatico. Applica adesso nella pagina Filtri cerca invece in tutto l’archivio.
 
 Per le email selezionate, tutti i risultati e le azioni dei filtri puoi scegliere un unico .mbox, un .mbox.gz compresso, EML divisi per cartella in uno ZIP o un mbox per cartella in uno ZIP. SQLite è disponibile solo per l’intero archivio.
+
+### Rilevamento IMAP
+
+In Account IMAP scegli il provider oppure Altro IMAP e inserisci il server. Se lo lasci vuoto, il programma propone il server noto del provider o imap.dominio per un indirizzo generico. Rileva impostazioni IMAP controlla solo le porte 993 e 143 senza inviare credenziali. Seleziona una proposta per copiarla nel modulo, poi salva e premi Prova. Se il server usa una porta diversa, inseriscila a mano.
+
+### Connessione e accesso
+
+Preferisci SSL/TLS o STARTTLS con verifica del certificato. STARTTLS interrompe la connessione se il server rifiuta la cifratura. Con Nessuna, email e password normale viaggiano in chiaro. Puoi usare la password normale o per app, OAuth2 Microsoft, SCRAM-SHA-256 con credenziali ASCII oppure un certificato client TLS con SASL EXTERNAL se supportato dal server. Indica il percorso del file .p12 o .pfx sul computer che esegue il programma e la sua password nel campo Password. Conserva il file separatamente dal backup. NTLM e Kerberos/GSSAPI non sono disponibili.
+
+### Controllo periodico
+
+Attiva la sincronizzazione automatica per ciascun account, imposta da 1 a 10080 minuti e scegli Dall’ultima sincronizzazione (predefinito), Tutto, Ultime 24 ore, Ultimi 7 giorni o Ultimi 30 giorni. Il programma deve restare aperto. Il primo controllo parte dopo l’intervallo scelto. Dall’ultima sincronizzazione importa tutto se manca una data precedente, poi usa un’ora di margine e ignora i duplicati. Un controllo in coda o in corso impedisce di avviarne un altro per lo stesso account. Un controllo automatico senza novità né errori non resta nell’elenco.
+
+### Date e fusi orari
+
+L’header Date originale resta nel messaggio. L’archivio memorizza l’istante in UTC e visualizza le email nel fuso del sistema che esegue il programma. Lo stesso fuso vale per la ricerca per data. Un fuso mancante o sconosciuto è interpretato come UTC. La sincronizzazione usa la ricezione IMAP (INTERNALDATE). Gli orari inseriti a mano partono dal fuso del browser. Le finestre mobili durano 24, 168 o 720 ore.
+
+### Anteprima filtri
+
+In Attività premi Applica filtri. Se serve, attendi l’indicizzazione. L’anteprima conta ogni nuova email nel primo filtro attivo corrispondente, comprese le eccezioni senza azioni. Controlla l’elenco, le quantità e le azioni in ordine. Conferma e applica avvia la coda, incluse eventuali eliminazioni. Annulla lascia l’attività in attesa. Se regole o corrispondenze cambiano, riapri l’anteprima.

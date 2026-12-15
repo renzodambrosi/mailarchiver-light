@@ -60,15 +60,41 @@ class Conn {
 public:
     ~Conn() { close(); }
 
-    void connect(const Account& a) {
+    void connect(const Account& a, bool probe=false, bool upgrade=false) {
+        timeout_=probe?5:300;
+        if (upgrade) {
+            if (pos_!=buf_.size()) throw std::runtime_error("risposta STARTTLS non valida");
+            plain_=c_;
+            borrowed_=sock_;
+        }
         c_ = curl_easy_init();
         if (!c_) throw std::runtime_error("curl non disponibile");
-        std::string url = std::string(a.use_ssl ? "https://" : "http://") + a.host + ":" + std::to_string(a.port) + "/";
+        bool tls=a.use_ssl || upgrade;
+        std::string url=std::string(tls?"https://":"http://")+a.host+":"+std::to_string(a.port)+"/";
+        if (upgrade) {
+            // The plain easy handle owns this already connected socket. The
+            // second handle negotiates TLS on it and must never reconnect.
+            curl_easy_setopt(c_,CURLOPT_OPENSOCKETFUNCTION,+[](void* data,curlsocktype,struct curl_sockaddr*) -> curl_socket_t {
+                auto conn=static_cast<Conn*>(data);
+                auto fd=conn->borrowed_;
+                conn->borrowed_=CURL_SOCKET_BAD;
+                return fd;
+            });
+            curl_easy_setopt(c_,CURLOPT_OPENSOCKETDATA,this);
+            curl_easy_setopt(c_,CURLOPT_SOCKOPTFUNCTION,+[](void*,curl_socket_t,curlsocktype){ return CURL_SOCKOPT_ALREADY_CONNECTED; });
+            curl_easy_setopt(c_,CURLOPT_CLOSESOCKETFUNCTION,+[](void*,curl_socket_t){ return 0; });
+        }
+        if (tls && a.auth_type=="external" && !probe) {
+            curl_easy_setopt(c_,CURLOPT_SSLCERTTYPE,"P12");
+            curl_easy_setopt(c_,CURLOPT_SSLCERT,a.cert_path.c_str());
+            curl_easy_setopt(c_,CURLOPT_KEYPASSWD,a.password.c_str());
+        }
         curl_easy_setopt(c_, CURLOPT_URL, url.c_str());
         curl_easy_setopt(c_, CURLOPT_CONNECT_ONLY, 1L);
         curl_easy_setopt(c_, CURLOPT_SSL_ENABLE_ALPN, 0L);
         curl_easy_setopt(c_, CURLOPT_PROXY, "");
-        curl_easy_setopt(c_, CURLOPT_CONNECTTIMEOUT, 30L);
+        curl_easy_setopt(c_, CURLOPT_NOSIGNAL,1L);
+        curl_easy_setopt(c_, CURLOPT_CONNECTTIMEOUT, probe?5L:30L);
         curl_easy_setopt(c_, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_REVOKE_BEST_EFFORT);
         if (!a.tls_verify) {
             curl_easy_setopt(c_, CURLOPT_SSL_VERIFYPEER, 0L);
@@ -77,12 +103,15 @@ public:
         char err[CURL_ERROR_SIZE] = {0};
         curl_easy_setopt(c_, CURLOPT_ERRORBUFFER, err);
         CURLcode r = curl_easy_perform(c_);
+        curl_easy_setopt(c_, CURLOPT_ERRORBUFFER, nullptr);
         if (r != CURLE_OK) throw std::runtime_error(std::string("connessione a ") + a.host + ": " + (err[0] ? err : curl_easy_strerror(r)));
         curl_easy_getinfo(c_, CURLINFO_ACTIVESOCKET, &sock_);
+        if (sock_==CURL_SOCKET_BAD) throw std::runtime_error("errore di rete");
     }
 
     void close() {
         if (c_) { curl_easy_cleanup(c_); c_ = nullptr; }
+        if (plain_) { curl_easy_cleanup(plain_); plain_=nullptr; }
     }
 
     void send(const std::string& data) {
@@ -119,6 +148,9 @@ public:
 
 private:
     CURL* c_ = nullptr;
+    CURL* plain_=nullptr;
+    curl_socket_t borrowed_=CURL_SOCKET_BAD;
+    long timeout_=300;
     curl_socket_t sock_ = CURL_SOCKET_BAD;
     std::string buf_;
     size_t pos_ = 0;
@@ -129,8 +161,11 @@ private:
     void wait(bool for_read) {
         fd_set fs;
         FD_ZERO(&fs);
+#ifndef _WIN32
+        if (sock_>=FD_SETSIZE) throw std::runtime_error("errore di rete");
+#endif
         FD_SET(sock_, &fs);
-        timeval tv{300, 0};
+        timeval tv{timeout_, 0};
         int r = select(int(sock_)+1, for_read ? &fs : nullptr, for_read ? nullptr : &fs, nullptr, &tv);
         if (r == 0) throw std::runtime_error("tempo scaduto in attesa del server IMAP");
         if (r < 0) throw std::runtime_error("errore di rete");
@@ -144,6 +179,7 @@ private:
             if (r != CURLE_OK) throw std::runtime_error(std::string("ricezione IMAP: ") + curl_easy_strerror(r));
             if (n == 0) throw std::runtime_error("connessione chiusa dal server");
             buf_.append(tmp, n);
+            if (timeout_==5 && buf_.size()>262144) throw std::runtime_error("CAPABILITY IMAP");
             return;
         }
     }
@@ -258,17 +294,145 @@ std::string imap_date(int64_t t) {
     return b;
 }
 
+std::string random_token(size_t);
+std::string sha256_raw(const std::string&);
+
+std::string hmac256(const std::string& key,const std::string& text) {
+    std::string out(32,0);
+#ifdef _WIN32
+    BCRYPT_ALG_HANDLE alg=nullptr;
+    if (BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,BCRYPT_ALG_HANDLE_HMAC_FLAG)!=0)
+        throw std::runtime_error("HMAC SHA-256");
+    auto rc=BCryptHash(alg,(PUCHAR)key.data(),ULONG(key.size()),(PUCHAR)text.data(),ULONG(text.size()),(PUCHAR)out.data(),32);
+    BCryptCloseAlgorithmProvider(alg,0);
+    if (rc!=0) throw std::runtime_error("HMAC SHA-256");
+#else
+    crypto_auth_hmacsha256_state state;
+    crypto_auth_hmacsha256_init(&state,(const unsigned char*)key.data(),key.size());
+    crypto_auth_hmacsha256_update(&state,(const unsigned char*)text.data(),text.size());
+    crypto_auth_hmacsha256_final(&state,(unsigned char*)out.data());
+#endif
+    return out;
+}
+
+std::string salted_password(const std::string& password,const std::string& salt,int iterations) {
+#ifdef _WIN32
+    std::string out(32,0);
+    BCRYPT_ALG_HANDLE alg=nullptr;
+    if (BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,BCRYPT_ALG_HANDLE_HMAC_FLAG)!=0)
+        throw std::runtime_error("PBKDF2");
+    auto rc=BCryptDeriveKeyPBKDF2(alg,(PUCHAR)password.data(),ULONG(password.size()),(PUCHAR)salt.data(),ULONG(salt.size()),
+                                 iterations,(PUCHAR)out.data(),32,0);
+    BCryptCloseAlgorithmProvider(alg,0);
+    if (rc!=0) throw std::runtime_error("PBKDF2");
+#else
+    auto u=hmac256(password,salt+std::string("\0\0\0\1",4)),out=u;
+    for (int i=1;i<iterations;i++) {
+        u=hmac256(password,u);
+        for (size_t j=0;j<out.size();j++) out[j]^=u[j];
+    }
+#endif
+    return out;
+}
+
 class Client {
 public:
     explicit Client(Account a) : acc_(std::move(a)) {
         is_gmail_ = acc_.provider == "gmail" || util::iends(acc_.host, "gmail.com") || util::iends(acc_.host, "googlemail.com");
     }
 
+    std::string hello(bool probe=false) {
+        conn_.connect(acc_,probe);
+        auto greeting=conn_.readline();
+        if (!util::istarts(greeting,"* OK") && !util::istarts(greeting,"* PREAUTH"))
+            throw std::runtime_error("risposta inattesa dal server");
+        if (acc_.starttls) {
+            if (!command("STARTTLS").ok) throw std::runtime_error("STARTTLS non disponibile");
+            conn_.connect(acc_,probe,true);
+        }
+        return greeting;
+    }
+
+    void capabilities() {
+        auto c=command("CAPABILITY");
+        if (!c.ok) throw std::runtime_error("CAPABILITY IMAP");
+        caps_.clear();
+        for (auto& u:c.untagged)
+            if (util::istarts(u.text,"* CAPABILITY "))
+                for (auto& x:util::split(u.text.substr(12),' ')) if (!x.empty()) caps_.insert(util::lower(x));
+    }
+
+    json probe() {
+        hello(true);
+        capabilities();
+        if (!has_cap("imap4rev1") && !has_cap("imap4rev2")) throw std::runtime_error("IMAP");
+        if (!acc_.use_ssl && has_cap("starttls")) {
+            if (!command("STARTTLS").ok) throw std::runtime_error("STARTTLS");
+            conn_.connect(acc_,true,true);
+            acc_.starttls=true;
+            capabilities();
+        }
+        json auth=json::array();
+        if (has_cap("auth=scram-sha-256")) auth.push_back("scram");
+        if (has_cap("auth=external") && (acc_.use_ssl || acc_.starttls)) auth.push_back("external");
+        if (!has_cap("logindisabled")) auth.push_back("password");
+        if (has_cap("auth=xoauth2")) auth.push_back("oauth2_ms");
+        return {{"host",acc_.host},{"port",acc_.port},{"security",acc_.use_ssl?"tls":acc_.starttls?"starttls":"none"},{"auth",auth}};
+    }
+
+    void scram() {
+        auto fail=[](){throw std::runtime_error("SCRAM-SHA-256 non riuscito");};
+        for (auto& s:{acc_.username,acc_.password})
+            for (unsigned char ch:s) if (ch<32 || ch>126) throw std::runtime_error("SCRAM-SHA-256 richiede credenziali ASCII");
+        auto tag="A"+std::to_string(++tag_);
+        auto continuation=[&]() {
+            auto line=conn_.readline();
+            if (line.empty() || line[0]!='+' || line.size()>16384) fail();
+            return util::b64_decode(util::trim(line.substr(1)));
+        };
+        auto nonce=random_token(24);
+        auto user=util::replace_all(util::replace_all(acc_.username,"=","=3D"),",","=2C");
+        auto first="n="+user+",r="+nonce;
+        conn_.send(tag+" AUTHENTICATE SCRAM-SHA-256\r\n");
+        continuation();
+        conn_.send(util::b64_encode("n,,"+first)+"\r\n");
+        auto server=continuation();
+        auto fields=util::split(server,',');
+        if (fields.size()<3 || fields[0].rfind("r="+nonce,0)!=0 || fields[0].size()<=2+nonce.size() ||
+            fields[1].rfind("s=",0)!=0 || fields[2].rfind("i=",0)!=0) fail();
+        auto salt=util::b64_decode(fields[1].substr(2));
+        auto rounds=fields[2].substr(2);
+        if (salt.empty() || rounds.empty() || rounds.size()>7 || rounds.find_first_not_of("0123456789")!=std::string::npos) fail();
+        int n=std::stoi(rounds);
+        if (n<4096 || n>1000000) fail();
+        auto key=salted_password(acc_.password,salt,n);
+        auto final="c=biws,"+fields[0];
+        auto text=first+","+server+","+final;
+        auto proof=hmac256(key,"Client Key");
+        auto signature=hmac256(sha256_raw(proof),text);
+        for (size_t j=0;j<proof.size();j++) proof[j]^=signature[j];
+        conn_.send(util::b64_encode(final+",p="+util::b64_encode(proof))+"\r\n");
+        auto verify=continuation();
+        auto expected="v="+util::b64_encode(hmac256(hmac256(key,"Server Key"),text));
+        if (verify.size()!=expected.size()) fail();
+        volatile unsigned diff=0;
+        for (size_t j=0;j<expected.size();j++) diff|=verify[j]^expected[j];
+        if (diff) fail();
+        conn_.send("\r\n");
+        if (!util::istarts(conn_.readline(),tag+" OK")) fail();
+    }
+
     void connect() {
-        conn_.connect(acc_);
-        std::string greet = conn_.readline();
-        if (greet.rfind("* OK", 0) != 0 && greet.rfind("* PREAUTH", 0) != 0) throw std::runtime_error("risposta inattesa dal server: " + greet);
-        if (acc_.auth_type == "oauth2_ms") {
+        auto greeting=hello();
+        if (acc_.auth_type=="external") {
+            if (!util::istarts(greeting,"* PREAUTH")) {
+                auto identity=util::b64_encode(acc_.username);
+                if (!command("AUTHENTICATE EXTERNAL",{},&identity).ok) throw std::runtime_error("SASL EXTERNAL");
+            }
+        } else if (acc_.auth_type=="scram") {
+            scram();
+        } else if (acc_.auth_type == "oauth2_ms") {
+            if (!acc_.use_ssl && !acc_.starttls) throw std::runtime_error("TLS obbligatorio");
             std::string token = access_token();
             std::string sasl = util::b64_encode("user=" + acc_.username + "\x01" + "auth=Bearer " + token + "\x01\x01");
             auto r = command("AUTHENTICATE XOAUTH2", {}, &sasl);
@@ -277,10 +441,8 @@ public:
             auto r = command("LOGIN " + astring(acc_.username) + " " + astring(acc_.password));
             if (!r.ok) throw std::runtime_error("accesso rifiutato: " + r.status);
         }
-        auto c = command("CAPABILITY");
-        for (auto& u : c.untagged)
-            if (u.text.rfind("* CAPABILITY", 0) == 0)
-                for (auto& x : util::split(u.text.substr(12), ' ')) if (!x.empty()) caps_.insert(util::lower(x));
+        capabilities();
+        authenticated_=true;
     }
 
     bool has_cap(const std::string& c) const { return caps_.count(util::lower(c)) > 0; }
@@ -310,7 +472,9 @@ public:
         else must("EXPUNGE");
     }
 
+    bool authenticated_=false;
     ~Client() {
+        if (!authenticated_) return;
         try { if (selected_) command("CLOSE"); command("LOGOUT"); } catch (...) {}
     }
 
@@ -585,16 +749,29 @@ std::string Client::access_token() {
 
 }  // namespace
 
+json discover(const std::string& host) {
+    json results=json::array();
+    for (int port:{993,143}) {
+        Account a;
+        a.host=host;
+        a.port=port;
+        a.use_ssl=port==993;
+        try { results.push_back(Client(a).probe()); }
+        catch (const std::exception&) { /* unavailable or unverified */ }
+    }
+    return results;
+}
+
 Account load_account(int64_t id) {
     auto s = db::q("SELECT id, name, provider, host, port, use_ssl, tls_verify, username, auth_type, secret_enc, oauth_enc, "
-                   "folders_exclude FROM accounts WHERE id=?", id);
+                   "folders_exclude,starttls,cert_path FROM accounts WHERE id=?", id);
     if (!s.step()) throw std::runtime_error("account " + std::to_string(id) + " inesistente");
     Account a;
     a.id = s.i64(0); a.name = s.str(1); a.provider = s.str(2); a.host = s.str(3); a.port = (int)s.i64(4);
     a.use_ssl = s.i64(5); a.tls_verify = s.i64(6); a.username = s.str(7); a.auth_type = s.str(8);
     if (!s.null(9)) a.password = util::dpapi_unprotect(s.str(9));
     if (!s.null(10)) a.oauth = json::parse(util::dpapi_unprotect(s.str(10)), nullptr, false);
-    a.folders_exclude = s.str(11);
+    a.folders_exclude = s.str(11); a.starttls=s.i64(12); a.cert_path=s.str(13);
     return a;
 }
 
@@ -613,6 +790,7 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
     if (ctx.params.contains("date_from") && ctx.params["date_from"].is_string() && util::parse_iso(ctx.params["date_from"].get<std::string>(), t)) dt_from = t;
     if (ctx.params.contains("date_to") && ctx.params["date_to"].is_string() && util::parse_iso(ctx.params["date_to"].get<std::string>(), t)) dt_to = t + 59;
     if (dt_from && dt_to && *dt_from > *dt_to) throw std::runtime_error("la data iniziale è successiva a quella finale");
+    const auto sync_start=util::now();
     bool ranged = dt_from || dt_to;
     if (ranged)
         ctx.log("intervallo (data di ricezione sul server): " + (dt_from ? util::fmt_local(*dt_from) : std::string("inizio")) + " → " +
@@ -754,7 +932,8 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                     std::to_string(n_exch) + " messaggi non forniti da Exchange via IMAP (\"Retrieval using the IMAP4 protocol failed\"): "
                     "controlla che l'accesso IMAP sia attivo per la casella; vengono ritentati a ogni sincronizzazione", acc.id);
         else
-            db::run("UPDATE accounts SET last_sync_at=?, last_error=NULL WHERE id=?", util::now(), acc.id);
+            db::run("UPDATE accounts SET sync_cursor=CASE WHEN ? THEN ? ELSE coalesce(sync_cursor,last_sync_at) END,"
+                    "last_sync_at=?, last_error=NULL WHERE id=?", !dt_to && !n_err, sync_start,util::now(),acc.id);
     } catch (const jobs::Cancelled&) {
         throw;
     } catch (const std::exception& e) {

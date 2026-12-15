@@ -856,7 +856,7 @@ async function loadAccounts() {
   }
   const accs = await api("/api/accounts");
   $("#acc-table tbody").innerHTML = accs.map((a) => `
-    <tr><td>${esc(a.name)}</td><td>${esc(a.provider)}</td><td>${esc(a.username)}</td><td>${esc(fmtTs(a.last_sync_at))}</td>
+    <tr><td>${esc(a.name)}${a.enabled && a.sync_minutes ? `<br><small>↻ ${a.sync_minutes} min</small>` : ""}</td><td>${esc(a.provider)}</td><td>${esc(a.username)}</td><td>${esc(fmtTs(a.last_sync_at))}</td>
       <td>${a.last_error ? `<span class="status-error" title="${esc(a.last_error)}">errore</span>` : a.auth_type === "oauth2_ms" && !a.authorized ? '<span class="status-error">da autorizzare</span>' : "ok"}</td>
       <td>
         <button data-act="sync" data-id="${a.id}">Sincronizza</button>
@@ -998,7 +998,60 @@ function needsMicrosoftPaste() {
   return msOptions?.tenant === "organizations" && /^https:\/\/localhost\/?$/i.test(msOptions.redirect_uri);
 }
 
+const accountForm = $("#acc-form");
+const discovery = $("#detected");
+function updateConnection() {
+  const f = accountForm;
+  const clear = f.security.value === "none";
+  f.tls_verify.disabled = clear;
+  $("#clear-warning").classList.toggle("hidden", !clear);
+  const external = f.auth_type.value === "external";
+  $("#cert-field").classList.toggle("hidden", !external);
+  f.cert_path.required = external;
+  $("#scram-note").classList.toggle("hidden", f.auth_type.value !== "scram");
+  $("#timer-fields").classList.toggle("hidden", !f.enabled.checked);
+  f.sync_minutes.disabled = !f.enabled.checked;
+  $("#range-hint").classList.toggle("hidden", f.sync_range.value !== "last");
+}
+accountForm.enabled.onchange = accountForm.sync_range.onchange = updateConnection;
+accountForm.security.onchange = () => {
+  const f = accountForm;
+  if (!f.port.value || ["993","143"].includes(f.port.value)) f.port.value = f.security.value === "tls" ? 993 : 143;
+  updateConnection();
+};
+$("#discover").onclick = async () => {
+  const f = accountForm;
+  const domain = f.username.value.trim().split("@")[1]?.toLowerCase();
+  const host = f.host.value.trim() || (f.provider.value === "gmail" ? "imap.gmail.com" :
+    f.provider.value === "office365" ? "outlook.office365.com" : domain ? "imap."+domain : "");
+  if (!host) { toast("Indica il server IMAP o un indirizzo email"); return; }
+  const button = $("#discover");
+  button.disabled = true;
+  discovery.textContent = host+" · 993 / 143 …";
+  try {
+    const found = await api("/api/accounts/discover",{method:"POST",body:{host}});
+    discovery.textContent = found.length ? "" : "Nessuna configurazione verificata. Inserisci i parametri manualmente.";
+    for (const option of found) {
+      const row=document.createElement("button");
+      row.type="button";
+      const methods=option.auth.filter(x=>x!=="oauth2_ms" || f.provider.value==="office365");
+      const label=(field,value)=>[...field.options].find(x=>x.value===value)?.textContent || value;
+      row.textContent=option.host+" · "+option.port+" · "+label(f.security,option.security)+" · "+methods.map(a=>label(f.auth_type,a)).join(", ");
+      row.onclick=()=>{
+        f.host.value=option.host; f.port.value=option.port; f.security.value=option.security;
+        f.tls_verify.checked=true;
+        if (!methods.includes(f.auth_type.value) && methods.length) f.auth_type.value=methods[0];
+        updatePasswordHints();
+      };
+      discovery.append(row);
+    }
+  } catch(e) { discovery.textContent=e.message; }
+  finally {button.disabled=false;}
+};
+updateConnection();
+
 function updatePasswordHints() {
+  updateConnection();
   const f = $("#acc-form");
   const microsoft = f.provider.value === "office365" && f.auth_type.value === "oauth2_ms";
   f.password.disabled = microsoft;
@@ -1011,11 +1064,13 @@ function updatePasswordHints() {
 
 function fillAccForm(a) {
   const f = $("#acc-form");
-  f.reset();
+  f.reset(); discovery.replaceChildren();
   $("#acc-form-title").textContent = a ? `Modifica account ${a.name}` : "Nuovo account";
   if (!a) { f.id.value = ""; updatePasswordHints(); return; }
   for (const k of ["id", "name", "provider", "host", "port", "username", "auth_type", "folders_exclude"]) f[k].value = a[k] ?? "";
-  f.use_ssl.checked = a.use_ssl; f.tls_verify.checked = a.tls_verify; f.enabled.checked = a.enabled;
+  f.security.value=a.security; f.cert_path.value=a.cert_path || "";
+  f.tls_verify.checked=a.tls_verify; f.enabled.checked=a.enabled && a.sync_minutes>0;
+  f.sync_minutes.value=a.sync_minutes || 15; f.sync_range.value=a.sync_range || "last";
   updatePasswordHints();
 }
 $("#acc-new").addEventListener("click", () => fillAccForm(null));
@@ -1029,7 +1084,8 @@ $("#acc-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
   const body = { name: f.name.value, provider: f.provider.value, host: f.host.value || null, port: f.port.value ? +f.port.value : null,
-    use_ssl: f.use_ssl.checked, tls_verify: f.tls_verify.checked, username: f.username.value, auth_type: f.auth_type.value, password: f.password.disabled ? null : f.password.value || null,
+    security: f.security.value, cert_path: f.auth_type.value==="external"?f.cert_path.value:"",
+    sync_minutes:f.enabled.checked?Number(f.sync_minutes.value):0, sync_range:f.sync_range.value, tls_verify: f.tls_verify.checked, username: f.username.value, auth_type: f.auth_type.value, password: f.password.disabled ? null : f.password.value || null,
     folders_exclude: f.folders_exclude.value, enabled: f.enabled.checked };
   try {
     if (f.id.value) await api(`/api/accounts/${f.id.value}`, { method: "PUT", body });
@@ -1081,6 +1137,52 @@ async function cleanJobs(what) {
 $("#jobs-clean-done").addEventListener("click", () => cleanJobs("done"));
 $("#jobs-clean-error").addEventListener("click", () => cleanJobs("error"));
 
+const previewDialog = $("#preview-dlg");
+let previewRun=0;
+$("#preview-cancel").onclick=()=>previewDialog.close();
+previewDialog.onclose=()=>++previewRun;
+async function previewBatch(job) {
+  const run=++previewRun;
+  const button=$("#preview-confirm"), body=$("#preview-body"), info=$("#preview-info");
+  button.disabled=true;
+  body.replaceChildren();
+  $("#preview-danger").classList.add("hidden");
+  $("#preview-job").textContent="#"+job.id+" · "+jobDetail(job);
+  info.textContent="Calcolo delle corrispondenze…";
+  previewDialog.showModal();
+  try {
+    let p;
+    while (true) {
+      p=await api(`/api/jobs/${job.id}/filters/preview`);
+      if (run!==previewRun || !previewDialog.open) return;
+      if (!p.indexing) break;
+      info.textContent="Indicizzazione in corso. L’anteprima si aggiornerà automaticamente.";
+      await new Promise(resolve=>setTimeout(resolve,3000));
+      if (run!==previewRun) return;
+    }
+    info.textContent=`${nf(p.total)} email · ${nf(p.unmatched)} senza corrispondenza`;
+    let danger=false;
+    body.innerHTML=p.filters.map((f,i)=>{
+      const actions=f.actions.map(a=>{
+        const del=a.type==="adel" || a.type==="del";
+        if(del && f.count) danger=true;
+        return `<li class="${del?"danger-text":""}">${esc(a.label)} ${esc(a.detail)}</li>`;
+      }).join("");
+      return `<tr><td>${i+1}. ${esc(f.name)}</td><td><b>${nf(f.count)}</b></td><td>${actions?"<ol>"+actions+"</ol>":"Nessuna azione"}</td></tr>`;
+    }).join("");
+    $("#preview-danger").classList.toggle("hidden",!danger);
+    button.disabled=false;
+    button.onclick=async()=>{
+      button.disabled=true;
+      try {
+        await api(`/api/jobs/${job.id}/filters`, {method:"POST",body:{action:"apply",token:p.token}});
+        if(run===previewRun) previewDialog.close();
+        loadJobs(); refreshBadge();
+      } catch(e) { if(run===previewRun) info.textContent=e.message+" · "+"Riapri l’anteprima."; }
+    };
+  } catch(e) { if(run===previewRun) info.textContent=e.message; }
+}
+
 async function loadJobs() {
   const jobs = await api("/api/jobs");
   $("#jobs-table tbody").innerHTML = jobs.map((j) => {
@@ -1100,8 +1202,8 @@ async function loadJobs() {
   $$("#jobs-table [data-sync-job]").forEach(b => b.onclick = async () => {
     const id = Number(b.dataset.syncJob), action = b.dataset.choice;
     const job = jobs.find(j => j.id === id);
-    const question = action === "skip" ? "Concludere senza applicare i filtri?" :
-      "Applicare i filtri attivi alle sole email nuove? Le azioni possono includere eliminazioni locali o sul server IMAP.";
+    if(action==="apply") return previewBatch(job);
+    const question="Concludere senza applicare i filtri?";
     if (!confirm(`#${id} · ${jobDetail(job)} · ${job.result.new} email nuove\n${question}`)) return;
     b.disabled = true;
     try {

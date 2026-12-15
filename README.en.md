@@ -396,3 +396,23 @@ Filters remember both Regex settings. Filters saved before 1.1.0 retain their or
 When an IMAP sync or a file or folder import adds new messages and at least one enabled filter has actions, the job waits for confirmation, even across restarts. In Jobs, choose Apply filters to run the currently enabled rules in priority order on just those new messages. The first matching rule wins, even with no actions. Content searches wait for indexing. Each export action creates one file per matching filter for the entire job, available in Export / Maintenance. The same job completes when all actions finish. Finish without filters keeps the messages without running any actions. IMAP deposits still run filters automatically. Apply now on the Filters page searches the entire archive.
 
 Selected messages, all search results and filter actions support a single .mbox, a compressed .mbox.gz, EML by folder in a ZIP or one mbox per folder in a ZIP. SQLite is only available for the entire archive.
+
+### IMAP detection
+
+In IMAP accounts choose a provider or Other IMAP and enter the server. With a blank server the app suggests the provider host or imap.domain for a generic email address. Detect IMAP settings checks only ports 993 and 143 without sending credentials. Select a suggestion, save and click Test. Enter custom ports manually.
+
+### Connection and sign-in
+
+Prefer SSL/TLS or STARTTLS with certificate verification. STARTTLS stops if the server refuses encryption. None sends mail and normal passwords in clear text. Choose a normal or app password, Microsoft OAuth2, SCRAM-SHA-256 with ASCII credentials or a TLS client certificate with SASL EXTERNAL if the server supports it. Enter the path to the .p12 or .pfx file on the machine running the app and its password in Password. Keep the file separately from the backup. NTLM and Kerberos/GSSAPI are unavailable.
+
+### Periodic checks
+
+Enable automatic sync per account, set an interval from 1 to 10080 minutes and choose Since last sync (default), All, Last 24 hours, Last 7 days or Last 30 days. Keep the program running. The first check starts after the selected interval. Since last sync retrieves all mail when no previous date exists, then uses a one-hour overlap and skips duplicates. A queued or running sync prevents another for that account. Automatic checks with no new messages or errors do not stay in Jobs.
+
+### Dates and time zones
+
+The original Date header stays in the message. Mail Archiver stores UTC timestamps. The host system time zone determines displayed message dates and date searches. Missing or unknown zones are treated as UTC. Synchronization uses IMAP receipt time (INTERNALDATE). Manually entered times use the browser time zone. Rolling windows last 24, 168 or 720 hours.
+
+### Filter preview
+
+In Jobs click Apply filters. Wait for indexing if necessary. The preview counts each new message only in its first matching enabled filter, including exceptions without actions. Review counts and ordered actions. Confirm and apply runs the queue, including any deletions. Cancel keeps the job waiting. If rules or matches change, open the preview again.
