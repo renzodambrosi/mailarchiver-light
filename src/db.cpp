@@ -352,6 +352,7 @@ void init_schema() {
     exec(SCHEMA);
     for (const char* column: {"starttls INTEGER NOT NULL DEFAULT 0","cert_path TEXT NOT NULL DEFAULT ''",
                               "sync_minutes INTEGER NOT NULL DEFAULT 0","sync_range TEXT NOT NULL DEFAULT 'last'",
+                              "retention_mode TEXT NOT NULL DEFAULT 'trash'",
                               "retention_days INTEGER NOT NULL DEFAULT 0","retention_scope TEXT NOT NULL DEFAULT 'automatic'",
                               "sync_cursor INTEGER","auto_filters INTEGER NOT NULL DEFAULT 0","next_check INTEGER NOT NULL DEFAULT 0"}) {
         std::string definition(column);

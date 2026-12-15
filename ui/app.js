@@ -1012,12 +1012,13 @@ function updateConnection() {
   $("#timer-fields").classList.toggle("hidden", !f.enabled.checked);
   f.sync_minutes.disabled = !f.enabled.checked;
   $("#cleanup-options").classList.toggle("hidden", !f.cleanup.checked);
+  $("#cleanup-warning").classList.toggle("hidden", !f.cleanup.checked || f.retention_mode.value!=="permanent");
   f.retention_days.disabled=!f.cleanup.checked;
   if (!f.enabled.checked) f.auto_filters.checked=false;
   $("#auto-warning").classList.toggle("hidden", !f.auto_filters.checked);
   $("#range-hint").classList.toggle("hidden", f.sync_range.value !== "last");
 }
-accountForm.cleanup.onchange = accountForm.auto_filters.onchange = accountForm.enabled.onchange = accountForm.sync_range.onchange = updateConnection;
+accountForm.retention_mode.onchange = accountForm.cleanup.onchange = accountForm.auto_filters.onchange = accountForm.enabled.onchange = accountForm.sync_range.onchange = updateConnection;
 accountForm.security.onchange = () => {
   const f = accountForm;
   if (!f.port.value || ["993","143"].includes(f.port.value)) f.port.value = f.security.value === "tls" ? 993 : 143;
@@ -1080,6 +1081,7 @@ function fillAccForm(a) {
   f.tls_verify.checked=a.tls_verify; f.enabled.checked=a.enabled && a.sync_minutes>0;
   f.cleanup.checked=a.retention_days>0;
   f.retention_days.value=a.retention_days || 90;
+  f.retention_mode.value=a.retention_mode || "trash";
   f.retention_scope.value=a.retention_scope || "automatic";
   f.auto_filters.checked=!!a.auto_filters;
   f.sync_minutes.value=a.sync_minutes || 15; f.sync_range.value=a.sync_range || "last";
@@ -1097,6 +1099,7 @@ $("#acc-form").addEventListener("submit", async (e) => {
   const f = e.target;
   const body = { name: f.name.value, provider: f.provider.value, host: f.host.value || null, port: f.port.value ? +f.port.value : null,
     security: f.security.value, cert_path: f.auth_type.value==="external"?f.cert_path.value:"",
+    retention_mode:f.cleanup.checked?f.retention_mode.value:"trash",
     retention_days:f.cleanup.checked?Number(f.retention_days.value):0, retention_scope:f.retention_scope.value,
     auto_filters:f.enabled.checked && f.auto_filters.checked,
     sync_minutes:f.enabled.checked?Number(f.sync_minutes.value):0, sync_range:f.sync_range.value, tls_verify: f.tls_verify.checked, username: f.username.value, auth_type: f.auth_type.value, password: f.password.disabled ? null : f.password.value || null,

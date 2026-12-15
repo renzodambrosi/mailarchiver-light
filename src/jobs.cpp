@@ -120,7 +120,7 @@ static void loop() {
                 }
                 db::run("DELETE FROM sync_members WHERE job_id=?",id);
                 if (!params.contains("sync_filters") && params.value("automatic",false) &&
-                    result.value("moved_to_trash",0)==0 && result.value("cleanup_skipped",0)==0 &&
+                    result.value("permanently_deleted",0)==0 && result.value("moved_to_trash",0)==0 && result.value("cleanup_skipped",0)==0 &&
                     result.value("new",0)==0 && result.value("errors",0)==0)
                     db::run("DELETE FROM jobs WHERE id=?",id);
                 else finish(id,"done",msg,result);
@@ -144,7 +144,7 @@ static void loop() {
 int64_t queue_sync(json params, bool automatic) {
     auto id=params.at("account_id").get<int64_t>();
     db::Tx tx;
-    auto row=db::row("SELECT name,sync_minutes,enabled,next_check,sync_range,auto_filters,retention_days,retention_scope,coalesce(sync_cursor,last_sync_at) AS cursor, "
+    auto row=db::row("SELECT name,sync_minutes,enabled,next_check,sync_range,auto_filters,retention_mode,retention_days,retention_scope,coalesce(sync_cursor,last_sync_at) AS cursor, "
         "CASE WHEN auth_type='oauth2_ms' THEN oauth_enc IS NOT NULL WHEN auth_type='external' THEN cert_path<>'' "
         "ELSE secret_enc IS NOT NULL END AS ready FROM accounts WHERE id=?",id);
     if (row.is_null()) throw std::runtime_error("account IMAP non valido");
@@ -156,7 +156,10 @@ int64_t queue_sync(json params, bool automatic) {
     params["account_name"]=row["name"];
     params["automatic"]=automatic;
     if (row["retention_days"]>0 && (row["retention_scope"]=="all" || row["retention_scope"]==(automatic?"automatic":"manual")))
+    {
         params["retention_days"]=row["retention_days"];
+        params["retention_mode"]=row["retention_mode"];
+    }
     if (automatic) {
         auto range=row["sync_range"].get<std::string>();
         params["sync_range"]=range;

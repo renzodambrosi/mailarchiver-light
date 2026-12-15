@@ -437,7 +437,7 @@ const std::map<std::string, std::pair<std::string, int>> PROVIDERS = {{"gmail", 
 json public_account(json a) {
     json d = json::object();
     for (auto k : {"id", "name", "provider", "host", "port", "username", "auth_type", "folders_exclude", "last_sync_at",
-                   "retention_days","retention_scope","last_error", "created_at","sync_minutes","sync_range","cert_path"})
+                   "retention_mode","retention_days","retention_scope","last_error", "created_at","sync_minutes","sync_range","cert_path"})
         d[k] = a[k];
     for (auto k : {"use_ssl", "tls_verify", "enabled","auto_filters"}) d[k] = a[k].get<int64_t>() != 0;
     d["security"]=a["starttls"]==1?"starttls":(a["use_ssl"]==1?"tls":"none");
@@ -449,7 +449,8 @@ json public_account(json a) {
 struct AccVals { std::string host; int port; std::string auth_type, security, cert; int minutes; std::string range; };
 
 AccVals acc_values(const json& r) {
-    if ((r.contains("retention_days") && (!r["retention_days"].is_number_integer() ||
+    if ((r.contains("retention_mode") && r["retention_mode"]!="trash" && r["retention_mode"]!="permanent") ||
+        (r.contains("retention_days") && (!r["retention_days"].is_number_integer() ||
          r["retention_days"]<0 || r["retention_days"]>36500)) ||
         (r.contains("retention_scope") && r["retention_scope"]!="manual" && r["retention_scope"]!="automatic" && r["retention_scope"]!="all"))
         throw HttpError(400,"Pulizia IMAP non valida");
@@ -709,12 +710,12 @@ void setup(httplib::Server& svr) {
         if (name.empty() || user.empty()) throw HttpError(400, "nome e utente sono obbligatori");
         if (db::scalar("SELECT count(*) FROM accounts WHERE name=?", name)) throw HttpError(400, "esiste già un account con questo nome");
         db::run("INSERT INTO accounts(name, provider, host, port, use_ssl, tls_verify, username, auth_type, secret_enc, folders_exclude, "
-                "enabled, created_at,starttls,cert_path,sync_minutes,next_check,sync_range,auto_filters,retention_days,retention_scope) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "enabled, created_at,starttls,cert_path,sync_minutes,next_check,sync_range,auto_filters,retention_days,retention_scope,retention_mode) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 name, b.value("provider", "generic"), v.host, v.port, v.security=="tls", b.value("tls_verify", true), user,
                 v.auth_type, pw.empty() ? std::optional<std::string>() : std::optional<std::string>(util::dpapi_protect(pw)),
                 jstr(b, "folders_exclude"), b.value("enabled", true), util::now(),v.security=="starttls",v.cert,v.minutes,util::now()+60*v.minutes,v.range,
                 v.minutes>0 && b.value("enabled",true) && b.contains("auto_filters") && b["auto_filters"]==true,
-                b.value("retention_days",0), b.value("retention_scope","automatic"));
+                b.value("retention_days",0), b.value("retention_scope","automatic"), b.value("retention_mode","trash"));
         send_json(res, public_account(db::row("SELECT * FROM accounts WHERE id=?", db::last_id())));
     }));
     svr.Put(R"(/api/accounts/(\d+))", wrap([](const httplib::Request& req, httplib::Response& res) {
@@ -722,12 +723,12 @@ void setup(httplib::Server& svr) {
         int64_t id = id_param(req);
         auto v = acc_values(b);
         db::run("UPDATE accounts SET name=?, provider=?, host=?, port=?, use_ssl=?, tls_verify=?, username=?, auth_type=?, "
-                "folders_exclude=?, enabled=?,starttls=?,cert_path=?,sync_minutes=?,next_check=?,sync_range=?,auto_filters=?,retention_days=?,retention_scope=? WHERE id=?",
+                "folders_exclude=?, enabled=?,starttls=?,cert_path=?,sync_minutes=?,next_check=?,sync_range=?,auto_filters=?,retention_days=?,retention_scope=?,retention_mode=? WHERE id=?",
                 util::trim(jstr(b, "name")), b.value("provider", "generic"), v.host, v.port, v.security=="tls",
                 b.value("tls_verify", true), util::trim(jstr(b, "username")), v.auth_type, jstr(b, "folders_exclude"),
                 b.value("enabled", true),v.security=="starttls",v.cert,v.minutes,util::now()+60*v.minutes,v.range,
                 v.minutes>0 && b.value("enabled",true) && b.contains("auto_filters") && b["auto_filters"]==true,
-                b.value("retention_days",0), b.value("retention_scope","automatic"),id);
+                b.value("retention_days",0), b.value("retention_scope","automatic"), b.value("retention_mode","trash"),id);
         if (!jstr(b, "password").empty()) db::run("UPDATE accounts SET secret_enc=? WHERE id=?", util::dpapi_protect(jstr(b, "password")), id);
         send_json(res, {{"ok", true}});
     }));

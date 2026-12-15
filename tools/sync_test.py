@@ -16,22 +16,29 @@ def test_batch(api, wait, restart, count=2005,dbpath=None,base=None):
                 tag, cmd = line.decode().strip().split(" ", 1)
                 data = b""
                 if cmd.startswith("CAPABILITY"):
-                    data = b"* CAPABILITY IMAP4rev1 MOVE\r\n"
+                    data = b"* CAPABILITY IMAP4rev1 MOVE"+(b" UIDPLUS" if self.server.uidplus else b"")+b"\r\n"
                 elif cmd.startswith("LIST"):
                     data = b'* LIST () "/" "INBOX"\r\n* LIST (\\Trash) "/" "Trash"\r\n'
                 elif cmd.startswith(("EXAMINE","SELECT")):
                     data = b"* OK [UIDVALIDITY 123] valid\r\n"
+                elif cmd.startswith("UID SEARCH X-GM-MSGID"):
+                    assert cmd.split()[-1]=="103"
+                    data=b"* SEARCH 9003\r\n"
                 elif cmd.startswith("UID SEARCH"):
                     data = ("* SEARCH "+" ".join(map(str,range(1,self.server.count+1)))+"\r\n").encode()
                 elif cmd.startswith("UID FETCH"):
                     for uid in cmd.split()[2].split(","):
+                        remote_uid=uid
+                        if uid=="9003": uid="3"
                         subject="ExceptionTest" if uid=="2" else "BundleTest"
                         msg=(f"Message-ID: <sync-{uid}@example.org>\r\nSubject: {subject}\r\n"
                              f"From: t@example.org\r\n\r\nSyncMarker {uid}\r\n").encode()
                         date="01-Jan-2020" if uid in ("1","2","3") else "01-Jan-2099"
-                        if self.server.changed and uid=="2": msg+=b"changed"
-                        if self.server.changed and uid=="3": date="01-Jan-2099"
-                        data+=(f"* {uid} FETCH (UID {uid} FLAGS () INTERNALDATE \"{date} 10:00:00 +0000\" BODY[] {{{len(msg)}}}\r\n").encode()+msg+b")\r\n"
+                        if self.server.changed==1 and uid=="2": msg+=b"changed"
+                        if self.server.changed in (1,2) and uid=="3": date="01-Jan-2099"
+                        data+=(f"* {uid} FETCH (UID {remote_uid} X-GM-MSGID {100+int(uid)} FLAGS () INTERNALDATE \"{date} 10:00:00 +0000\" BODY[] {{{len(msg)}}}\r\n").encode()+msg+b")\r\n"
+                elif cmd.startswith(("UID STORE","UID EXPUNGE","EXPUNGE")):
+                    self.server.deletions.append(cmd)
                 elif cmd.startswith("UID MOVE"):
                     self.server.moves.append(cmd)
                 else:
@@ -55,6 +62,8 @@ def test_batch(api, wait, restart, count=2005,dbpath=None,base=None):
             raise AssertionError(path)
 
     with socketserver.TCPServer(("127.0.0.1",0),Mailbox) as server:
+        server.uidplus=False
+        server.deletions=[]
         server.moves=[]
         server.changed=False
         server.count=1
@@ -116,15 +125,16 @@ def test_batch(api, wait, restart, count=2005,dbpath=None,base=None):
         # Opt-in is per account. Advance only the isolated fixture's timer.
         if dbpath:
             import sqlite3
-            def timer(enabled,days=0):
+            def timer(enabled,days=0,mode="trash",provider="generic"):
                 values=dict(name="Local test",username="test",host="127.0.0.1",
                             port=server.server_address[1],security="none",enabled=True,
-                            retention_days=days,sync_minutes=60,sync_range="all",auto_filters=enabled)
+                            retention_days=days,retention_mode=mode,provider=provider,sync_minutes=60,sync_range="all",auto_filters=enabled)
                 data=json.dumps(values).encode()
                 req=urllib.request.Request(base+f"accounts/{acc}",data,{"Content-Type":"application/json"},method="PUT")
                 with urllib.request.urlopen(req,timeout=5) as response:
                     assert json.load(response)["ok"]
                 account=next(a for a in api("accounts") if a["id"]==acc)
+                assert account["retention_mode"]==mode
                 assert account["auto_filters"]==enabled
                 previous=max(j["id"] for j in api("jobs"))
                 with sqlite3.connect(dbpath) as conn:
@@ -159,5 +169,17 @@ def test_batch(api, wait, restart, count=2005,dbpath=None,base=None):
             assert "retention_days" not in finished(sync())["params"]
             assert api("search",dict(q="SyncMarker"))["total"]>=count
             print("IMAP retention OK, changed body and recent messages kept")
+            server.changed=2
+            assert finished(timer(True,90,"permanent"))["result"]["cleanup_skipped"]>0
+            assert not server.deletions and len(server.moves)==1
+            server.uidplus=True
+            assert finished(timer(True,90,"permanent"))["result"]["permanently_deleted"]==1
+            assert server.deletions==[r"UID STORE 2 +FLAGS.SILENT (\Deleted)","UID EXPUNGE 2"]
+            server.changed=3
+            assert finished(timer(True,90,"permanent","gmail"))["result"]["permanently_deleted"]==1
+            assert server.moves[-1]=='UID MOVE 3 "Trash"'
+            assert server.deletions[2:]==[r"UID STORE 9003 +FLAGS.SILENT (\Deleted)","UID EXPUNGE 9003"]
+            assert api("search",dict(q="SyncMarker"))["total"]>=count
+            print("Permanent cleanup OK, UIDPLUS guard and Gmail trash UID remapping")
         server.shutdown()
         print("IMAP batch OK",count)

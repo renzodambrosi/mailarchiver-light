@@ -222,7 +222,7 @@
       <label class="chk full-row"><input type="checkbox" name="auto_filters" aria-describedby="auto-warning"> Applica automaticamente i filtri in blocco a fine sincronizzazione</label>
       <p class="warn hidden" id="auto-warning">Attenzione! Le sincronizzazioni automatiche eseguiranno tutte le azioni dei filtri attivi sulle nuove email senza anteprima né conferma, comprese le eliminazioni locali e sul server IMAP.</p>
     </div>
-    <label class="chk full-row"><input type="checkbox" name="cleanup"> Sposta nel cestino IMAP le email più vecchie della soglia</label>
+    <label class="chk full-row"><input type="checkbox" name="cleanup"> Pulisci sul server le email più vecchie della soglia</label>
     <div id="cleanup-options" class="full-row hidden">
       <label>Età in giorni <input type="number" min="1" max="36500" required name="retention_days" value="90" list="ages" disabled></label>
       <datalist id="ages"><option value="7"></option><option value="14"></option><option value="30"></option><option value="60"></option><option value="90"></option><option value="180"></option><option value="365"></option><option value="730"></option></datalist>
@@ -231,7 +231,12 @@
         <option value="manual">Solo dopo sincronizzazioni manuali</option>
         <option value="all">Dopo ogni sincronizzazione</option>
       </select></label>
-      <p class="warn">Dopo una sincronizzazione riuscita, prima dei filtri, la pulizia sposta senza conferma le email archiviate e verificate, anche fuori intervallo. Conta la data di ricezione sul server. La copia locale resta. Il provider potrebbe svuotare il cestino automaticamente.</p>
+      <label>Azione sul server IMAP <select name="retention_mode" aria-describedby="cleanup-warning">
+        <option value="trash">Sposta nel cestino IMAP</option>
+        <option value="permanent">Elimina definitivamente dal server</option>
+      </select></label>
+      <p class="warn hidden" id="cleanup-warning" role="alert">Attenzione! Le email verranno eliminate definitivamente dal server senza ulteriori conferme. Non potrai recuperarle dal cestino. La copia locale resterà in archivio, salvo eventuali eliminazioni tramite filtri.</p>
+      <p class="warn">La pulizia avviene dopo una sincronizzazione riuscita, prima dei filtri. Include le email archiviate e verificate anche fuori intervallo, in base alla data di ricezione sul server.</p>
     </div>
     <div class="form-actions"><button class="primary" type="submit">Salva</button> <button type="button" id="acc-new">Nuovo</button></div>
   </form>
