@@ -260,5 +260,5 @@
   "☾ Scuro": "☾ Dark",
   "Lingua": "Language",
   "Lingua · Auto segue la lingua del browser": "Language · Auto follows the browser language",
-  "Thunderbird: importa la cartella dell’account per mantenere le sottocartelle .sbd. Per una sola casella scegli Inbox o Inbox.msf. L’indice .msf richiede il file dei messaggi accanto.": "Thunderbird: import the account folder to preserve .sbd subfolders. For a single mailbox choose Inbox or Inbox.msf. An .msf index requires its companion message file."
+  "Thunderbird: riconoscimento automatico mbox e Maildir. Importa la cartella dell’account per mantenere la gerarchia .sbd oppure scegli la singola casella o il suo indice .msf. Servono i messaggi locali. In Maildir vengono lette cur e new, esclusa tmp.": "Thunderbird: automatic mbox and Maildir detection. Import the account folder to keep the .sbd hierarchy, or select one mailbox or its .msf index. Local messages are required. Maildir reads cur and new and skips tmp."
 }

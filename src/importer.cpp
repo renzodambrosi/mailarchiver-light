@@ -66,7 +66,8 @@ struct Importer {
         return out.empty() ? std::vector<std::string>{vfolder} : out;
     }
 
-    void ingest(const std::string& raw, const std::string& vfolder, const std::string& source_path, bool keep_folder = false) {
+    void ingest(const std::string& raw, const std::string& vfolder, const std::string& source_path, bool keep_folder = false,
+                bool seen = false, bool flagged = false) {
         if (raw.empty()) return;
         std::vector<store::Location> locs;
         for (auto& v : (keep_folder ? std::vector<std::string>{vfolder} : vfolders(raw, vfolder))) {
@@ -79,7 +80,7 @@ struct Importer {
         if (!tx) tx = std::make_unique<db::Tx>();
         try {
             db::exec("SAVEPOINT msg");
-            auto r = store::store_message(raw, locs);
+            auto r = store::store_message(raw, locs, {}, seen, flagged);
             db::exec("RELEASE msg");
             (r.is_new ? n_new : n_dup)++;
         } catch (const std::exception& e) {
@@ -158,7 +159,7 @@ std::string folder_name(const fs::path& dir) {
     return name;
 }
 
-bool expunged(const std::string& raw) {
+unsigned mozilla_status(const std::string& raw) {
     // Read only top-level headers. Never inspect a forwarded message's flags.
     size_t pos = 0;
     while (pos < raw.size()) {
@@ -167,12 +168,98 @@ bool expunged(const std::string& raw) {
         constexpr std::string_view key = "X-Mozilla-Status:";
         if (end-pos >= key.size() && util::iequals(std::string_view(raw).substr(pos,key.size()),key)) {
             auto value = util::trim(raw.substr(pos+key.size(),end-pos-key.size()));
-            if (value.size()!=4 || value.find_first_not_of("0123456789abcdefABCDEF")!=std::string::npos) return false;
-            return (std::stoul(value,nullptr,16) & 8) != 0;
+            if (value.size()!=4 || value.find_first_not_of("0123456789abcdefABCDEF")!=std::string::npos) return 0;
+            return unsigned(std::stoul(value,nullptr,16));
         }
         pos = end+1;
     }
+    return 0;
+}
+
+bool expunged(const std::string& raw) { return (mozilla_status(raw) & 8) != 0; }
+
+// Maildir stores one unmodified message per file. Thunderbird uses cur/ and
+// tmp/ and may omit new/. A copied cur/ can also arrive without its .msf.
+bool real_dir(const fs::path& path) {
+    std::error_code ec;
+    return fs::is_directory(fs::symlink_status(path,ec));
+}
+
+bool is_maildir(const fs::path& path) {
+    if (path.empty() || !real_dir(path)) return false;
+    bool cur = real_dir(path / "cur"), fresh = real_dir(path / "new");
+    if (!cur && !fresh) return false;
+    auto index = path;
+    index += ".msf";
+    if ((cur && fresh) || real_dir(path / "tmp") || regular_store(index)) return true;
+    // A folder merely called "new" is common. For a partial export require
+    // actual messages in cur before treating the parent as a mailbox.
+    if (!cur) return false;
+    std::error_code ec;
+    for (fs::directory_iterator it(path/"cur",ec), end; !ec && it!=end; it.increment(ec)) {
+        if (regular_store(it->path()) && looks_like_eml(it->path())) return true;
+    }
     return false;
+}
+
+bool maildir_bucket(const fs::path& dir) {
+    auto name = dir.filename();
+    return (name == "cur" || name == "new" || name == "tmp") && is_maildir(dir.parent_path());
+}
+
+void maildir_message(Importer& imp, const fs::path& file, const std::string& folder) {
+    if (imp.ctx) imp.ctx->check_cancel();
+    const auto name = util::path_u8(file.filename());
+    if (name.empty() || name.front() == '.') return;
+    std::error_code ec;
+    auto size = fs::file_size(file,ec);
+    if (!ec) imp.bytes_done += int64_t(size);
+    std::string flags;
+    auto sep = name.rfind(":2,");
+    if (sep == std::string::npos) sep = name.rfind("!2,");
+    if (sep != std::string::npos) flags = name.substr(sep+3);
+    if (flags.find('T') != std::string::npos) { ++imp.skipped_deleted; return; }
+    std::string raw;
+    if (ec || !util::read_file(file,raw) || raw.size()!=size) {
+        ++imp.n_err;
+        if (imp.ctx) imp.ctx->log("Maildir: impossibile aprire " + util::path_u8(file));
+        return;
+    }
+    if (expunged(raw)) { ++imp.skipped_deleted; return; }
+    // Ignore metadata and broken files without a valid message header block.
+    bool message = false;
+    for (size_t pos=0; pos<raw.size();) {
+        auto end = raw.find('\n',pos);
+        auto line = std::string_view(raw).substr(pos,end-pos);
+        if (line.empty() || line=="\r") break;
+        auto colon = line.find(':');
+        if (colon<32) {
+            auto field = util::lower(std::string(line.substr(0,colon)));
+            if (field=="from" || field=="to" || field=="date" || field=="message-id" ||
+                field=="subject" || field=="received" || field=="mime-version" || field=="content-type") {
+                message = true;
+                break;
+            }
+        }
+        if (end==std::string::npos) break;
+        pos=end+1;
+    }
+    if (!message) {
+        if (imp.ctx) imp.ctx->log("Maildir: ignorato (formato non riconosciuto): " + util::path_u8(file));
+        return;
+    }
+    auto status = mozilla_status(raw);
+    imp.ingest(raw,folder,util::path_u8(file),true,
+               (status & 1) || flags.find('S')!=std::string::npos,
+               (status & 4) || flags.find('F')!=std::string::npos);
+}
+
+// Process buckets incrementally, avoiding a list of millions of paths.
+void read_bucket(Importer& imp, const fs::path& dir, const std::string& folder) {
+    if (!real_dir(dir)) return;
+    for (const auto& entry : fs::directory_iterator(dir)) {
+        if (regular_store(entry.path())) maildir_message(imp,entry.path(),folder);
+    }
 }
 
 // Confirm separators with a header lookahead. Some Thunderbird stores do not
@@ -458,7 +545,7 @@ void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) 
         if (util::iends(low,".msf")) {
             // In a tree walk the sibling store has its own entry.
             auto mb = store_for_index(fp);
-            if (!regular_store(mb) || fs::file_size(mb,ec)==0) {
+            if (!is_maildir(mb) && (!regular_store(mb) || fs::file_size(mb,ec)==0)) {
                 ++imp.missing_stores;
                 if (imp.ctx) imp.ctx->log("Indice Thunderbird senza posta locale: " + src);
             }
@@ -518,10 +605,21 @@ void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) 
 void import_path(Importer& imp, const fs::path& path, const std::string& vfolder) {
     std::error_code ec;
     if (!fs::is_directory(path, ec)) { import_file(imp, path, vfolder); return; }
+    const bool maildir = is_maildir(path);
+    if (maildir) {
+        if (imp.ctx) imp.ctx->log("Maildir: " + util::path_u8(path));
+        read_bucket(imp,path/"cur",vfolder);
+        read_bucket(imp,path/"new",vfolder);
+    }
     // file della cartella, poi sottocartelle (ordinati)
     std::vector<fs::path> files, dirs;
     for (auto& e : fs::directory_iterator(path, fs::directory_options::skip_permission_denied, ec)) {
         if (e.is_symlink(ec)) continue;
+        if (maildir) {
+            auto name = e.path().filename();
+            if (name=="cur" || name=="new" || name=="tmp") continue;
+            if (e.is_regular_file(ec)) continue; // mailbox metadata
+        }
         if (e.is_directory(ec)) dirs.push_back(e.path());
         else if (e.is_regular_file(ec)) files.push_back(e.path());
     }
@@ -539,8 +637,14 @@ int64_t walk_size(const fs::path& p) {
     if (fs::is_regular_file(p, ec)) return (int64_t)fs::file_size(p, ec);
     int64_t total = 0;
     for (auto it = fs::recursive_directory_iterator(p, fs::directory_options::skip_permission_denied, ec);
-         !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
-        if (!it->is_symlink(ec) && it->is_regular_file(ec)) total += (int64_t)it->file_size(ec);
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (it->is_symlink(ec)) continue;
+        if (it->is_directory(ec) && it->path().filename()=="tmp" && maildir_bucket(it->path())) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (it->is_regular_file(ec)) total += (int64_t)it->file_size(ec);
+    }
     return total;
 }
 
@@ -555,18 +659,31 @@ std::pair<json, std::string> run_import_job(jobs::Ctx& ctx) {
     bool index = fs::is_regular_file(path,ec) && util::iends(util::path_u8(path.filename()),".msf");
     if (index) {
         auto mb = store_for_index(path);
-        if (!regular_store(mb) || fs::file_size(mb,ec)==0)
+        if (!is_maildir(mb) && (!regular_store(mb) || fs::file_size(mb,ec)==0))
             throw std::runtime_error("Indice Thunderbird senza posta locale: " + util::path_u8(path));
         path = mb;
     }
+    bool single = fs::is_regular_file(path,ec);
+    auto bucket = single ? path.parent_path() : path;
+    bool direct_bucket = maildir_bucket(bucket);
+    bool direct_maildir = !single && is_maildir(path);
+    if (direct_bucket && bucket.filename()=="tmp")
+        throw std::runtime_error("Maildir: cartella temporanea esclusa");
     if (!ctx.params.value("explicit_vfolder",false)) {
-        if (index || (fs::is_regular_file(path,ec) && thunderbird_store(path))) vfolder = "Import";
+        if (direct_bucket) vfolder = "Import/" + folder_name(bucket.parent_path());
+        else if (direct_maildir) vfolder = "Import/" + folder_name(path);
+        else if (index || (single && thunderbird_store(path))) vfolder = "Import";
         else if (fs::is_directory(path,ec) && util::iends(vfolder,".sbd")) vfolder.resize(vfolder.size()-4);
+    }
+    else if (direct_bucket || direct_maildir) {
+        vfolder += "/" + folder_name(direct_bucket ? bucket.parent_path() : path);
     }
     ctx.update(0, walk_size(path), "avvio", true);
     Importer imp{&ctx, ctx.params.value("explicit_vfolder", false) ? vfolder : "Gmail"};
     try {
-        import_path(imp, path, vfolder);
+        if (direct_bucket && single) maildir_message(imp,path,vfolder);
+        else if (direct_bucket) read_bucket(imp,path,vfolder);
+        else import_path(imp, path, vfolder);
         imp.commit();
     } catch (...) {
         try { imp.commit(); } catch (...) {}

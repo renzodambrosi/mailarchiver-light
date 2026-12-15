@@ -173,6 +173,54 @@ with tempfile.TemporaryDirectory() as tmp:
         assert import_tb("/Ghost.msf",expect="error")["message"].find("Thunderbird")>=0
         assert import_tb("","TestTB")["result"]["duplicates"]==5
         print("Thunderbird OK")
+        # An offline profile can contain mbox and Maildir stores side by side.
+        mixed=folder/"Mixed"
+        md=mixed/"Inbox"
+        child=mixed/"Inbox.sbd"/"Family"
+        partial=mixed/"NoIndex"
+        for bucket in [md/"cur",md/"new",md/"tmp",child/"cur",partial/"cur"]:
+            bucket.mkdir(parents=True)
+        for store in [md,child]:
+            store.with_suffix(".msf").write_bytes(b"// <!-- <mdb:mork:z -->")
+        (mixed/"Old").write_bytes(separator+mail(20))
+        (mixed/"Old.msf").write_bytes(b"index")
+        (md/"cur"/"111.eml").write_bytes(mail(21,"0005"))
+        (md/"new"/"222").write_bytes(mail(22,"0000"))
+        (md/"tmp"/"partial.eml").write_bytes(mail(23))
+        (md/"cur"/".hidden.eml").write_bytes(mail(24))
+        (md/"cur"/"removed!2,T").write_bytes(mail(25))
+        (md/"cur"/"removed.eml").write_bytes(mail(26,"0009"))
+        (md/"cur"/"not-mail").write_bytes(b"some metadata")
+        (child/"cur"/"333!2,FS").write_bytes(mail(27,"0000"))
+        (partial/"cur"/"444").write_bytes(mail(28))
+        (mixed/"Inbox.sbd"/"Legacy").write_bytes(separator+mail(29))
+        def load_mixed(path="",dest="Archive"):
+            jid=api("import/path",dict(root="i",path="Mixed"+path,vfolder=dest))["job_id"]
+            wait(lambda:api(f"jobs/{jid}")["status"] in ("done","error"))
+            job=api(f"jobs/{jid}")
+            assert job["status"]=="done",job
+            return job["result"]
+        result=load_mixed()
+        assert result==dict(new=6,errors=0,duplicates=0,skipped_deleted=2,missing_stores=0),result
+        for n,vf in [(20,"Old"),(21,"Inbox"),(22,"Inbox"),(27,"Inbox/Family"),(28,"NoIndex"),(29,"Inbox/Legacy")]:
+            item=api("search",dict(q=f"thundercase{n}"))["items"][0]
+            info=api(f"emails/{item['id']}")
+            assert [x["vfolder"] for x in info["locations"]]==["Archive/"+vf],info["locations"]
+            if n in (21,27): assert item["seen"] and item["flagged"],item
+            if n==22: assert not item["seen"] and not item["flagged"]
+            if n in (21,22,27,28):
+                payload=api(f"emails/{item['id']}/eml",raw=True)
+                assert payload==mail(n,{21:"0005",28:"0001"}.get(n,"0000"))
+        for n in (23,24,25,26):
+            assert not api("search",dict(q=f"thundercase{n}"))["total"]
+        assert load_mixed("/Inbox.msf","")["duplicates"]==2
+        assert api("search",dict(vfolder="Import/Inbox"))["total"]==2
+        assert load_mixed("/Inbox","Second")["duplicates"]==2
+        assert api("search",dict(vfolder="Second/Inbox"))["total"]==2
+        assert load_mixed("/Inbox/new","Third")["duplicates"]==1
+        assert load_mixed("/Inbox/cur/111.eml","Fourth")["duplicates"]==1
+        assert load_mixed()["duplicates"]==6
+        print("Maildir + mbox OK")
         print("OK",version,sys.argv[1])
     finally:
         proc.terminate()

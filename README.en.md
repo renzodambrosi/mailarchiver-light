@@ -10,19 +10,19 @@ Open **Import** and click **Active configuration file** to select the full path 
 
 ## Install on Linux with a package manager
 
-Download the x86_64 package for your distribution from [Releases](https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light/releases). Open a terminal in your download directory. Use only the commands for your system. These filenames refer to version 1.2.1.
+Download the x86_64 package for your distribution from [Releases](https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light/releases). Open a terminal in your download directory. Use only the commands for your system. These filenames refer to version 1.2.2.
 
 **Debian 12/13 and Ubuntu 22.04/24.04**
 
 ```bash
 sudo apt update
-sudo apt install ./mailarchiver-light_1.2.1-1_amd64.deb
+sudo apt install ./mailarchiver-light_1.2.2-1_amd64.deb
 ```
 
 **Fedora and Rocky Linux 9/10**
 
 ```bash
-sudo dnf install ./mailarchiver-light-1.2.1-1.x86_64.rpm
+sudo dnf install ./mailarchiver-light-1.2.2-1.x86_64.rpm
 ```
 
 The local packages are unsigned. Check them against the release's `SHA256SUMS`. APT and DNF resolve dependencies using enabled repositories. They install libcurl, certificates, desktop support, Poppler, Ghostscript and Tesseract with Italian, English, French and German language data.
@@ -49,12 +49,12 @@ Choose a version in [dist](dist). Each directory includes SHA-256 checksums, RTF
 
 Use a private, writable folder. Before updating, export the entire archive from **Export / Maintenance**, close the program and replace only the executable. Running it directly from the release history gives each version its own data folder. To roll back, use the matching backup in a separate folder.
 
-**Linux** — from the repository root for release 1.2.1, run
+**Linux** — from the repository root for release 1.2.2, run
 
 ```bash
-(cd dist/v1.2.1 && sha256sum -c SHA256SUMS)
+(cd dist/v1.2.2 && sha256sum -c SHA256SUMS)
 mkdir -p "$HOME/MailArchiver"
-install -m 755 dist/v1.2.1/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
+install -m 755 dist/v1.2.2/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
 cd "$HOME/MailArchiver"
 ./MailArchiver
 ```
@@ -158,15 +158,20 @@ The SQLite database `dati/archivio.sqlite` includes FTS5 indexes. Open [MailArch
 
 ### Import from Thunderbird
 
-Close Thunderbird and work on a copy of the account folder under `Mail` or `ImapMail`. Add it under `[importazione]`, restart and choose **Import this entire folder**. For one mailbox, choose `Inbox` or `Inbox.msf`. The extensionless mbox file contains the messages. An `.msf` index alone is insufficient. Recursive import reads each mailbox once and maps `Customers.sbd/Smith` to `Customers/Smith` under your destination.
+Close Thunderbird and work on a copy of the account folder under `Mail` or `ImapMail`. Add it under `[importazione]`, restart and choose **Import this entire folder**. For one mailbox, choose `Inbox` or `Inbox.msf`. Mail Archiver detects each mailbox independently, even in a mixed export.
+
+- **mbox** — `Inbox` is one file containing multiple messages.
+- **Maildir** — `Inbox` is a directory. Messages in `Inbox/cur` and `Inbox/new` go into the same mailbox. The `new` directory is optional. Temporary files under `tmp` and hidden files are skipped. Message files need no extension. To import a single mailbox, open `Inbox` and choose **Import this entire folder**.
+
+An `.msf` index alone is insufficient. Recursive import reads each mailbox once and maps `Customers.sbd/Smith` to `Customers/Smith` under your destination.
 
 The **Jobs** summary counts indexes without local mail and messages skipped because their `X-Mozilla-Status` marks them as deleted. The source copy stays unchanged.
 
-Only locally downloaded messages are available. For IMAP, finish offline synchronization before copying the profile or use direct IMAP sync. This procedure covers mbox folders rather than Maildir. See [Thunderbird folder storage](https://source-docs.thunderbird.net/en/latest/backend/folder_storage.html).
+Only locally downloaded messages are available. For IMAP, finish offline synchronization before copying the profile or use direct IMAP sync. Maildir messages marked T are skipped. S marks read messages and F marks flagged messages. See [Thunderbird folder storage](https://source-docs.thunderbird.net/en/latest/backend/folder_storage.html).
 
 ## 1. Windows first launch
 
-1. Copy `dist/v1.2.1/windows-x86_64/MailArchiver.exe` to a writable folder such as `C:\MailArchiver`.
+1. Copy `dist/v1.2.2/windows-x86_64/MailArchiver.exe` to a writable folder such as `C:\MailArchiver`.
 2. Double-click it. The first run creates `MailArchiver.ini`, `dati`, `esportazioni`, `temp` and `importa`, then opens http://127.0.0.1:8765.
 3. Keep the console window open while you work. **Close it to quit**. The log also goes to `dati/mailarchiver.log`.
 

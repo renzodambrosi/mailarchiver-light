@@ -19,19 +19,19 @@ Dalla [pagina Release](https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/m
 scarica il pacchetto x86_64 adatto e apri il terminale nella cartella del download.
 Nella barra dei menu seleziona l’icona circolare del tema. Automatico segue il sistema anche quando cambia, Chiaro e Scuro mantengono la scelta. La preferenza viene salvata in questo browser per questo indirizzo.
 
-Esegui solo il comando per il tuo sistema. I nomi seguenti sono quelli della 1.2.1.
+Esegui solo il comando per il tuo sistema. I nomi seguenti sono quelli della 1.2.2.
 
 **Debian 12/13 e Ubuntu 22.04/24.04**
 
 ```bash
 sudo apt update
-sudo apt install ./mailarchiver-light_1.2.1-1_amd64.deb
+sudo apt install ./mailarchiver-light_1.2.2-1_amd64.deb
 ```
 
 **Fedora e Rocky Linux 9/10**
 
 ```bash
-sudo dnf install ./mailarchiver-light-1.2.1-1.x86_64.rpm
+sudo dnf install ./mailarchiver-light-1.2.2-1.x86_64.rpm
 ```
 
 Usa APT o DNF per risolvere le dipendenze dai repository abilitati. I pacchetti locali non sono firmati.
@@ -77,12 +77,12 @@ chiudi il programma e sostituisci solo il file eseguibile. Non avviare il progra
 lo storico se vuoi mantenere lo stesso archivio tra versioni. Per tornare a una versione precedente usa anche
 il backup corrispondente in una cartella separata.
 
-**Linux** — per esempio dalla radice del repository, con la release 1.2.1:
+**Linux** — per esempio dalla radice del repository, con la release 1.2.2:
 
 ```bash
-(cd dist/v1.2.1 && sha256sum -c SHA256SUMS)
+(cd dist/v1.2.2 && sha256sum -c SHA256SUMS)
 mkdir -p "$HOME/MailArchiver"
-install -m 755 dist/v1.2.1/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
+install -m 755 dist/v1.2.2/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
 cd "$HOME/MailArchiver"
 ./MailArchiver
 ```
@@ -208,15 +208,20 @@ Il **manuale per l'utente** è [`Manuale MailArchiver.rtf`](Manuale%20MailArchiv
 
 ### Importare da Thunderbird
 
-Chiudi Thunderbird e lavora su una copia della cartella dell’account in `Mail` o `ImapMail`. Indicala in `[importazione]`, riavvia e scegli **Importa l’intera cartella corrente**. Per una sola casella puoi selezionare `Inbox` o `Inbox.msf`. Il file senza estensione contiene i messaggi in formato mbox. L’indice `.msf` da solo non basta. Durante l’importazione ricorsiva ogni casella viene letta una sola volta e `Clienti.sbd/Rossi` diventa `Clienti/Rossi` sotto la destinazione scelta.
+Chiudi Thunderbird e lavora su una copia della cartella dell’account in `Mail` o `ImapMail`. Indicala in `[importazione]`, riavvia e scegli **Importa l’intera cartella corrente**. Per una sola casella puoi selezionare `Inbox` o `Inbox.msf`. Il programma identifica automaticamente il formato di ogni casella, anche in un’esportazione mista.
+
+- **mbox** — `Inbox` è un file che contiene più messaggi.
+- **Maildir** — `Inbox` è una cartella. I messaggi in `Inbox/cur` e `Inbox/new` confluiscono nella stessa casella. La cartella `new` è facoltativa. Il programma ignora `tmp` e i file nascosti. I nomi dei file dei messaggi possono anche essere privi di estensione. Per importare una casella puoi entrare in `Inbox` e scegliere **Importa l’intera cartella corrente**.
+
+L’indice `.msf` da solo non basta. Durante l’importazione ricorsiva ogni casella viene letta una sola volta e `Clienti.sbd/Rossi` diventa `Clienti/Rossi` sotto la destinazione scelta.
 
 Il riepilogo in **Attività** conta gli indici senza posta locale e i messaggi ignorati perché già contrassegnati come eliminati in `X-Mozilla-Status`. La copia di origine resta invariata.
 
-Sono disponibili solo i messaggi scaricati localmente. Prima di copiare un profilo IMAP completa la sincronizzazione offline oppure usa la sincronizzazione IMAP diretta. Questa procedura riguarda le cartelle mbox, non gli archivi Maildir. Vedi la [documentazione di Thunderbird](https://source-docs.thunderbird.net/en/latest/backend/folder_storage.html).
+Sono disponibili solo i messaggi scaricati localmente. Prima di copiare un profilo IMAP completa la sincronizzazione offline oppure usa la sincronizzazione IMAP diretta. In Maildir vengono esclusi anche i messaggi con flag T. I flag S e F indicano i messaggi letti e quelli contrassegnati. Vedi la [documentazione di Thunderbird](https://source-docs.thunderbird.net/en/latest/backend/folder_storage.html).
 
 ## 1. Windows • primo avvio
 
-1. Copia `dist\v1.2.1\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
+1. Copia `dist\v1.2.2\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
 2. Avvialo con un doppio clic. Al primo avvio crea `MailArchiver.ini` e le cartelle `dati`, `esportazioni`,
    `temp`, `importa`, poi apre il browser su http://127.0.0.1:8765.
 3. La finestra nera è il programma: **chiudila per uscire**. Contiene anche il registro (copiato in `dati\mailarchiver.log`).

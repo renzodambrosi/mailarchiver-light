@@ -62,7 +62,8 @@ Disposizione consigliata:
 -Facoltativo: indica la cartella di destinazione nell'archivio (per esempio Clienti/Rossi); le sottocartelle del file vengono create al suo interno.
 -L'avanzamento si segue nella pagina «Attività». Le email già presenti vengono riconosciute e non duplicate.
 Formati: .eml .emlx .msg .mbox (anche Google Takeout, con le etichette Gmail come cartelle), .zip .tar .tgz, .pst/.ost (con readpst), cartelle intere.
-+Thunderbird (mbox)
++Thunderbird (mbox e Maildir)
+Il formato viene riconosciuto automaticamente per ogni casella. Se Inbox è un file viene letto come mbox. Se è una cartella Maildir vengono letti i singoli messaggi in cur e new, senza importare tmp né creare cartelle tecniche. Puoi scegliere anche Inbox.msf in entrambi i casi.
 In Attività trovi il numero di indici senza posta locale e di messaggi saltati perché già contrassegnati come eliminati.
 Chiudi Thunderbird e copia la cartella dell’account da Mail o ImapMail. Importa la cartella intera per conservare la gerarchia .sbd, oppure scegli Inbox o Inbox.msf per una sola casella. L’indice .msf richiede il file dei messaggi accanto. Per IMAP scarica prima le email per l’uso offline. I messaggi disponibili solo sul server non sono nella copia.
 =7. Account IMAP (Gmail, Microsoft 365, altri)

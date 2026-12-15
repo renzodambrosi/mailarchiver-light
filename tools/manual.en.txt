@@ -58,7 +58,8 @@ Restart Mail Archiver after adding a tool. The console lists the tools found at 
 -Optionally enter a destination such as Customers/Smith. Imported subfolders appear inside it.
 -Track progress in Jobs. The application recognizes previously archived messages and skips duplicates.
 Supported formats include .eml, .emlx, .msg, .mbox (including Google Takeout with Gmail labels as folders), .zip, .tar, .tgz, .pst and .ost (with readpst). You can import whole directory trees.
-+Thunderbird (mbox)
++Thunderbird (mbox and Maildir)
+Each mailbox is detected automatically. An Inbox file is read as mbox. For a Maildir folder, messages in cur and new go into one mailbox. The temporary directory tmp is skipped. You can also select Inbox.msf for either format.
 Jobs reports how many indexes have no local mail and how many messages were skipped because they were already marked as deleted.
 Close Thunderbird and copy the account folder from Mail or ImapMail. Import the whole folder to keep the .sbd hierarchy, or select Inbox or Inbox.msf for one mailbox. The .msf index requires the message file beside it. For IMAP, download messages for offline use first. A local copy cannot include messages stored only on the server.
 =7. IMAP accounts

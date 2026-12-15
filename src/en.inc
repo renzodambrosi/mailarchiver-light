@@ -1,3 +1,4 @@
+    {"Maildir: cartella temporanea esclusa", "Maildir: temporary folder excluded"},
     {"Indice Thunderbird senza posta locale", "Thunderbird index with no local mail"},
     {"Casella Thunderbird non in formato mbox", "Thunderbird mailbox is not in mbox format"},
     {"Errore di lettura mbox", "Error reading mbox"},
