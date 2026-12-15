@@ -331,6 +331,20 @@ json preview_batch(int64_t job,bool en) {
     } catch (...) { db::exec("ROLLBACK"); throw; }
 }
 
+// Called inside the sync completion transaction. Reuse the same job and
+// snapshot the rule order before waiting for attachment extraction.
+void queue_automatic(int64_t job,json params,const json& result,const std::string& message) {
+    auto rules=db::rows("SELECT id,name,criteria,actions FROM filters WHERE enabled=1 ORDER BY position,id");
+    bool indexing=false;
+    for (auto& f:rules) indexing |= uses_content(f["criteria"]);
+    if (indexing)
+        indexing=db::scalar("SELECT EXISTS(SELECT 1 FROM sync_members m JOIN parts p ON p.email_id=m.email_id "
+                            "WHERE m.job_id=? AND p.extract_status IN ('pending','running'))",job);
+    params["sync_filters"]=rules;
+    db::run("UPDATE jobs SET status=?,params=?,result=?,message=?,progress=0,total=NULL WHERE id=?",
+            indexing?"indexing":"queued",params.dump(),result.dump(),message,job);
+}
+
 bool confirm_batch(int64_t job, bool apply, const std::string& token) {
     db::Tx tx;
     auto row=db::row("SELECT params FROM jobs WHERE id=? AND type IN ('imap_sync','import_path') AND status='waiting'",job);

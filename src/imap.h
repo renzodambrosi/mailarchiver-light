@@ -16,6 +16,7 @@ struct Account {
     json oauth;  // token OAuth2 (Microsoft)
 };
 
+json discover_domain(const std::string& domain);
 json discover(const std::string& host);
 Account load_account(int64_t id);
 std::vector<std::string> test_account(const Account& a);   // elenco cartelle o eccezione

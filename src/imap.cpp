@@ -475,7 +475,7 @@ public:
     bool authenticated_=false;
     ~Client() {
         if (!authenticated_) return;
-        try { if (selected_) command("CLOSE"); command("LOGOUT"); } catch (...) {}
+        try { command("LOGOUT"); } catch (...) {}
     }
 
     std::vector<Folder> folders() {
@@ -783,6 +783,8 @@ std::vector<std::string> test_account(const Account& a) {
     return out;
 }
 
+namespace { const Folder* trash_folder(const std::vector<Folder>&); }
+
 std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
     Account acc = load_account(ctx.params.at("account_id").get<int64_t>());
     std::optional<int64_t> dt_from, dt_to;
@@ -795,6 +797,7 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
     if (ranged)
         ctx.log("intervallo (data di ricezione sul server): " + (dt_from ? util::fmt_local(*dt_from) : std::string("inizio")) + " → " +
                 (dt_to ? util::fmt_local(*dt_to) : std::string("oggi")));
+    int moved=0, skipped=0;
     int64_t n_new = 0, n_dup = 0, n_err = 0, processed = 0, n_exch = 0;
     try {
         Client cl(acc);
@@ -861,7 +864,7 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                 auto fetched = cl.fetch(chunk, items);
                 db::Tx tx;
                 for (auto& it : fetched) {
-                    if (!it.has_body) continue;
+                    if (!it.has_body) { ++n_err; continue; }
                     if (!cl.is_gmail() && exchange_placeholder(it.body)) {
                         // riprova il singolo messaggio in due modi; se Exchange insiste, non archiviare il sostitutivo
                         bool ok = false;
@@ -926,6 +929,53 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                 ctx.update(processed, {}, "nuove " + std::to_string(n_new) + ", già presenti " + std::to_string(n_dup) + ", errori " + std::to_string(n_err));
             }
         }
+        const int days=ctx.params.value("retention_days",0);
+        if (days>0 && !n_err && !n_exch) try {
+            const auto* trash=trash_folder(folders);
+            if (!trash || !cl.has_cap("MOVE"))
+                throw std::runtime_error("IMAP MOVE / Trash unavailable");
+            const int64_t cutoff=sync_start-int64_t(days)*86400;
+            for (const auto& p:plan) {
+                const auto& folder=p.f.raw;
+                if (p.uv<=0 || folder==trash->raw || p.f.flags.count("\\trash") ||
+                    p.f.flags.count("\\drafts")) continue;
+                int64_t last=0;
+                for (;;) {
+                    ctx.check_cancel();
+                    auto page=db::rows("SELECT DISTINCT l.uid,l.email_id,e.raw_sha256 FROM email_locations l "
+                        "JOIN emails e ON e.id=l.email_id WHERE l.account_id=? AND l.folder=? AND l.uidvalidity=? "
+                        "AND l.uid>? AND l.internal_date<? AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL "
+                        "AND e.skel IS NOT NULL ORDER BY l.uid LIMIT 8",acc.id,folder,p.uv,last,cutoff);
+                    if (page.empty()) break;
+                    if (!last && cl.select_rw(folder)!=p.uv) { ++skipped; break; }
+                    std::vector<int64_t> ids;
+                    for (auto& r:page) ids.push_back(r["uid"].get<int64_t>());
+                    last=ids.back();
+                    std::vector<std::string> valid;
+                    for (auto& item:cl.fetch(ids,"(UID INTERNALDATE BODY.PEEK[])")) {
+                        if (!item.has_body || !item.internal_date || *item.internal_date>=cutoff) continue;
+                        for (auto& r:page) if (r["uid"]==item.uid && r["raw_sha256"]==util::sha256_hex(item.body)
+                            && store::verify_email(r["email_id"].get<int64_t>())) {
+                            valid.push_back(std::to_string(item.uid));
+                            break;
+                        }
+                    }
+                    skipped+=int(ids.size())-int(valid.size());
+                    if (valid.empty()) continue;
+                    ctx.check_cancel();
+                    if (!db::scalar("SELECT count(*) FROM accounts WHERE id=? AND retention_days=? "
+                        "AND (retention_scope='all' OR retention_scope=?) AND host=? AND username=?",acc.id,days,
+                        ctx.params.value("automatic",false)?"automatic":"manual",acc.host,acc.username))
+                        throw std::runtime_error("IMAP configuration changed");
+                    cl.must("UID MOVE "+util::join(valid,",")+" "+quote(trash->raw));
+                    moved+=int(valid.size());
+                    for (auto& uid:valid)
+                        db::run("UPDATE email_locations SET remote_deleted_at=? WHERE account_id=? AND folder=? "
+                                "AND uidvalidity=? AND uid=?",util::now(),acc.id,folder,p.uv,int64_t(std::stoll(uid)));
+                }
+            }
+        } catch (const jobs::Cancelled&) { throw; }
+          catch (const std::exception& e) { ++skipped; ctx.log(std::string("IMAP cleanup: ")+e.what()); }
         if (n_exch > 20) ctx.log("... e altri " + std::to_string(n_exch - 20) + " messaggi che Exchange non ha fornito");
         if (n_exch)
             db::run("UPDATE accounts SET last_sync_at=?, last_error=? WHERE id=?", util::now(),
@@ -941,7 +991,11 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
         throw;
     }
     std::string msg = "nuove " + std::to_string(n_new) + ", già presenti " + std::to_string(n_dup) + ", errori " + std::to_string(n_err);
-    return {{{"new", n_new}, {"duplicates", n_dup}, {"errors", n_err}}, msg};
+    if (moved || skipped) {
+        msg+=" · Cestino IMAP "+std::to_string(moved)+" · Avvisi "+std::to_string(skipped);
+        ctx.log(msg);
+    }
+    return {{{"moved_to_trash",moved},{"cleanup_skipped",skipped},{"new", n_new}, {"duplicates", n_dup}, {"errors", n_err}}, msg};
 }
 
 // ---------------------------------------------------------------- OAuth2 Microsoft (device code)

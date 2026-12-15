@@ -13,14 +13,14 @@ CURL = $(TP)/curl-win
 
 DEFS = -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DCURL_STATICLIB
 LDFLAGS = -municode -static -static-libgcc -static-libstdc++ -s
-LIBS = $(CURL)/lib/libcurl.a -lws2_32 -lcrypt32 -lbcrypt -lsecur32 -liphlpapi -lnormaliz -lshell32 -lole32 -luser32 -ladvapi32 -lshlwapi
+LIBS = $(CURL)/lib/libcurl.a -lws2_32 -lcrypt32 -lbcrypt -lsecur32 -liphlpapi -lnormaliz -lshell32 -lole32 -luser32 -ladvapi32 -lshlwapi -ldnsapi
 
 EXTRA_INC = -I$(CURL)/include
 RES = $(B)/res.o
 EXT = .exe
 else
 UNIX_LIBS ?= -lcurl -lsodium -pthread
-LIBS = $(UNIX_LIBS)
+LIBS = $(UNIX_LIBS) -lresolv
 ifeq ($(PLATFORM),macos)
 LIBS += -liconv
 EXTRA_INC = -I$(shell brew --prefix libsodium)/include

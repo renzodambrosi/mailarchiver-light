@@ -167,6 +167,7 @@
     {"STARTTLS non disponibile", "STARTTLS unavailable"},
     {"email con azioni", "messages with actions"},
     {"attività non in attesa", "job is not waiting"},
+    {"Cestino IMAP ", "IMAP trash "}, {"Avvisi ", "Warnings "},
     {"nuove ", "new "},
     {" nuovi", " new"},
     {"avvio", "starting"},

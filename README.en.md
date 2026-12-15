@@ -393,13 +393,15 @@ Filters remember both Regex settings. Filters saved before 1.1.0 retain their or
 
 ## Imports, IMAP sync and filter actions
 
-When an IMAP sync or a file or folder import adds new messages and at least one enabled filter has actions, the job waits for confirmation, even across restarts. In Jobs, choose Apply filters to run the currently enabled rules in priority order on just those new messages. The first matching rule wins, even with no actions. Content searches wait for indexing. Each export action creates one file per matching filter for the entire job, available in Export / Maintenance. The same job completes when all actions finish. Finish without filters keeps the messages without running any actions. IMAP deposits still run filters automatically. Apply now on the Filters page searches the entire archive.
+By default, when an IMAP sync or a file or folder import adds new messages and at least one enabled filter has actions, the job waits for confirmation, even across restarts. In Jobs, choose Apply filters to run the currently enabled rules in priority order on just those new messages. The first matching rule wins, even with no actions. Content searches wait for indexing. Each export action creates one file per matching filter for the entire job, available in Export / Maintenance. The same job completes when all actions finish. Finish without filters keeps the messages without running any actions. IMAP deposits still run filters automatically. Apply now on the Filters page searches the entire archive.
 
 Selected messages, all search results and filter actions support a single .mbox, a compressed .mbox.gz, EML by folder in a ZIP or one mbox per folder in a ZIP. SQLite is only available for the entire archive.
 
 ### IMAP detection
 
-In IMAP accounts choose a provider or Other IMAP and enter the server. With a blank server the app suggests the provider host or imap.domain for a generic email address. Detect IMAP settings checks only ports 993 and 143 without sending credentials. Select a suggestion, save and click Test. Enter custom ports manually.
+Enter your email address in IMAP accounts, leave Server blank and click Detect IMAP settings. The app checks built-in providers, HTTPS Autoconfig files published by the domain and Thunderbird ISPDB. If needed, it checks DNS SRV records, uses MX records to identify selected providers, then tries imap.domain and mail.domain. External lookups receive the domain without the full address or password. If you enter a server, it checks ports 993 and 143 directly. Review the source and server before choosing a suggestion. Save and click Test.
+
+**IMAP cleanup** — Off by default. Choose manual, scheduled or both, and an age in days (90 suggested). After successful sync, before filters, the app checks archived messages in synced folders even outside the sync range. It uses server arrival time, downloads older candidates again and compares SHA-256 with the intact local copy. Requires MOVE and a detectable trash folder. Cleanup keeps local copies. Filters may delete them and your provider may empty the trash.
 
 ### Connection and sign-in
 
@@ -416,3 +418,7 @@ The original Date header stays in the message. Mail Archiver stores UTC timestam
 ### Filter preview
 
 In Jobs click Apply filters. Wait for indexing if necessary. The preview counts each new message only in its first matching enabled filter, including exceptions without actions. Review counts and ordered actions. Confirm and apply runs the queue, including any deletions. Cancel keeps the job waiting. If rules or matches change, open the preview again.
+
+### Filters without confirmation
+
+In IMAP accounts enable automatic sync and select Automatically apply filters in bulk after each scheduled sync. This option defaults to off. Enabled rules apply only to new messages from that scheduled sync. Processing waits for indexing when necessary. Each export action creates one file per matching filter. Local and server deletions also run without preview or confirmation. Existing waiting jobs, manual syncs and file imports still require confirmation.

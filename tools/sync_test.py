@@ -1,4 +1,5 @@
 """Loopback-only IMAP fixture. Called from smoke.py with an isolated archive."""
+import urllib.request, json
 import gzip
 import io
 import socketserver
@@ -7,7 +8,7 @@ import zipfile
 from urllib.error import HTTPError
 
 
-def test_batch(api, wait, restart, count=2005):
+def test_batch(api, wait, restart, count=2005,dbpath=None,base=None):
     class Mailbox(socketserver.StreamRequestHandler):
         def handle(self):
             self.wfile.write(b"* OK IMAP4rev1\r\n")
@@ -15,10 +16,10 @@ def test_batch(api, wait, restart, count=2005):
                 tag, cmd = line.decode().strip().split(" ", 1)
                 data = b""
                 if cmd.startswith("CAPABILITY"):
-                    data = b"* CAPABILITY IMAP4rev1\r\n"
+                    data = b"* CAPABILITY IMAP4rev1 MOVE\r\n"
                 elif cmd.startswith("LIST"):
-                    data = b'* LIST () "/" "INBOX"\r\n'
-                elif cmd.startswith("EXAMINE"):
+                    data = b'* LIST () "/" "INBOX"\r\n* LIST (\\Trash) "/" "Trash"\r\n'
+                elif cmd.startswith(("EXAMINE","SELECT")):
                     data = b"* OK [UIDVALIDITY 123] valid\r\n"
                 elif cmd.startswith("UID SEARCH"):
                     data = ("* SEARCH "+" ".join(map(str,range(1,self.server.count+1)))+"\r\n").encode()
@@ -27,7 +28,12 @@ def test_batch(api, wait, restart, count=2005):
                         subject="ExceptionTest" if uid=="2" else "BundleTest"
                         msg=(f"Message-ID: <sync-{uid}@example.org>\r\nSubject: {subject}\r\n"
                              f"From: t@example.org\r\n\r\nSyncMarker {uid}\r\n").encode()
-                        data+=(f"* {uid} FETCH (UID {uid} FLAGS () BODY[] {{{len(msg)}}}\r\n").encode()+msg+b")\r\n"
+                        date="01-Jan-2020" if uid in ("1","2","3") else "01-Jan-2099"
+                        if self.server.changed and uid=="2": msg+=b"changed"
+                        if self.server.changed and uid=="3": date="01-Jan-2099"
+                        data+=(f"* {uid} FETCH (UID {uid} FLAGS () INTERNALDATE \"{date} 10:00:00 +0000\" BODY[] {{{len(msg)}}}\r\n").encode()+msg+b")\r\n"
+                elif cmd.startswith("UID MOVE"):
+                    self.server.moves.append(cmd)
                 else:
                     assert cmd.split()[0] in ("LOGIN","CLOSE","LOGOUT"),cmd.split()[0]
                 self.wfile.write(data+tag.encode()+b" OK success\r\n")
@@ -49,6 +55,8 @@ def test_batch(api, wait, restart, count=2005):
             raise AssertionError(path)
 
     with socketserver.TCPServer(("127.0.0.1",0),Mailbox) as server:
+        server.moves=[]
+        server.changed=False
         server.count=1
         threading.Thread(target=server.serve_forever,daemon=True).start()
         acc=api("accounts",dict(name="Local test",username="test",password="test",
@@ -105,5 +113,51 @@ def test_batch(api, wait, restart, count=2005):
         api(f"jobs/{skip}/filters",dict(action="skip"))
         finished(skip)
         assert len(api("exports"))==before+4
+        # Opt-in is per account. Advance only the isolated fixture's timer.
+        if dbpath:
+            import sqlite3
+            def timer(enabled,days=0):
+                values=dict(name="Local test",username="test",host="127.0.0.1",
+                            port=server.server_address[1],security="none",enabled=True,
+                            retention_days=days,sync_minutes=60,sync_range="all",auto_filters=enabled)
+                data=json.dumps(values).encode()
+                req=urllib.request.Request(base+f"accounts/{acc}",data,{"Content-Type":"application/json"},method="PUT")
+                with urllib.request.urlopen(req,timeout=5) as response:
+                    assert json.load(response)["ok"]
+                account=next(a for a in api("accounts") if a["id"]==acc)
+                assert account["auto_filters"]==enabled
+                previous=max(j["id"] for j in api("jobs"))
+                with sqlite3.connect(dbpath) as conn:
+                    conn.execute("UPDATE accounts SET next_check=1 WHERE id=?",(acc,))
+                return wait(lambda:next((j["id"] for j in api("jobs") if j["id"]>previous and j["type"]=="imap_sync"),None))
+            server.count+=1
+            old=timer(False)
+            finished(old,"waiting")
+            server.count+=51
+            start=len(api("exports"))
+            automatic=timer(True)
+            report=finished(automatic)
+            assert report["params"]["automatic"] and report["result"]["new"]==51,report
+            assert len(report["result"]["filters"])==1
+            assert report["result"]["filters"][0]["emails"]==51
+            assert len(api("exports"))==start+4
+            assert api(f"jobs/{old}")["status"]=="waiting"
+            server.count+=1
+            manual=sync()
+            finished(manual,"waiting")
+            assert api(f"jobs/{manual}/filters/preview")["total"]==1
+            assert len(api("exports"))==start+4
+            for jid in [old,manual]:
+                api(f"jobs/{jid}/filters",dict(action="skip"))
+            print("Scheduled batch OK, manual and previous jobs preserved")
+            assert not server.moves
+            server.changed=True
+            report=finished(timer(True,90))
+            assert report["result"]["moved_to_trash"]==1,report
+            assert report["result"]["cleanup_skipped"]==2,report
+            assert server.moves==['UID MOVE 1 "Trash"'],server.moves
+            assert "retention_days" not in finished(sync())["params"]
+            assert api("search",dict(q="SyncMarker"))["total"]>=count
+            print("IMAP retention OK, changed body and recent messages kept")
         server.shutdown()
         print("IMAP batch OK",count)

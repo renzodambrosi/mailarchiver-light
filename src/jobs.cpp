@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "log.h"
+#include "filters.h"
 #include "util.h"
 
 namespace jobs {
@@ -108,12 +109,18 @@ static void loop() {
                 if (!params.contains("sync_filters") &&
                     db::scalar("SELECT EXISTS(SELECT 1 FROM sync_members WHERE job_id=?)",id) &&
                     db::scalar("SELECT EXISTS(SELECT 1 FROM filters WHERE enabled=1 AND json_array_length(actions)>0)")) {
-                    db::run("UPDATE jobs SET status='waiting',message=?,result=? WHERE id=?",msg,result.dump(),id);
+                    bool automatic=type=="imap_sync" && params.value("automatic",false) &&
+                        params.value("auto_filters",false) &&
+                        db::scalar("SELECT count(*) FROM accounts WHERE id=? AND enabled=1 AND sync_minutes>0 AND auto_filters=1",
+                                   params.at("account_id").get<int64_t>());
+                    if (automatic) filters::queue_automatic(id,params,result,msg);
+                    else db::run("UPDATE jobs SET status='waiting',message=?,result=? WHERE id=?",msg,result.dump(),id);
                     tx.commit();
                     continue;
                 }
                 db::run("DELETE FROM sync_members WHERE job_id=?",id);
                 if (!params.contains("sync_filters") && params.value("automatic",false) &&
+                    result.value("moved_to_trash",0)==0 && result.value("cleanup_skipped",0)==0 &&
                     result.value("new",0)==0 && result.value("errors",0)==0)
                     db::run("DELETE FROM jobs WHERE id=?",id);
                 else finish(id,"done",msg,result);
@@ -137,7 +144,7 @@ static void loop() {
 int64_t queue_sync(json params, bool automatic) {
     auto id=params.at("account_id").get<int64_t>();
     db::Tx tx;
-    auto row=db::row("SELECT name,sync_minutes,enabled,next_check,sync_range,coalesce(sync_cursor,last_sync_at) AS cursor, "
+    auto row=db::row("SELECT name,sync_minutes,enabled,next_check,sync_range,auto_filters,retention_days,retention_scope,coalesce(sync_cursor,last_sync_at) AS cursor, "
         "CASE WHEN auth_type='oauth2_ms' THEN oauth_enc IS NOT NULL WHEN auth_type='external' THEN cert_path<>'' "
         "ELSE secret_enc IS NOT NULL END AS ready FROM accounts WHERE id=?",id);
     if (row.is_null()) throw std::runtime_error("account IMAP non valido");
@@ -148,9 +155,12 @@ int64_t queue_sync(json params, bool automatic) {
                    "AND json_extract(params,'$.account_id')=?)",id)) return 0;
     params["account_name"]=row["name"];
     params["automatic"]=automatic;
+    if (row["retention_days"]>0 && (row["retention_scope"]=="all" || row["retention_scope"]==(automatic?"automatic":"manual")))
+        params["retention_days"]=row["retention_days"];
     if (automatic) {
         auto range=row["sync_range"].get<std::string>();
         params["sync_range"]=range;
+        params["auto_filters"]=row["auto_filters"]==1;
         if (range=="last") {
             if (!row["cursor"].is_null()) params["date_from"]=util::fmt_iso_utc(row["cursor"].get<int64_t>()-3600);
         } else if (range!="all") {

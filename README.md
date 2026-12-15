@@ -481,13 +481,15 @@ I filtri ricordano le caselle Regex. I filtri precedenti alla 1.1.0 conservano l
 
 ## Importazioni, sincronizzazioni IMAP e azioni dei filtri
 
-Quando una sincronizzazione IMAP o un’importazione di file o cartelle aggiunge email e almeno un filtro attivo ha azioni, l’attività resta in attesa anche dopo un riavvio. In Attività scegli Applica filtri per usare le regole attive al momento della conferma solo sulle nuove email di quella attività, escludendo i duplicati. Vale il primo filtro corrispondente in ordine di priorità, anche senza azioni. Le ricerche sul contenuto attendono l’indicizzazione. Ogni azione di esportazione produce un file per filtro e attività, disponibile in Esporta / Manutenzione. La stessa attività passa a completata alla fine delle azioni. Concludi senza filtri conserva le email senza eseguire azioni. Il deposito IMAP resta automatico. Applica adesso nella pagina Filtri cerca invece in tutto l’archivio.
+Di norma, quando una sincronizzazione IMAP o un’importazione di file o cartelle aggiunge email e almeno un filtro attivo ha azioni, l’attività resta in attesa anche dopo un riavvio. In Attività scegli Applica filtri per usare le regole attive al momento della conferma solo sulle nuove email di quella attività, escludendo i duplicati. Vale il primo filtro corrispondente in ordine di priorità, anche senza azioni. Le ricerche sul contenuto attendono l’indicizzazione. Ogni azione di esportazione produce un file per filtro e attività, disponibile in Esporta / Manutenzione. La stessa attività passa a completata alla fine delle azioni. Concludi senza filtri conserva le email senza eseguire azioni. Il deposito IMAP resta automatico. Applica adesso nella pagina Filtri cerca invece in tutto l’archivio.
 
 Per le email selezionate, tutti i risultati e le azioni dei filtri puoi scegliere un unico .mbox, un .mbox.gz compresso, EML divisi per cartella in uno ZIP o un mbox per cartella in uno ZIP. SQLite è disponibile solo per l’intero archivio.
 
 ### Rilevamento IMAP
 
-In Account IMAP scegli il provider oppure Altro IMAP e inserisci il server. Se lo lasci vuoto, il programma propone il server noto del provider o imap.dominio per un indirizzo generico. Rileva impostazioni IMAP controlla solo le porte 993 e 143 senza inviare credenziali. Seleziona una proposta per copiarla nel modulo, poi salva e premi Prova. Se il server usa una porta diversa, inseriscila a mano.
+In Account IMAP inserisci l’indirizzo email, lascia vuoto Server e premi Rileva impostazioni IMAP. Il programma cerca prima fra i provider integrati, poi nei file Autoconfig HTTPS del dominio e nel catalogo Thunderbird ISPDB. Se necessario consulta i record DNS SRV e usa i record MX per riconoscere alcuni provider, poi verifica imap.dominio e mail.dominio. Le ricerche esterne ricevono il dominio, senza indirizzo completo o password. Se specifichi un server, controlla direttamente le porte 993 e 143. Verifica la fonte e il nome del server prima di scegliere una proposta. Dopo il salvataggio premi Prova.
+
+**Pulizia IMAP** — Disattivata per impostazione iniziale. Scegli le sincronizzazioni manuali, automatiche o entrambe e una soglia in giorni (90 suggeriti). Dopo una sincronizzazione riuscita, prima dei filtri, controlla i messaggi archiviati nelle cartelle sincronizzate anche fuori intervallo. Usa la data di ricezione sul server, riscarica i candidati e confronta lo SHA-256 con la copia locale integra. Servono MOVE e un cestino riconoscibile. La pulizia conserva le copie locali. I filtri possono cancellarle e il provider può svuotare il cestino.
 
 ### Connessione e accesso
 
@@ -504,3 +506,7 @@ L’header Date originale resta nel messaggio. L’archivio memorizza l’istant
 ### Anteprima filtri
 
 In Attività premi Applica filtri. Se serve, attendi l’indicizzazione. L’anteprima conta ogni nuova email nel primo filtro attivo corrispondente, comprese le eccezioni senza azioni. Controlla l’elenco, le quantità e le azioni in ordine. Conferma e applica avvia la coda, incluse eventuali eliminazioni. Annulla lascia l’attività in attesa. Se regole o corrispondenze cambiano, riapri l’anteprima.
+
+### Filtri senza conferma
+
+In Account IMAP abilita la sincronizzazione automatica e seleziona Applica automaticamente i filtri in blocco a fine sincronizzazione. La casella è disattivata per impostazione predefinita. Il programma applica le regole attive solo alle nuove email della singola sincronizzazione programmata. Se necessario attende l’indicizzazione. Ogni azione di esportazione produce un file per filtro. Anche le eliminazioni locali e sul server vengono eseguite senza anteprima o conferma. Le attività già in attesa, le sincronizzazioni manuali e le importazioni da file mantengono la conferma.

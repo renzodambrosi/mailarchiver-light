@@ -1011,9 +1011,13 @@ function updateConnection() {
   $("#scram-note").classList.toggle("hidden", f.auth_type.value !== "scram");
   $("#timer-fields").classList.toggle("hidden", !f.enabled.checked);
   f.sync_minutes.disabled = !f.enabled.checked;
+  $("#cleanup-options").classList.toggle("hidden", !f.cleanup.checked);
+  f.retention_days.disabled=!f.cleanup.checked;
+  if (!f.enabled.checked) f.auto_filters.checked=false;
+  $("#auto-warning").classList.toggle("hidden", !f.auto_filters.checked);
   $("#range-hint").classList.toggle("hidden", f.sync_range.value !== "last");
 }
-accountForm.enabled.onchange = accountForm.sync_range.onchange = updateConnection;
+accountForm.cleanup.onchange = accountForm.auto_filters.onchange = accountForm.enabled.onchange = accountForm.sync_range.onchange = updateConnection;
 accountForm.security.onchange = () => {
   const f = accountForm;
   if (!f.port.value || ["993","143"].includes(f.port.value)) f.port.value = f.security.value === "tls" ? 993 : 143;
@@ -1021,23 +1025,27 @@ accountForm.security.onchange = () => {
 };
 $("#discover").onclick = async () => {
   const f = accountForm;
-  const domain = f.username.value.trim().split("@")[1]?.toLowerCase();
-  const host = f.host.value.trim() || (f.provider.value === "gmail" ? "imap.gmail.com" :
-    f.provider.value === "office365" ? "outlook.office365.com" : domain ? "imap."+domain : "");
-  if (!host) { toast("Indica il server IMAP o un indirizzo email"); return; }
+  const address=f.username.value.trim();
+  const domain = address.split("@")[1]?.toLowerCase();
+  const host = f.host.value.trim() || (!domain && f.provider.value === "gmail" ? "imap.gmail.com" :
+    !domain && f.provider.value === "office365" ? "outlook.office365.com" : "");
+  if (!host && !domain) { toast("Indica il server IMAP o un indirizzo email"); return; }
   const button = $("#discover");
   button.disabled = true;
-  discovery.textContent = host+" · 993 / 143 …";
+  discovery.textContent = host ? host+" · 993 / 143 …" : domain+" …";
   try {
-    const found = await api("/api/accounts/discover",{method:"POST",body:{host}});
+    const found = await api("/api/accounts/discover",{method:"POST",body:host ? {host} : {domain}});
     discovery.textContent = found.length ? "" : "Nessuna configurazione verificata. Inserisci i parametri manualmente.";
     for (const option of found) {
       const row=document.createElement("button");
       row.type="button";
-      const methods=option.auth.filter(x=>x!=="oauth2_ms" || f.provider.value==="office365");
+      const provider=option.provider || f.provider.value;
+      const methods=option.auth.filter(x=>x!=="oauth2_ms" || provider==="office365");
       const label=(field,value)=>[...field.options].find(x=>x.value===value)?.textContent || value;
-      row.textContent=option.host+" · "+option.port+" · "+label(f.security,option.security)+" · "+methods.map(a=>label(f.auth_type,a)).join(", ");
+      row.textContent=(option.source ? option.source+" · " : "")+option.host+" · "+option.port+" · "+label(f.security,option.security)+" · "+methods.map(a=>label(f.auth_type,a)).join(", ");
       row.onclick=()=>{
+        f.provider.value=provider;
+        f.username.value=option.localpart ? address.split("@")[0] : address;
         f.host.value=option.host; f.port.value=option.port; f.security.value=option.security;
         f.tls_verify.checked=true;
         if (!methods.includes(f.auth_type.value) && methods.length) f.auth_type.value=methods[0];
@@ -1070,6 +1078,10 @@ function fillAccForm(a) {
   for (const k of ["id", "name", "provider", "host", "port", "username", "auth_type", "folders_exclude"]) f[k].value = a[k] ?? "";
   f.security.value=a.security; f.cert_path.value=a.cert_path || "";
   f.tls_verify.checked=a.tls_verify; f.enabled.checked=a.enabled && a.sync_minutes>0;
+  f.cleanup.checked=a.retention_days>0;
+  f.retention_days.value=a.retention_days || 90;
+  f.retention_scope.value=a.retention_scope || "automatic";
+  f.auto_filters.checked=!!a.auto_filters;
   f.sync_minutes.value=a.sync_minutes || 15; f.sync_range.value=a.sync_range || "last";
   updatePasswordHints();
 }
@@ -1085,6 +1097,8 @@ $("#acc-form").addEventListener("submit", async (e) => {
   const f = e.target;
   const body = { name: f.name.value, provider: f.provider.value, host: f.host.value || null, port: f.port.value ? +f.port.value : null,
     security: f.security.value, cert_path: f.auth_type.value==="external"?f.cert_path.value:"",
+    retention_days:f.cleanup.checked?Number(f.retention_days.value):0, retention_scope:f.retention_scope.value,
+    auto_filters:f.enabled.checked && f.auto_filters.checked,
     sync_minutes:f.enabled.checked?Number(f.sync_minutes.value):0, sync_range:f.sync_range.value, tls_verify: f.tls_verify.checked, username: f.username.value, auth_type: f.auth_type.value, password: f.password.disabled ? null : f.password.value || null,
     folders_exclude: f.folders_exclude.value, enabled: f.enabled.checked };
   try {

@@ -187,7 +187,7 @@
     <label>Utente <input name="username" required></label>
     <label>Server <input name="host" placeholder="automatico per Gmail/Office365"></label>
     <div class="full-row"><button type="button" id="discover">Rileva impostazioni IMAP</button>
-      <span class="hint">Facoltativo. Controlla solo le porte 993 e 143 senza inviare credenziali. Scegli una proposta per usarla.</span>
+      <span class="hint">Lascia vuoto Server per rilevare il provider dall’indirizzo email. La ricerca usa solo il dominio, anche con Thunderbird ISPDB e DNS. Se specifichi un server, verifica le porte 993 e 143. Controlla la proposta prima di selezionarla.</span>
       <div id="detected" role="status"></div></div>
     <label>Porta <input name="port" type="number" min="1" max="65535" placeholder="993"></label>
     <label>Sicurezza della connessione<select name="security"><option value="tls">SSL/TLS</option>
@@ -219,6 +219,19 @@
         <option value="24h">Ultime 24 ore</option><option value="7d">Ultimi 7 giorni</option>
         <option value="30d">Ultimi 30 giorni</option></select></label>
       <small class="hint" id="range-hint">Al primo controllo importa tutta la posta. In seguito include un’ora di margine e salta i duplicati.</small>
+      <label class="chk full-row"><input type="checkbox" name="auto_filters" aria-describedby="auto-warning"> Applica automaticamente i filtri in blocco a fine sincronizzazione</label>
+      <p class="warn hidden" id="auto-warning">Attenzione! Le sincronizzazioni automatiche eseguiranno tutte le azioni dei filtri attivi sulle nuove email senza anteprima né conferma, comprese le eliminazioni locali e sul server IMAP.</p>
+    </div>
+    <label class="chk full-row"><input type="checkbox" name="cleanup"> Sposta nel cestino IMAP le email più vecchie della soglia</label>
+    <div id="cleanup-options" class="full-row hidden">
+      <label>Età in giorni <input type="number" min="1" max="36500" required name="retention_days" value="90" list="ages" disabled></label>
+      <datalist id="ages"><option value="7"></option><option value="14"></option><option value="30"></option><option value="60"></option><option value="90"></option><option value="180"></option><option value="365"></option><option value="730"></option></datalist>
+      <label>Quando applicare la pulizia <select name="retention_scope">
+        <option value="automatic">Solo dopo sincronizzazioni automatiche</option>
+        <option value="manual">Solo dopo sincronizzazioni manuali</option>
+        <option value="all">Dopo ogni sincronizzazione</option>
+      </select></label>
+      <p class="warn">Dopo una sincronizzazione riuscita, prima dei filtri, la pulizia sposta senza conferma le email archiviate e verificate, anche fuori intervallo. Conta la data di ricezione sul server. La copia locale resta. Il provider potrebbe svuotare il cestino automaticamente.</p>
     </div>
     <div class="form-actions"><button class="primary" type="submit">Salva</button> <button type="button" id="acc-new">Nuovo</button></div>
   </form>
@@ -238,7 +251,7 @@
 <!-- ============ ATTIVITÀ ============ -->
 <section id="tab-filters" class="tab">
   <h2>Filtri</h2>
-  <p class="card">Dopo una sincronizzazione IMAP o un’importazione da file e cartelle con nuove email e azioni attive, scegli Applica filtri in Attività. Ogni azione di esportazione produce un file per filtro e attività. Il deposito IMAP resta automatico.</p>
+  <p class="card">Dopo una sincronizzazione IMAP o un’importazione da file e cartelle con nuove email e azioni attive, scegli Applica filtri in Attività. Ogni azione di esportazione produce un file per filtro e attività. Per i controlli programmati puoi attivare i filtri senza conferma in Account IMAP. Il deposito IMAP resta automatico.</p>
   <p class="hint">Le email nuove (sincronizzazioni, importazioni, server IMAP di deposito) vengono confrontate con i filtri
     attivi dal primo all'ultimo: il <b>primo</b> che corrisponde esegue la sua azione e i successivi non vengono considerati.
     Usa ↑ ↓ per cambiare la priorità. Ogni filtro ha una coda di azioni eseguite in ordine; se un'azione non riesce le

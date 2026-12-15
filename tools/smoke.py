@@ -47,6 +47,11 @@ with tempfile.TemporaryDirectory() as tmp:
         cfg=wait(lambda:api("config"))
         assert cfg["version"]==version and cfg["windows"]==exe.endswith(".exe")
         assert version.encode() in urlopen(base[:-4]).read()
+        for domain,expected in [("gmail.com","imap.gmail.com"),("outlook.com","outlook.office365.com"),
+                                ("icloud.com","imap.mail.me.com"),("yahoo.it","imap.mail.yahoo.com")]:
+            result=api("accounts/discover",dict(domain=domain))
+            assert result[0]["host"]==expected and result[0]["port"]==993 and result[0]["security"]=="tls"
+        print("Provider presets OK")
         a=api("accounts",dict(name="Test",username="test@example.org",provider="office365",password="test-secret",enabled=False))
         assert a["has_password"]
         url=urlparse(api(f"accounts/{a['id']}/oauth/authorize",{})["auth_url"])
@@ -290,7 +295,8 @@ with tempfile.TemporaryDirectory() as tmp:
             proc.wait(timeout=15)
             proc=subprocess.Popen(cmd,cwd=root)
             wait(lambda:api("config"))
-        test_batch(api,wait,restart, 55 if exe.endswith(".exe") else 2005)
+        test_batch(api,wait,restart, 55 if exe.endswith(".exe") else 2005,
+                   None if exe.endswith(".exe") else root/"dati"/"archivio.sqlite",base)
         # Two independent imports, including more than one commit and one
         # automatic filter batch. Only the chosen job may change the archive.
         fid=api("filters",dict(name="Imported",criteria=dict(q="ImportBatchMarker")))["id"]
