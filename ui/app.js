@@ -799,7 +799,12 @@ async function startImport(path) {
 }
 
 // ---------------------------------------------------------------- account
+let msOptions;
 async function loadAccounts() {
+  if (!msOptions) {
+    msOptions = await api("/api/oauth/ms/options").catch(() => null);
+    updatePasswordHints();
+  }
   const accs = await api("/api/accounts");
   $("#acc-table tbody").innerHTML = accs.map((a) => `
     <tr><td>${esc(a.name)}</td><td>${esc(a.provider)}</td><td>${esc(a.username)}</td><td>${esc(fmtTs(a.last_sync_at))}</td>
@@ -873,6 +878,8 @@ async function openOAuth(id) {
   catch (e) { st.textContent = e.message; return; }
   $("#oauth-open").href = d.auth_url;
   $("#oauth-redirect").textContent = d.redirect_uri;
+  $("#oauth-paste").closest("details").open = needsMicrosoftPaste();
+  $("#oauth-paste").placeholder = d.redirect_uri + "?code=…&state=…";
   window.open(d.auth_url, "_blank", "noopener");
   st.textContent = "In attesa dell'accesso nella scheda Microsoft… (se non si è aperta, usa il pulsante qui sopra)";
   $("#oauth-paste-go").onclick = async () => {
@@ -938,8 +945,17 @@ async function startDeviceFlow(id) {
 
 $("#oauth-close").addEventListener("click", () => { oauthRun++; $("#oauthdlg").classList.add("hidden"); });
 
-function updateGmailPasswordHint() {
+function needsMicrosoftPaste() {
+  return msOptions?.tenant === "organizations" && /^https:\/\/localhost\/?$/i.test(msOptions.redirect_uri);
+}
+
+function updatePasswordHints() {
   const f = $("#acc-form");
+  const microsoft = f.provider.value === "office365" && f.auth_type.value === "oauth2_ms";
+  f.password.disabled = microsoft;
+  f.password.placeholder = microsoft ? "Non richiesta" : "vuota = invariata";
+  $("#microsoft-password-hint").classList.toggle("hidden", !microsoft || msOptions?.tenant !== "organizations");
+  $("#ms-paste-when").textContent = needsMicrosoftPaste() ? "Dopo l’accesso" : "Se il ritorno automatico non riesce";
   $("#gmail-password-hint").classList.toggle("hidden",
     f.provider.value !== "gmail" || f.auth_type.value !== "password");
 }
@@ -948,23 +964,23 @@ function fillAccForm(a) {
   const f = $("#acc-form");
   f.reset();
   $("#acc-form-title").textContent = a ? `Modifica account ${a.name}` : "Nuovo account";
-  if (!a) { f.id.value = ""; updateGmailPasswordHint(); return; }
+  if (!a) { f.id.value = ""; updatePasswordHints(); return; }
   for (const k of ["id", "name", "provider", "host", "port", "username", "auth_type", "folders_exclude"]) f[k].value = a[k] ?? "";
   f.use_ssl.checked = a.use_ssl; f.tls_verify.checked = a.tls_verify; f.enabled.checked = a.enabled;
-  updateGmailPasswordHint();
+  updatePasswordHints();
 }
 $("#acc-new").addEventListener("click", () => fillAccForm(null));
 $("#acc-form").provider.addEventListener("change", (e) => {
   $("#acc-form").auth_type.value = e.target.value === "office365" ? "oauth2_ms" : "password";
-  updateGmailPasswordHint();
+  updatePasswordHints();
 });
-$("#acc-form").auth_type.addEventListener("change", updateGmailPasswordHint);
-updateGmailPasswordHint();
+$("#acc-form").auth_type.addEventListener("change", updatePasswordHints);
+updatePasswordHints();
 $("#acc-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
   const body = { name: f.name.value, provider: f.provider.value, host: f.host.value || null, port: f.port.value ? +f.port.value : null,
-    use_ssl: f.use_ssl.checked, tls_verify: f.tls_verify.checked, username: f.username.value, auth_type: f.auth_type.value, password: f.password.value || null,
+    use_ssl: f.use_ssl.checked, tls_verify: f.tls_verify.checked, username: f.username.value, auth_type: f.auth_type.value, password: f.password.disabled ? null : f.password.value || null,
     folders_exclude: f.folders_exclude.value, enabled: f.enabled.checked };
   try {
     if (f.id.value) await api(`/api/accounts/${f.id.value}`, { method: "PUT", body });

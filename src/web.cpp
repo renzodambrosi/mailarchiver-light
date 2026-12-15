@@ -928,6 +928,9 @@ void setup(httplib::Server& svr) {
         imap_server::set_enabled(on);
         send_json(res, {{"enabled", on}});
     }));
+    svr.Get("/api/oauth/ms/options", wrap([](const httplib::Request&, httplib::Response& res) {
+        send_json(res, {{"tenant", settings.ms_tenant}, {"redirect_uri", settings.ms_redirect_uri}});
+    }));
     svr.Get("/api/config", wrap([](const httplib::Request&, httplib::Response& res) {
         json tools = json::object();
         for (auto& [k, v] : settings.tools_status()) tools[k] = v.empty() ? json(nullptr) : json(v);

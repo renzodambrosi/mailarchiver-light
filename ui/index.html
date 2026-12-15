@@ -149,10 +149,13 @@
     <label>Autenticazione
       <select name="auth_type"><option value="password">Password / password per le app</option><option value="oauth2_ms">OAuth2 Microsoft</option></select></label>
     <div>
-      <label>Password <input name="password" type="password" autocomplete="new-password" placeholder="vuota = invariata" aria-describedby="gmail-password-hint"></label>
+      <label>Password <input name="password" type="password" autocomplete="new-password" placeholder="vuota = invariata" aria-describedby="gmail-password-hint microsoft-password-hint"></label>
       <div id="gmail-password-hint" class="hint hidden">Per ottenere la password, vai su
         <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">Password per le app di Google</a>,
         genera una password e incollala qui.</div>
+      <div id="microsoft-password-hint" class="hint hidden">La password non serve. Salva e premi <b>Autorizza Microsoft</b>.
+        <span id="ms-paste-when">Dopo l’accesso</span>, copia l’URL completo con il codice dalla barra del browser,
+        incollalo nella finestra di autorizzazione e premi <b>Completa</b>.</div>
     </div>
     <label>Cartelle escluse <input name="folders_exclude" placeholder="es. Spam, \Junk (oltre a IMAP_EXCLUDE_FOLDERS)"></label>
     <label class="chk"><input type="checkbox" name="enabled" checked> sincronizzazione automatica</label>
