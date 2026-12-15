@@ -254,6 +254,29 @@ std::string replace_cids(const std::string& html, const std::map<std::string, st
     return out;
 }
 
+// Il percorso MIME della radice è vuoto. L'endpoint HTTP lo espone come parte 1.
+static std::string inline_url(int64_t id, const mime::Part& part) {
+    return "/api/emails/" + std::to_string(id) + "/parts/" +
+           (part.path.empty() ? "1" : part.path) + "?inline=1";
+}
+
+static void append_image_preview(std::string& out, int64_t id, const mime::Part& part) {
+    if (part.kind == mime::Part::Message) return; // escludi le email allegate
+    if (part.kind != mime::Part::Leaf) {
+        for (const auto& child : part.children) append_image_preview(out, id, child);
+        return;
+    }
+    const auto& type = part.content_type;
+    if (type != "image/bmp" && type != "image/x-ms-bmp" && type != "image/jpeg" &&
+        type != "image/png" && type != "image/gif" && type != "image/webp" &&
+        type != "image/avif") return;
+    const auto name = util::html_escape(part.filename.empty() ? "Immagine" : part.filename);
+    out += "<figure style='margin:0 auto 1em;text-align:center'>"
+           "<img loading='lazy' style='max-width:100%;height:auto' src='" + inline_url(id, part) +
+           "' alt=\"" + name + "\"><figcaption style='font:13px system-ui;color:#666'>" +
+           name + "</figcaption></figure>";
+}
+
 void email_html(int64_t id, bool remote, httplib::Response& res) {
     json e = db::row("SELECT purged_at, preview FROM emails WHERE id=?", id);
     if (e.is_null()) throw HttpError(404, "email inesistente");
@@ -274,17 +297,19 @@ void email_html(int64_t id, bool remote, httplib::Response& res) {
         std::map<std::string, std::string> cmap;
         root.walk([&](const mime::Part& n) {
             if (n.kind != mime::Part::Leaf) return;
-            std::string url = "/api/emails/" + std::to_string(id) + "/parts/" + (n.path.empty() ? "1" : n.path) + "?inline=1";
+            std::string url = inline_url(id, n);
             if (!n.content_id.empty()) cmap["cid:" + n.content_id] = url;
             if (!n.content_location.empty()) cmap[n.content_location] = url;
         });
         out = replace_cids(util::sanitize_utf8(mime::part_text(raw, *html)), cmap);
         if (util::lower(out.substr(0, 4096)).find("<meta charset") == std::string::npos) out = "<meta charset=\"utf-8\">" + out;
-    } else if (plain) {
+    } else if (auto text = plain ? mime::part_text(raw, *plain) : std::string{}; text.find_first_not_of(" \t\r\n") != std::string::npos) {
         out = "<meta charset=\"utf-8\"><pre style=\"white-space:pre-wrap;font-family:system-ui,sans-serif;font-size:14px\">" +
-              linkify(util::html_escape(util::sanitize_utf8(mime::part_text(raw, *plain)))) + "</pre>";
+              linkify(util::html_escape(util::sanitize_utf8(text))) + "</pre>";
     } else {
-        out = "<meta charset=\"utf-8\"><p style=\"font-family:sans-serif;color:#888\">(nessun corpo testuale)</p>";
+        append_image_preview(out, id, root);
+        if (out.empty()) out = "<p style='font-family:sans-serif;color:#888'>(nessun corpo testuale)</p>";
+        out = "<meta charset='utf-8'>" + out;
     }
     std::string img = remote ? "* data: blob:" : "'self' data:";
     res.set_header("Content-Security-Policy", "default-src 'none'; img-src " + img + "; style-src 'unsafe-inline' " +

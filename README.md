@@ -3,25 +3,26 @@
 Archivio di posta monoutente in C++17 con SQLite FTS5 integrato e interfaccia web locale.
 Deriva da Mail Archiver Win. La versione corrente si legge in [VERSION](VERSION) e nella barra dell’applicazione.
 Per trovare il file di configurazione, apri **Importa**. La voce **File di configurazione in uso** mostra il percorso completo di `MailArchiver.ini`. Un clic seleziona il percorso per copiarlo.
+Quando manca il corpo testuale, il visualizzatore mostra direttamente le immagini BMP, PNG, JPEG, GIF, WebP e AVIF supportate dal browser. Funziona anche sui messaggi già archiviati.
 
 
 ## Installare su Linux con il gestore pacchetti
 
 Dalla [pagina Release](https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light/releases)
 scarica il pacchetto x86_64 adatto e apri il terminale nella cartella del download.
-Esegui solo il comando per il tuo sistema. I nomi seguenti sono quelli della 1.0.4.
+Esegui solo il comando per il tuo sistema. I nomi seguenti sono quelli della 1.0.5.
 
 **Debian 12/13 e Ubuntu 22.04/24.04**
 
 ```bash
 sudo apt update
-sudo apt install ./mailarchiver-light_1.0.4-1_amd64.deb
+sudo apt install ./mailarchiver-light_1.0.5-1_amd64.deb
 ```
 
 **Fedora e Rocky Linux 9/10**
 
 ```bash
-sudo dnf install ./mailarchiver-light-1.0.4-1.x86_64.rpm
+sudo dnf install ./mailarchiver-light-1.0.5-1.x86_64.rpm
 ```
 
 Usa APT o DNF per risolvere le dipendenze dai repository abilitati. I pacchetti locali non sono firmati.
@@ -67,12 +68,12 @@ chiudi il programma e sostituisci solo il file eseguibile. Non avviare il progra
 lo storico se vuoi mantenere lo stesso archivio tra versioni. Per tornare a una versione precedente usa anche
 il backup corrispondente in una cartella separata.
 
-**Linux** — per esempio dalla radice del repository, con la release 1.0.4:
+**Linux** — per esempio dalla radice del repository, con la release 1.0.5:
 
 ```bash
-(cd dist/v1.0.4 && sha256sum -c SHA256SUMS)
+(cd dist/v1.0.5 && sha256sum -c SHA256SUMS)
 mkdir -p "$HOME/MailArchiver"
-install -m 755 dist/v1.0.4/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
+install -m 755 dist/v1.0.5/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
 cd "$HOME/MailArchiver"
 ./MailArchiver
 ```
@@ -198,7 +199,7 @@ Il **manuale per l'utente** è [`Manuale MailArchiver.rtf`](Manuale%20MailArchiv
 
 ## 1. Windows • primo avvio
 
-1. Copia `dist\v1.0.4\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
+1. Copia `dist\v1.0.5\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
 2. Avvialo con un doppio clic. Al primo avvio crea `MailArchiver.ini` e le cartelle `dati`, `esportazioni`,
    `temp`, `importa`, poi apre il browser su http://127.0.0.1:8765.
 3. La finestra nera è il programma: **chiudila per uscire**. Contiene anche il registro (copiato in `dati\mailarchiver.log`).
@@ -272,7 +273,14 @@ Le lingue dell'OCR e del riconoscimento si impostano in `[indicizzazione] lingue
 
 ### Microsoft 365 / Outlook.com (OAuth2)
 
-Il programma crea questa sezione al primo avvio. Il tenant vuoto o assente usa `organizations` per gli account aziendali. Per includere gli account personali imposta `tenant = common`.
+Il programma crea questa sezione al primo avvio. Per i [valori di tenant](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) scegli una delle seguenti opzioni.
+
+| tenant | Account ammessi |
+|---|---|
+| `organizations` (predefinito anche se vuoto) | Aziendali o scolastici |
+| `consumers` | Microsoft personali, compresi Outlook.com e Hotmail |
+| `common` | Entrambi i tipi di account |
+| GUID della directory o dominio verificato, per esempio `contoso.onmicrosoft.com` | Una sola organizzazione Microsoft Entra |
 
 ```ini
 [microsoft]

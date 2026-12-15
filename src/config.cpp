@@ -106,11 +106,32 @@ libreoffice =
 readpst =
 
 [microsoft]
-; Accesso OAuth2 a Microsoft 365 / Outlook.com (facoltativo, vedi manuale).
-; ID pubblico di Thunderbird. Per una propria app Entra sostituire ID e redirect.
+; Accesso OAuth2 per Microsoft 365 e Outlook.com.
+; Il client_id predefinito è l'ID pubblico dell'applicazione Mozilla Thunderbird.
+; Per questo Microsoft può mostrare "Thunderbird" durante l'autorizzazione.
+; Se registri una tua app in Microsoft Entra, inserisci il suo ID applicazione
+; (client) e imposta redirect_uri su un indirizzo registrato per quella app.
 client_id = 9e5f94bc-e8a4-4e73-b8be-63364c29d753
+
+; Con https://localhost, se la pagina finale non si apre, copia l'indirizzo
+; completo dal browser nella finestra di autorizzazione di Mail Archiver.
+; Non condividere l'indirizzo perché contiene il codice di accesso.
 redirect_uri = https://localhost
-; Vuoto usa organizations.
+
+; tenant determina quali account possono accedere. Scegli un solo valore
+; sulla riga tenant qui sotto e riavvia il programma dopo la modifica.
+;   organizations  Solo account aziendali o scolastici Microsoft Entra.
+;                  È il valore predefinito anche se la voce è vuota o assente.
+;   consumers      Solo account Microsoft personali, come Outlook.com,
+;                  Hotmail e Live.
+;   common         Account sia aziendali o scolastici sia personali.
+;                  Usalo se devi collegare entrambi i tipi di casella.
+;   Una singola organizzazione  Inserisci il suo ID directory (tenant)
+;                  in formato GUID oppure un dominio verificato in Entra.
+;                  Esempio con dominio  tenant = contoso.onmicrosoft.com
+;                  Esempio con GUID     tenant = 12345678-1234-1234-1234-123456789abc
+; Per una singola organizzazione sostituisci l'esempio con il valore reale.
+; Restano validi i limiti dell'app registrata e le regole dell'organizzazione.
 tenant = organizations
 )INI";
 

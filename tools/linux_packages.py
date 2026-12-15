@@ -9,6 +9,11 @@ NAME = "mailarchiver-light"
 LANGS = ("ita","eng","fra","deu")
 
 def build(stage,version):
+    subprocess.run(["bash","build-env/rocky.sh",str(stage.resolve())],check=True)
+    build_deb(stage,version)
+
+
+def build_deb(stage,version):
     binary=stage/"linux-x86_64/MailArchiver"
     symbols=subprocess.check_output(["objdump","-T",binary],text=True)
     needed=subprocess.check_output(["objdump","-p",binary],text=True)
@@ -35,7 +40,6 @@ def build(stage,version):
         install("packaging/"+NAME+".svg","usr/share/icons/hicolor/scalable/apps/"+NAME+".svg")
         for doc in ["README.md","Manuale MailArchiver.rtf","MailArchiver.esempio.ini","LIBSODIUM-LICENSE.txt"]:
             install(stage/doc,"usr/share/doc/"+NAME+"/"+doc)
-        subprocess.run(["bash","build-env/rocky.sh",str(stage.resolve())],check=True)
         metadata=payload/"DEBIAN"
         metadata.mkdir()
         (metadata/"control").write_text(f"""Package: {NAME}

@@ -447,13 +447,13 @@ async function openEmail(id) {
   $("#v-src").href = `/api/emails/${id}/source`;
   $("#v-frame").src = `/api/emails/${id}/html`;
   $("#v-atts").innerHTML = e.parts.filter((p) => p.is_attachment).map((p) =>
-    `<a class="att" href="/api/emails/${id}/parts/${encodeURIComponent(p.path)}" title="${esc(p.content_type)}">📎 ${esc(p.filename || "senza nome")} <small>${fmtBytes(p.size)}${p.ocr ? " · OCR" : ""}</small></a>`).join("");
+    `<a class="att" href="/api/emails/${id}/parts/${encodeURIComponent(p.path || "1")}" title="${esc(p.content_type)}">📎 ${esc(p.filename || "senza nome")} <small>${fmtBytes(p.size)}${p.ocr ? " · OCR" : ""}</small></a>`).join("");
   $("#v-headers").innerHTML = `<table>${e.headers.map((h) => `<tr><td>${esc(h.name)}</td><td>${esc(h.value)}</td></tr>`).join("")}</table>`;
   $("#v-parts").innerHTML = e.parts.map((p) => `
     <div class="part">
       <div><b>${esc(p.path || "radice")}</b> · ${esc(p.content_type)} ${p.filename ? "· " + esc(p.filename) : ""} ${p.size != null ? "· " + fmtBytes(p.size) : ""}
         ${p.kind === "leaf" ? `· indicizzazione: <b>${esc(p.extract_status)}</b>${p.extract_method ? " (" + esc(p.extract_method) + ")" : ""}${p.text_lang ? " · lingua " + esc(p.text_lang) : ""}${p.ocr ? " · OCR" : ""}` : ""}
-        ${p.kind === "leaf" ? ` · <a href="/api/emails/${id}/parts/${encodeURIComponent(p.path)}">scarica</a>` : ""}</div>
+        ${p.kind === "leaf" ? ` · <a href="/api/emails/${id}/parts/${encodeURIComponent(p.path || "1")}">scarica</a>` : ""}</div>
       ${p.extract_error ? `<div class="status-error">${esc(p.extract_error)}</div>` : ""}
       ${p.text ? `<pre>${esc(p.text)}</pre>` : ""}
     </div>`).join("");
