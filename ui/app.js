@@ -1,6 +1,22 @@
 "use strict";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const themePicker = $("#theme");
+themePicker.value = themeChoice;
+themePicker.addEventListener("change", () => {
+  applyTheme(themePicker.value);
+  try { localStorage.setItem(themeKey, themeChoice); } catch {}
+});
+systemTheme.addEventListener("change", () => applyTheme(themeChoice));
+window.addEventListener("storage", event => {
+  if (event.key !== themeKey && event.key !== null) return;
+  applyTheme(event.newValue);
+  themePicker.value = themeChoice;
+});
+new ResizeObserver(([entry]) => {
+  document.documentElement.style.setProperty("--bar-height", entry.target.offsetHeight + "px");
+}).observe($(".topbar"));
+
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtBytes = (n) => { if (n == null) return ""; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; };
 // istanti del server (ISO con fuso) mostrati nell'ora locale del browser

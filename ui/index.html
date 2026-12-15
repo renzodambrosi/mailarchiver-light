@@ -4,6 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mail Archiver Light @VERSION@</title>
+<script>
+  // Applica la preferenza prima del primo disegno della pagina.
+  const themeKey = 'mailarchiver.theme';
+  const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+  let themeChoice = 'auto';
+  function applyTheme(choice) {
+    themeChoice = ['light', 'dark'].includes(choice) ? choice : 'auto';
+    document.documentElement.dataset.theme = themeChoice === 'auto'
+      ? (systemTheme.matches ? 'dark' : 'light') : themeChoice;
+  }
+  try { themeChoice = localStorage.getItem(themeKey); } catch {}
+  applyTheme(themeChoice);
+</script>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -17,6 +30,13 @@
     <button data-tab="jobs">Attività <span id="jobs-badge" class="badge hidden"></span></button>
     <button data-tab="export">Esporta / Manutenzione</button>
   </nav>
+  <label class="theme-picker">Tema
+    <select id="theme" title="Automatico segue il tema del sistema">
+      <option value="auto">Automatico</option>
+      <option value="light">Chiaro</option>
+      <option value="dark">Scuro</option>
+    </select>
+  </label>
   <div id="stats" class="stats" title="Clic per i dettagli dell'indicizzazione"></div>
 </header>
 
