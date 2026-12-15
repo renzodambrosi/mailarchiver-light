@@ -221,6 +221,33 @@ with tempfile.TemporaryDirectory() as tmp:
         assert load_mixed("/Inbox/cur/111.eml","Fourth")["duplicates"]==1
         assert load_mixed()["duplicates"]==6
         print("Maildir + mbox OK")
+        import gzip, zipfile, io
+        def export_all(fmt=None):
+            jid=api("export",{"format":fmt} if fmt else {})["job_id"]
+            wait(lambda:api(f"jobs/{jid}")["status"] in ("done","error"))
+            job=api(f"jobs/{jid}")
+            assert job["status"]=="done",job
+            res=job["result"]
+            data=api("exports/"+res["file"],raw=True)
+            assert len(data)==res["size"]
+            return data
+        assert export_all().startswith(b"SQLite format 3")
+        def quoted(msg):
+            return msg.replace(b"\n>From ",b"\n>>From ").replace(b"\nFrom ",b"\n>From ")
+        one=export_all("mbox")
+        assert one.startswith(b"From ") and one.count(quoted(mail(21,"0005")))==1
+        assert gzip.decompress(export_all("mbox.gz"))==one
+        for fmt in ["eml-folders","mbox-folders"]:
+            with zipfile.ZipFile(io.BytesIO(export_all(fmt))) as z:
+                assert not z.testzip()
+                files={name:z.read(name) for name in z.namelist()}
+                for path in ["Archive/Inbox/","Second/Inbox/","Archive/Inbox/Family/"]:
+                    data=mail(27,"0000") if "Family" in path else mail(21,"0005")
+                    if fmt=="eml-folders":
+                        assert data in [v for k,v in files.items() if k.startswith(path) and k.endswith(".eml")],list(files)
+                    else:
+                        assert quoted(data) in files[path+"messages.mbox"]
+        print("Full export OK")
         print("OK",version,sys.argv[1])
     finally:
         proc.terminate()

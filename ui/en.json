@@ -260,5 +260,13 @@
   "☾ Scuro": "☾ Dark",
   "Lingua": "Language",
   "Lingua · Auto segue la lingua del browser": "Language · Auto follows the browser language",
-  "Thunderbird: riconoscimento automatico mbox e Maildir. Importa la cartella dell’account per mantenere la gerarchia .sbd oppure scegli la singola casella o il suo indice .msf. Servono i messaggi locali. In Maildir vengono lette cur e new, esclusa tmp.": "Thunderbird: automatic mbox and Maildir detection. Import the account folder to keep the .sbd hierarchy, or select one mailbox or its .msf index. Local messages are required. Maildir reads cur and new and skips tmp."
+  "Thunderbird: riconoscimento automatico mbox e Maildir. Importa la cartella dell’account per mantenere la gerarchia .sbd oppure scegli la singola casella o il suo indice .msf. Servono i messaggi locali. In Maildir vengono lette cur e new, esclusa tmp.": "Thunderbird: automatic mbox and Maildir detection. Import the account folder to keep the .sbd hierarchy, or select one mailbox or its .msf index. Local messages are required. Maildir reads cur and new and skips tmp.",
+  "Formato di esportazione": "Export format",
+  "SQLite completo (.sqlite)": "Full SQLite backup (.sqlite)",
+  "EML divisi in cartelle (.zip)": "EML by folder (.zip)",
+  "Un mbox per cartella (.zip)": "One mbox per folder (.zip)",
+  "Mbox unico (.mbox)": "Single mbox (.mbox)",
+  "Mbox unico compresso (.mbox.gz)": "Compressed single mbox (.mbox.gz)",
+  "Questa esportazione conserva i messaggi e gli allegati, ma perde gli indici dei testi e i risultati OCR delle immagini e dei PDF. Alla reimportazione servirà ripetere l’indicizzazione. Per conservare gli indici scegli SQLite. L’archivio originale resta invariato.": "This export keeps messages and attachments but loses text indexes and OCR results for images and PDFs. Reimporting requires indexing again. Choose SQLite to preserve indexes. The original archive stays unchanged.",
+  "Negli ZIP ogni messaggio compare in tutte le cartelle assegnate. Nel file unico compare una volta sola. Sono escluse le email del cestino locale prive di contenuto.": "ZIP files include each message in all its assigned folders. Single files include each message once. Messages without content in the local trash are excluded."
 }

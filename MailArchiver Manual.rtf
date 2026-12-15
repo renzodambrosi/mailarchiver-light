@@ -1,6 +1,6 @@
 {\rtf1\ansi\ansicpg1252\deff0\deflang1033{\fonttbl{\f0\fswiss\fcharset0 Calibri;}{\f1\fmodern\fcharset0 Consolas;}}{\colortbl;\red138\green74\blue31;\red90\green90\blue90;}\paperw11906\paperh16838\margl1418\margr1418\margt1418\margb1418\f0\fs22
 \pard\sa120\qc\b\fs40\cf1 Mail Archiver Light \u8211? User manual\b0\fs22\cf0\par
-\pard\sa360\qc\i\cf2 Local email archive \u183? version 1.2.2\i0\cf0\par
+\pard\sa360\qc\i\cf2 Local email archive \u183? version 1.2.3\i0\cf0\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 1. Overview\b0\fs22\cf0\par
 \pard\sa120 Mail Archiver stores messages from your accounts and mail files in a local archive. It supports EML, MSG, MBOX, PST, Google Takeout and ZIP. You can retrieve original messages and search inside attachments, including PDFs, Word documents, Excel workbooks and images processed with OCR.\par
 \pard\sa120 SQLite is built in. The executable is MailArchiver.exe on Windows and MailArchiver on Linux and macOS. Open http://127.0.0.1:8765 in a browser. By default, only this computer can access the archive.\par
@@ -94,7 +94,8 @@
 \pard\fi-360\li720\sa80 \u8226?\tab \b Compact database\b0 : In Export / Maintenance, use this after many deletions to return free space to the operating system.\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 10. Export and backup\b0\fs22\cf0\par
 \pard\fi-360\li720\sa80 \u8226?\tab \b Selection\b0 : Export search results to an .mbox file for Thunderbird and other clients, or a .zip containing .eml files organized by folder.\par
-\pard\fi-360\li720\sa80 \u8226?\tab \b Entire archive\b0 : \u8220?Export the entire archive\u8221? creates mailarchive-<date>.sqlite in esportazioni. This is a consistent copy even when the program is running.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Entire archive\b0 : \u8220?Export the entire archive\u8221? defaults to SQLite and creates mailarchive-<date>.sqlite in esportazioni. This is a consistent copy even when the program is running.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Other formats\b0 : Choose EML by folder or one mbox per folder to download a ZIP containing the folder tree. Each message appears in all its assigned folders. Single mbox and gzip-compressed mbox include each message once. These four formats omit local trash without content, text indexes and OCR results for images and PDFs. Reimporting requires indexing again. Use SQLite for a full backup.\par
 \pard\fi-360\li720\sa80 \u8226?\tab \b Backup\b0 : Regularly back up dati with the program closed, or keep the exported .sqlite snapshots.\par
 \pard\fi-360\li720\sa80 \u8226?\tab \b Restore\b0 : Close the program and back up the current dati folder. Move the old archivio.sqlite and any matching archivio.sqlite-wal and archivio.sqlite-shm files out of the way. Rename the exported file to archivio.sqlite, place it in dati and restart the program.\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 11. Troubleshooting\b0\fs22\cf0\par

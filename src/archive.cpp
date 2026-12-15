@@ -204,6 +204,32 @@ std::pair<json, std::string> move_folder_job(jobs::Ctx& ctx) {
             "cartella " + src + " spostata in " + dst + " (" + std::to_string(n) + " collocazioni aggiornate)"};
 }
 
+static std::string mbox_record(const json& m, const std::string& raw, int64_t d) {
+    std::string sender = "MAILER-DAEMON";
+    auto addrs = mime::parse_addresses(m.value("from_addr", ""));
+    if (!addrs.empty() && !addrs[0].second.empty()) sender = util::replace_all(addrs[0].second, " ", "_");
+    time_t tt = (time_t)d;
+    struct tm g;
+    gmtime_s(&g, &tt);
+    char db_[64];
+    strftime(db_, sizeof db_, "%a %b %d %H:%M:%S %Y", &g);
+    std::string out = "From " + sender + " " + db_ + "\n";
+    // mboxrd: ">" davanti alle righe che iniziano con ">*From "
+    size_t pos = 0;
+    while (pos < raw.size()) {
+        size_t e = raw.find('\n', pos);
+        size_t end = e == std::string::npos ? raw.size() : e + 1;
+        size_t j = pos;
+        while (j < end && raw[j] == '>') j++;
+        if (raw.compare(j, 5, "From ") == 0) out += '>';
+        out.append(raw, pos, end - pos);
+        pos = end;
+    }
+    if (raw.empty() || raw.back() != '\n') out += '\n';
+    out += '\n';
+    return out;
+}
+
 std::pair<json, std::string> export_selection_job(jobs::Ctx& ctx) {
     std::string fmt = ctx.params.value("format", "");
     if (fmt == "tgz") fmt = "zip";
@@ -236,28 +262,7 @@ std::pair<json, std::string> export_selection_job(jobs::Ctx& ctx) {
                 std::string raw = store::load_raw(id);
                 int64_t d = m["date"].is_null() ? util::now() : m["date"].get<int64_t>();
                 if (!zip) {
-                    std::string sender = "MAILER-DAEMON";
-                    auto addrs = mime::parse_addresses(m.value("from_addr", ""));
-                    if (!addrs.empty() && !addrs[0].second.empty()) sender = util::replace_all(addrs[0].second, " ", "_");
-                    time_t tt = (time_t)d;
-                    struct tm g;
-                    gmtime_s(&g, &tt);
-                    char db_[64];
-                    strftime(db_, sizeof db_, "%a %b %d %H:%M:%S %Y", &g);
-                    std::string out = "From " + sender + " " + db_ + "\n";
-                    // mboxrd: ">" davanti alle righe che iniziano con ">*From "
-                    size_t pos = 0;
-                    while (pos < raw.size()) {
-                        size_t e = raw.find('\n', pos);
-                        size_t end = e == std::string::npos ? raw.size() : e + 1;
-                        size_t j = pos;
-                        while (j < end && raw[j] == '>') j++;
-                        if (raw.compare(j, 5, "From ") == 0) out += '>';
-                        out.append(raw, pos, end - pos);
-                        pos = end;
-                    }
-                    if (raw.empty() || raw.back() != '\n') out += '\n';
-                    out += '\n';
+                    auto out = mbox_record(m,raw,d);
                     fwrite(out.data(), 1, out.size(), f);
                 } else {
                     std::string vf = m["vfolder"].is_null() ? "Archivio" : m["vfolder"].get<std::string>();
@@ -293,8 +298,164 @@ std::pair<json, std::string> export_selection_job(jobs::Ctx& ctx) {
     return {{{"file", name}, {"emails", n}, {"skipped_purged", skipped}, {"size", int64_t(fs::file_size(final_p, ec))}}, msg};
 }
 
+namespace {
+void require_write(bool ok) {
+    if (!ok) throw std::runtime_error("scrittura esportazione fallita");
+}
+
+struct Output {
+    FILE* file;
+    explicit Output(const fs::path& path) : file(open_path(path, "w+b")) { require_write(file); }
+    ~Output() { if (file) fclose(file); }
+    void close() {
+        auto f = file;
+        file = nullptr;
+        require_write(fclose(f)==0);
+    }
+    void write(const void* data, size_t n) { require_write(fwrite(data,1,n,file)==n); }
+};
+
+// RFC 1952, one continuous deflate stream, CRC and size modulo 2^32.
+struct Gzip {
+    Output& out;
+    mz_stream z{};
+    uint32_t crc=0, size=0;
+    explicit Gzip(Output& out): out(out) {
+        const unsigned char header[]={31,139,8,0,0,0,0,0,0,255};
+        out.write(header, sizeof header);
+        require_write(mz_deflateInit2(&z,6,MZ_DEFLATED,-15,8,MZ_DEFAULT_STRATEGY)==MZ_OK);
+    }
+    ~Gzip() { mz_deflateEnd(&z); }
+    void pump(int mode) {
+        unsigned char buf[32768];
+        do {
+            z.next_out=buf;
+            z.avail_out=sizeof buf;
+            int rc=mz_deflate(&z, mode);
+            require_write(rc==MZ_OK || rc==MZ_STREAM_END);
+            out.write(buf,sizeof buf-z.avail_out);
+            if (rc==MZ_STREAM_END) return;
+        } while (z.avail_in || mode==MZ_FINISH);
+    }
+    void add(const std::string& data) {
+        z.next_in=reinterpret_cast<const unsigned char*>(data.data());
+        size+=uint32_t(data.size());
+        crc=mz_crc32(crc,z.next_in,data.size());
+        for (size_t left=data.size(); left;) {
+            z.avail_in=unsigned(std::min<size_t>(left,1048576));
+            left-=z.avail_in;
+            pump(MZ_NO_FLUSH);
+        }
+    }
+    void finish() {
+        pump(MZ_FINISH);
+        for (auto v : {crc,size}) for (int i=0;i<4;i++) {
+            unsigned char b=v>>(8*i);
+            out.write(&b,1);
+        }
+    }
+};
+
+// Resolve unsafe and colliding components consistently across sibling folders.
+struct FolderNames {
+    std::map<std::string,std::string> paths;
+    std::set<std::string> used;
+    std::string get(const std::string& folder) {
+        std::string key, path;
+        for (auto& part:util::split(folder,'/')) {
+            key+="/"+part;
+            if (!paths.count(key)) {
+                std::string leaf=safe_name(part,60);
+                auto stem=util::lower(leaf.substr(0,leaf.find('.')));
+                if (stem=="con" || stem=="nul" || stem=="aux" || stem=="prn" ||
+                    (stem.size()==4 && (stem.substr(0,3)=="com" || stem.substr(0,3)=="lpt"))) leaf="_"+leaf;
+                auto base=path+leaf, candidate=base;
+                for (int i=2; !used.insert(util::lower(candidate)).second; i++)
+                    candidate=base+" ("+std::to_string(i)+")";
+                paths[key]=candidate+"/";
+            }
+            path=paths[key];
+        }
+        return path;
+    }
+};
+
+std::pair<json,std::string> export_all(jobs::Ctx& ctx,const std::string& fmt) {
+    const bool eml=fmt=="eml-folders", zip=eml || fmt=="mbox-folders";
+    if (!zip && fmt!="mbox" && fmt!="mbox.gz") throw std::runtime_error("formato non valido");
+    auto name="mailarchive-"+ts_name()+"-"+std::to_string(ctx.id)+(zip?"-"+fmt+".zip":"."+fmt);
+    fs::create_directories(settings.export_dir);
+    util::TempDir tmp(settings.export_dir);
+    auto dest=settings.export_dir/util::u8path(name), partial=tmp.path/"output";
+    Output out(partial);
+    mz_zip_archive za{};
+    if (zip) require_write(mz_zip_writer_init_cfile(&za,out.file,MZ_ZIP_FLAG_WRITE_ZIP64));
+    struct ZipGuard { mz_zip_archive& a; ~ZipGuard(){ if (a.m_pState) mz_zip_writer_end(&a); } } guard{za};
+    std::unique_ptr<Gzip> gz;
+    if (fmt=="mbox.gz") gz=std::make_unique<Gzip>(out);
+    auto last=db::scalar("SELECT max(id) FROM emails");
+    auto skipped=db::scalar("SELECT count(*) FROM emails WHERE id<=? AND purged_at IS NOT NULL",last);
+    // Empty key is the single-file pass, or messages with no visible location.
+    std::vector<std::string> folders{""};
+    if (zip) {
+        auto q=db::q("SELECT DISTINCT vfolder FROM email_locations WHERE hidden=0 AND vfolder<>'' AND email_id<=?",last);
+        while(q.step()) folders.push_back(q.str(0));
+    }
+    int64_t total=db::scalar("SELECT count(*) FROM emails WHERE id<=? AND purged_at IS NULL",last);
+    int64_t n=0;
+    FolderNames names;
+    ctx.update(0,zip?std::optional<int64_t>{}:std::optional<int64_t>{total},{},true);
+    for (auto& vf:folders) {
+        auto path=zip?names.get(vf.empty()?"Senza cartella":vf):"";
+        std::unique_ptr<Output> box;
+        int64_t cursor=0;
+        for (;;) {
+            ctx.check_cancel();
+            std::string sql="SELECT e.id,e.date,e.from_addr,e.subject FROM emails e WHERE e.id>? AND e.id<=? AND e.purged_at IS NULL ";
+            if (zip && vf.empty()) sql+="AND NOT EXISTS(SELECT 1 FROM email_locations l WHERE l.email_id=e.id AND hidden=0 AND vfolder<>'') ";
+            if (!vf.empty()) sql="SELECT e.id,e.date,e.from_addr,e.subject FROM (SELECT DISTINCT email_id FROM email_locations WHERE email_id>? AND email_id<=? AND hidden=0 AND vfolder=? AND EXISTS (SELECT 1 FROM emails WHERE id=email_id AND purged_at IS NULL) ORDER BY email_id LIMIT 200) l JOIN emails e ON e.id=l.email_id WHERE e.purged_at IS NULL ";
+            sql+="ORDER BY e.id LIMIT 200";
+            auto batch=vf.empty()?db::rows(sql,cursor,last):db::rows(sql,cursor,last,vf);
+            if (batch.empty()) break;
+            for (auto& m:batch) {
+                cursor=m["id"].get<int64_t>();
+                auto raw=store::load_raw(cursor);
+                if (eml) {
+                    auto fn=path+std::to_string(cursor)+" - "+safe_name(m.value("subject",""))+".eml";
+                    require_write(mz_zip_writer_add_mem(&za,fn.c_str(),raw.data(),raw.size(),6));
+                } else {
+                    auto data=mbox_record(m,raw,m["date"].is_null()?0:m["date"].get<int64_t>());
+                    if (gz) gz->add(data);
+                    else if (!zip) out.write(data.data(),data.size());
+                    else {
+                        if (!box) box=std::make_unique<Output>(tmp.path/"folder");
+                        box->write(data.data(),data.size());
+                    }
+                }
+                { ++n; ctx.update(n,{},"esportate "+std::to_string(n)); }
+            }
+        }
+        if (box) {
+            require_write(fflush(box->file)==0 && fseek(box->file,0,SEEK_SET)==0);
+            auto len=fs::file_size(tmp.path/"folder");
+            require_write(mz_zip_writer_add_cfile(&za,(path+"messages.mbox").c_str(),box->file,len,nullptr,nullptr,0,6,nullptr,0,nullptr,0));
+            box->close();
+        }
+    }
+    ctx.check_cancel();
+    if (gz) gz->finish();
+    if (zip) require_write(mz_zip_writer_finalize_archive(&za) && mz_zip_writer_end(&za));
+    out.close();
+    auto size=int64_t(fs::file_size(partial));
+    fs::rename(partial,dest);
+    return {{{"file",name},{"size",size},{"emails",n},{"skipped_purged",skipped}}, "creato "+name+": "+std::to_string(n)+" email"};
+}
+}
+
 // Copia completa e coerente del database (si può fare con l'applicazione in uso)
 std::pair<json, std::string> backup_job(jobs::Ctx& ctx) {
+    auto fmt=ctx.params.value("format","sqlite");
+    if (fmt!="sqlite") return export_all(ctx,fmt);
     std::error_code ec;
     fs::create_directories(settings.export_dir, ec);
     std::string name = "mailarchive-" + ts_name() + ".sqlite";

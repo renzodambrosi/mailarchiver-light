@@ -1,6 +1,6 @@
 {\rtf1\ansi\ansicpg1252\deff0\deflang1040{\fonttbl{\f0\fswiss\fcharset0 Calibri;}{\f1\fmodern\fcharset0 Consolas;}}{\colortbl;\red138\green74\blue31;\red90\green90\blue90;}\paperw11906\paperh16838\margl1418\margr1418\margt1418\margb1418\f0\fs22
 \pard\sa120\qc\b\fs40\cf1 Mail Archiver Light \u8211? Manuale\b0\fs22\cf0\par
-\pard\sa360\qc\i\cf2 Archivio di posta locale \u183? versione 1.2.2\i0\cf0\par
+\pard\sa360\qc\i\cf2 Archivio di posta locale \u183? versione 1.2.3\i0\cf0\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 1. Che cos'\u232?\b0\fs22\cf0\par
 \pard\sa120 Mail Archiver conserva in un archivio locale le email dei tuoi account e dei file di posta (EML, MSG, MBOX, PST, Google Takeout, archivi ZIP). Ogni email \u232? conservata identica all'originale e si ritrova con una ricerca anche nel testo degli allegati (PDF, Word, Excel, immagini con OCR\u8230?).\par
 \pard\sa120 SQLite \u232? integrato. Il programma si chiama MailArchiver.exe su Windows e MailArchiver su Linux e macOS. Si usa dal browser all'indirizzo http://127.0.0.1:8765, solo da questo computer (a meno che tu non cambi l'impostazione).\par
@@ -95,7 +95,8 @@
 \pard\fi-360\li720\sa80 \u8226?\tab \b Compatta database\b0 : (Esporta / Manutenzione) restituisce a Windows lo spazio liberato dopo molte eliminazioni.\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 10. Esportare e fare il backup\b0\fs22\cf0\par
 \pard\fi-360\li720\sa80 \u8226?\tab \b Selezione\b0 : dai risultati di ricerca puoi esportare le email in un file .mbox (Thunderbird e altri) o in un .zip con i file .eml divisi per cartella.\par
-\pard\fi-360\li720\sa80 \u8226?\tab \b Intero archivio\b0 : \u171?Esporta l'intero archivio\u187? crea in esportazioni un file mailarchive-<data>.sqlite: una copia completa e coerente fatta anche mentre il programma \u232? in uso.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Intero archivio\b0 : \u171?Esporta l'intero archivio\u187? usa SQLite come formato predefinito e crea in esportazioni un file mailarchive-<data>.sqlite: una copia completa e coerente fatta anche mentre il programma \u232? in uso.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Altri formati\b0 : Scegli EML divisi in cartelle o un mbox per cartella per scaricare uno ZIP con la gerarchia originale. Ogni messaggio compare in tutte le cartelle assegnate. Il mbox unico, anche compresso con gzip, contiene ogni messaggio una volta sola. Questi quattro formati escludono il cestino locale privo di contenuto, gli indici dei testi e i risultati OCR di immagini e PDF. Alla reimportazione servir\u224? ripetere l\u8217?indicizzazione. Per il backup completo scegli SQLite.\par
 \pard\fi-360\li720\sa80 \u8226?\tab \b Backup\b0 : salva regolarmente la cartella dati (a programma chiuso) oppure le copie .sqlite create con l'esportazione.\par
 \pard\fi-360\li720\sa80 \u8226?\tab \b Ripristino\b0 : chiudi il programma, rinomina il file esportato in archivio.sqlite e mettilo al posto di dati\\archivio.sqlite (cancella anche archivio.sqlite-wal e archivio.sqlite-shm se ci sono), poi riavvia.\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 11. Problemi frequenti\b0\fs22\cf0\par

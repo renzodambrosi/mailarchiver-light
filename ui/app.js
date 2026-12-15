@@ -1171,7 +1171,12 @@ $("#vacuum").addEventListener("click", async () => {
   if (!confirm("Compattare il database? Durante l'operazione archivio e importazioni restano bloccati.")) return;
   const r = await api("/api/vacuum", { method: "POST" }); toast(`Compattazione avviata (#${r.job_id})`); refreshBadge();
 });
-$("#do-export").addEventListener("click", async () => { const r = await api("/api/export", { method: "POST" }); toast(`Esportazione avviata (#${r.job_id})`); refreshBadge(); });
+$("#full-format").addEventListener("change", e => {
+  const sqlite = e.target.value === "sqlite";
+  $("#mail-info").classList.toggle("hidden", sqlite);
+  $("#sqlite-info").classList.toggle("hidden", !sqlite);
+});
+$("#do-export").addEventListener("click", async () => { const r = await api("/api/export", { method: "POST", body: {format: $("#full-format").value} }); toast(`Esportazione avviata (#${r.job_id})`); refreshBadge(); });
 $("#reindex-errors").addEventListener("click", async () => { await api("/api/reindex?only_errors=true", { method: "POST" }); toast("Parti in errore rimesse in coda"); $("#idx-errors").classList.add("hidden"); setTimeout(loadIndexProgress, 1500); });
 $("#reindex-all").addEventListener("click", async () => { if (confirm("Reindicizzare tutti gli allegati (OCR incluso)? Può richiedere molto tempo.")) { await api("/api/reindex", { method: "POST" }); toast("Reindicizzazione avviata"); } });
 

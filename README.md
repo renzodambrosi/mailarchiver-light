@@ -459,8 +459,9 @@ al posto di `make release`.
 ### Differenze rispetto a *mailarchive* (versione Docker)
 
 - database SQLite invece di PostgreSQL; nessun Tika: l'estrazione usa codice interno e i programmi del capitolo 2;
-- "Esporta l'intero archivio" crea una copia `.sqlite` del database (si ripristina sostituendo `dati\archivio.sqlite`
+- "Esporta l'intero archivio" usa SQLite come formato predefinito e crea una copia `.sqlite` del database (si ripristina sostituendo `dati\archivio.sqlite`
   a programma chiuso); le esportazioni di selezioni e filtri sono `.mbox` o `.zip` con file EML;
+- Scegli EML divisi in cartelle o un mbox per cartella per scaricare uno ZIP con la gerarchia originale. Ogni messaggio compare in tutte le cartelle assegnate. Il mbox unico, anche compresso con gzip, contiene ogni messaggio una volta sola. Questi quattro formati escludono il cestino locale privo di contenuto, gli indici dei testi e i risultati OCR di immagini e PDF. Alla reimportazione servirà ripetere l’indicizzazione. Per il backup completo scegli SQLite.
 - il server IMAP di deposito è solo in chiaro (niente STARTTLS/IMAPS) e per questo ascolta di base solo su `127.0.0.1`;
 - i corpi RTF compressi dei file `.msg` (messaggi salvati solo in RTF) non vengono decodificati.
 

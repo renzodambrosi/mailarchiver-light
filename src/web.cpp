@@ -967,7 +967,12 @@ void setup(httplib::Server& svr) {
     }));
 
     // esportazioni
-    svr.Post("/api/export", wrap([](const httplib::Request&, httplib::Response& res) { send_json(res, {{"job_id", jobs::enqueue("export")}}); }));
+    svr.Post("/api/export", wrap([](const httplib::Request& req, httplib::Response& res) {
+        std::string fmt = req.body.empty() ? "sqlite" : body(req).value("format", "sqlite");
+        if (fmt!="sqlite" && fmt!="eml-folders" && fmt!="mbox-folders" && fmt!="mbox" && fmt!="mbox.gz")
+            throw HttpError(400, "formato non valido");
+        send_json(res, {{"job_id", jobs::enqueue("export", {{"format",fmt}})}});
+    }));
     svr.Get("/api/exports", wrap([](const httplib::Request&, httplib::Response& res) {
         std::vector<json> out;
         std::error_code ec;
@@ -982,7 +987,7 @@ void setup(httplib::Server& svr) {
     svr.Get(R"(/api/exports/([^/]+))", wrap([](const httplib::Request& req, httplib::Response& res) {
         std::string n = util::url_decode(req.matches[1].str());
         if (!export_name_ok(n)) throw HttpError(404, "file inesistente");
-        std::string mt = util::iends(n, ".zip") ? "application/zip" : util::iends(n, ".mbox") ? "application/mbox" : "application/octet-stream";
+        std::string mt = util::iends(n, ".mbox.gz") ? "application/gzip" : util::iends(n, ".zip") ? "application/zip" : util::iends(n, ".mbox") ? "application/mbox" : "application/octet-stream";
         serve_file(res, settings.export_dir / util::u8path(n), mt, n);
     }));
     svr.Delete(R"(/api/exports/([^/]+))", wrap([](const httplib::Request& req, httplib::Response& res) {

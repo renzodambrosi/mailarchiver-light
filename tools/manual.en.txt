@@ -93,7 +93,8 @@ Advanced search combines From, To, CC, BCC, Subject, Text, Attachments and Folde
 *Compact database@In Export / Maintenance, use this after many deletions to return free space to the operating system.
 =10. Export and backup
 *Selection@Export search results to an .mbox file for Thunderbird and other clients, or a .zip containing .eml files organized by folder.
-*Entire archive@“Export the entire archive” creates mailarchive-<date>.sqlite in esportazioni. This is a consistent copy even when the program is running.
+*Entire archive@“Export the entire archive” defaults to SQLite and creates mailarchive-<date>.sqlite in esportazioni. This is a consistent copy even when the program is running.
+*Other formats@Choose EML by folder or one mbox per folder to download a ZIP containing the folder tree. Each message appears in all its assigned folders. Single mbox and gzip-compressed mbox include each message once. These four formats omit local trash without content, text indexes and OCR results for images and PDFs. Reimporting requires indexing again. Use SQLite for a full backup.
 *Backup@Regularly back up dati with the program closed, or keep the exported .sqlite snapshots.
 *Restore@Close the program and back up the current dati folder. Move the old archivio.sqlite and any matching archivio.sqlite-wal and archivio.sqlite-shm files out of the way. Rename the exported file to archivio.sqlite, place it in dati and restart the program.
 =11. Troubleshooting

@@ -869,6 +869,7 @@ TempDir::TempDir(const fs::path& base) {
         std::error_code ec;
         if (fs::create_directories(path, ec)) return;
     }
+    throw std::runtime_error("impossibile creare la cartella temporanea");
 }
 
 TempDir::~TempDir() {

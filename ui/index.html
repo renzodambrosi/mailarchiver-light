@@ -249,7 +249,15 @@
 <!-- ============ EXPORT ============ -->
 <section id="tab-export" class="tab">
   <h2>Esporta l'intero archivio</h2>
-  <p class="hint">Crea una copia completa e coerente del database (<code>.sqlite</code>): email originali, cartelle, flag, filtri, account e testo
+  <label>Formato di esportazione <select id="full-format">
+    <option value="sqlite">SQLite completo (.sqlite)</option>
+    <option value="eml-folders">EML divisi in cartelle (.zip)</option>
+    <option value="mbox-folders">Un mbox per cartella (.zip)</option>
+    <option value="mbox">Mbox unico (.mbox)</option>
+    <option value="mbox.gz">Mbox unico compresso (.mbox.gz)</option>
+  </select></label>
+  <div id="mail-info" class="hidden" role="status"><p class="warn">Questa esportazione conserva i messaggi e gli allegati, ma perde gli indici dei testi e i risultati OCR delle immagini e dei PDF. Alla reimportazione servirà ripetere l’indicizzazione. Per conservare gli indici scegli SQLite. L’archivio originale resta invariato.</p><p class="hint">Negli ZIP ogni messaggio compare in tutte le cartelle assegnate. Nel file unico compare una volta sola. Sono escluse le email del cestino locale prive di contenuto.</p></div>
+  <p id="sqlite-info" class="hint">Crea una copia completa e coerente del database (<code>.sqlite</code>): email originali, cartelle, flag, filtri, account e testo
     già estratto/OCR. Si può fare mentre usi il programma. Il file va nella cartella <code>esportazioni</code>; per ripristinarlo
     chiudi il programma e mettilo al posto di <code>dati\archivio.sqlite</code> (vedi manuale).</p>
   <button id="do-export" class="primary">Avvia esportazione</button>

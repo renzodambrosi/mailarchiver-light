@@ -98,7 +98,8 @@ La ricerca avanzata permette condizioni per campo (Da, A, CC, Oggetto, Testo, Al
 *Compatta database@(Esporta / Manutenzione) restituisce a Windows lo spazio liberato dopo molte eliminazioni.
 =10. Esportare e fare il backup
 *Selezione@dai risultati di ricerca puoi esportare le email in un file .mbox (Thunderbird e altri) o in un .zip con i file .eml divisi per cartella.
-*Intero archivio@«Esporta l'intero archivio» crea in esportazioni un file mailarchive-<data>.sqlite: una copia completa e coerente fatta anche mentre il programma è in uso.
+*Intero archivio@«Esporta l'intero archivio» usa SQLite come formato predefinito e crea in esportazioni un file mailarchive-<data>.sqlite: una copia completa e coerente fatta anche mentre il programma è in uso.
+*Altri formati@Scegli EML divisi in cartelle o un mbox per cartella per scaricare uno ZIP con la gerarchia originale. Ogni messaggio compare in tutte le cartelle assegnate. Il mbox unico, anche compresso con gzip, contiene ogni messaggio una volta sola. Questi quattro formati escludono il cestino locale privo di contenuto, gli indici dei testi e i risultati OCR di immagini e PDF. Alla reimportazione servirà ripetere l’indicizzazione. Per il backup completo scegli SQLite.
 *Backup@salva regolarmente la cartella dati (a programma chiuso) oppure le copie .sqlite create con l'esportazione.
 *Ripristino@chiudi il programma, rinomina il file esportato in archivio.sqlite e mettilo al posto di dati\archivio.sqlite (cancella anche archivio.sqlite-wal e archivio.sqlite-shm se ci sono), poi riavvia.
 =11. Problemi frequenti

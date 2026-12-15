@@ -372,7 +372,8 @@ Standard Linux builds depend on the build system’s libraries including libsodi
 ### Differences from the Docker version of *mailarchive*
 
 - SQLite replaces PostgreSQL. Built-in readers and the tools in section 2 handle extraction without Tika.
-- **Export the entire archive** creates a .sqlite snapshot. Restore it by replacing `dati/archivio.sqlite` while the application is closed. Selection and filter exports produce mbox files or ZIP archives containing EML files.
+- **Export the entire archive** defaults to SQLite and creates a .sqlite snapshot. Restore it by replacing `dati/archivio.sqlite` while the application is closed. Selection and filter exports produce mbox files or ZIP archives containing EML files.
+- Choose EML by folder or one mbox per folder to download a ZIP containing the folder tree. Each message appears in all its assigned folders. Single mbox and gzip-compressed mbox include each message once. These four formats omit local trash without content, text indexes and OCR results for images and PDFs. Reimporting requires indexing again. Use SQLite for a full backup.
 - The deposit server uses plain IMAP without STARTTLS or IMAPS. It listens only on 127.0.0.1 by default.
 - Compressed RTF bodies in RTF-only .msg files are not decoded.
 
