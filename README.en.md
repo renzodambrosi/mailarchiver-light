@@ -391,8 +391,8 @@ Enable **Regex** for an individual field to use [RE2](https://github.com/google/
 
 Filters remember both Regex settings. Filters saved before 1.1.0 retain their original syntax to prevent unintended automatic actions. Edit the text and create a new filter to use the new syntax.
 
-## IMAP sync and filter actions
+## Imports, IMAP sync and filter actions
 
-When an IMAP sync adds new messages and at least one enabled filter has actions, the job waits for confirmation, even across restarts. In Jobs, choose Apply filters to run the currently enabled rules in priority order on just those new messages. The first matching rule wins, even with no actions. Content searches wait for indexing. Each export action creates one file per matching filter for the whole sync, available in Export / Maintenance. The same job completes when all actions finish. Finish without filters keeps the messages without running any actions. File imports and IMAP deposits still run filters automatically. Apply now on the Filters page searches the entire archive.
+When an IMAP sync or a file or folder import adds new messages and at least one enabled filter has actions, the job waits for confirmation, even across restarts. In Jobs, choose Apply filters to run the currently enabled rules in priority order on just those new messages. The first matching rule wins, even with no actions. Content searches wait for indexing. Each export action creates one file per matching filter for the entire job, available in Export / Maintenance. The same job completes when all actions finish. Finish without filters keeps the messages without running any actions. IMAP deposits still run filters automatically. Apply now on the Filters page searches the entire archive.
 
 Selected messages, all search results and filter actions support a single .mbox, a compressed .mbox.gz, EML by folder in a ZIP or one mbox per folder in a ZIP. SQLite is only available for the entire archive.

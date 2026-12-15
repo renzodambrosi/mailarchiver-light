@@ -109,9 +109,11 @@ int main(int argc,char** argv){
         return 1;
     }
     imap::global_init();
-    jobs::register_handler("import_path", importer::run_import_job);
+    jobs::register_handler("import_path", [](jobs::Ctx& ctx) {
+        return ctx.params.contains("sync_filters") ? filters::run_batch_filters(ctx) : importer::run_import_job(ctx);
+    });
     jobs::register_handler("imap_sync", [](jobs::Ctx& ctx) {
-        return ctx.params.contains("sync_filters") ? filters::run_sync_filters(ctx) : imap::sync_job(ctx);
+        return ctx.params.contains("sync_filters") ? filters::run_batch_filters(ctx) : imap::sync_job(ctx);
     });
     jobs::register_handler("imap_delete", imap::delete_job);
     jobs::register_handler("archive_delete", archive::archive_delete_job);

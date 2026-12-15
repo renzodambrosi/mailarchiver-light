@@ -20,6 +20,7 @@ public:
     std::optional<int64_t> total;
     std::string message;
 
+    void reserve_for_filters(int64_t email_id);
     void log(const std::string& line);
     void update(std::optional<int64_t> progress, std::optional<int64_t> total = {}, std::optional<std::string> message = {},
                 bool force = false);

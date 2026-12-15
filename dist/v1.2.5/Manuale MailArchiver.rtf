@@ -1,0 +1,110 @@
+{\rtf1\ansi\ansicpg1252\deff0\deflang1040{\fonttbl{\f0\fswiss\fcharset0 Calibri;}{\f1\fmodern\fcharset0 Consolas;}}{\colortbl;\red138\green74\blue31;\red90\green90\blue90;}\paperw11906\paperh16838\margl1418\margr1418\margt1418\margb1418\f0\fs22
+\pard\sa120\qc\b\fs40\cf1 Mail Archiver Light \u8211? Manuale\b0\fs22\cf0\par
+\pard\sa360\qc\i\cf2 Archivio di posta locale \u183? versione 1.2.5\i0\cf0\par
+\pard\keepn\sb300\sa120\b\fs28\cf1 1. Che cos'\u232?\b0\fs22\cf0\par
+\pard\sa120 Mail Archiver conserva in un archivio locale le email dei tuoi account e dei file di posta (EML, MSG, MBOX, PST, Google Takeout, archivi ZIP). Ogni email \u232? conservata identica all'originale e si ritrova con una ricerca anche nel testo degli allegati (PDF, Word, Excel, immagini con OCR\u8230?).\par
+\pard\sa120 SQLite \u232? integrato. Il programma si chiama MailArchiver.exe su Windows e MailArchiver su Linux e macOS. Si usa dal browser all'indirizzo http://127.0.0.1:8765, solo da questo computer (a meno che tu non cambi l'impostazione).\par
+\pard\keepn\sb300\sa120\b\fs28\cf1 2. Primo avvio\b0\fs22\cf0\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Linux con pacchetto\b0 : Installa il file .deb con sudo apt install ./nomefile.deb oppure il file .rpm con sudo dnf install ./nomefile.rpm. Apri Mail Archiver Light dal menu Applicazioni. Lascia aperto il terminale con il registro e usa Ctrl+C per terminare. Il programma salva configurazione e archivio in ~/.local/share/mailarchiver-light/ o nella cartella XDG_DATA_HOME/mailarchiver-light/.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Linux portatile\b0 : Copia MailArchiver in una cartella scrivibile, apri un terminale nella cartella ed esegui chmod +x MailArchiver e poi ./MailArchiver. Usa Ctrl+C per uscire. Per i pacchetti di Debian, Ubuntu, Fedora e Rocky Linux leggi README.md.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Linux e macOS\b0 : Metti i file in importa oppure indica cartella1 nella sezione [importazione]. Gli strumenti come pdftotext sono cercati nel PATH. Conserva separatamente dati/credentials.key con permessi 600 se vuoi ripristinare le credenziali insieme al backup SQLite.\par
+\pard\keepn\sb300\sa120\b\fs28\cf1 Primo avvio su Windows\b0\fs22\cf0\par
+\pard\fi-360\li720\sa80 1.\tab Crea una cartella, per esempio C:\\MailArchiver, e copia dentro MailArchiver.exe. Scegli un disco con spazio: l'archivio occupa circa quanto la posta originale.\par
+\pard\fi-360\li720\sa80 2.\tab Fai doppio clic su MailArchiver.exe. Se Windows mostra \u171?PC protetto da Windows\u187?, premi \u171?Ulteriori informazioni\u187? e poi \u171?Esegui comunque\u187? (il programma non \u232? firmato digitalmente).\par
+\pard\fi-360\li720\sa80 3.\tab Si apre una finestra nera (il programma) e il browser sulla pagina dell'archivio. Non chiudere la finestra nera mentre usi l'archivio: chiudendola il programma termina.\par
+\pard\fi-360\li720\sa80 4.\tab Al primo avvio vengono creati il file di configurazione MailArchiver.ini e le cartelle dati (archivio), esportazioni, temp e importa.\par
+\pard\sa120 Se fai di nuovo doppio clic con il programma gi\u224? aperto, si apre solo il browser. Per avviarlo automaticamente all'accensione, metti un collegamento a MailArchiver.exe nella cartella Esecuzione automatica (tasti Windows+R, scrivi shell:startup).\par
+\pard\keepn\sb300\sa120\b\fs28\cf1 3. Le cartelle del programma\b0\fs22\cf0\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b MailArchiver.exe\b0 : il programma.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b MailArchiver.ini\b0 : Apri Importa per leggere e copiare il percorso completo del file di configurazione (si modifica con il Blocco note; dopo una modifica riavvia il programma).\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b dati\b0 : l'archivio: archivio.sqlite (database con email, allegati e indici) e mailarchiver.log (registro). \u200? la cartella da salvare nei backup.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b esportazioni\b0 : i file creati con \u171?Esporta\u187?.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b temp\b0 : spazio di lavoro temporaneo per conversioni e OCR.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b importa\b0 : una cartella comoda in cui copiare i file da importare.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b strumenti\b0 : (da creare) i programmi aggiuntivi descritti nel capitolo 5.\par
+\pard\keepn\sb300\sa120\b\fs28\cf1 4. Configurazione (MailArchiver.ini)\b0\fs22\cf0\par
+\pard\sa120 Le righe che iniziano con punto e virgola sono commenti; un commento deve stare su una riga sua (scrivere \u171?porta = 9000 ; nota\u187? non funziona). Nella cartella del programma scaricata da Gitea c'\u232? il file MailArchiver.esempio.ini con tutte le voci, ognuna con il suo valore predefinito e una spiegazione: puoi copiarlo come MailArchiver.ini e togliere il punto e virgola solo alle righe che vuoi cambiare. Le voci principali:\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b [generale] porta\b0 : porta dell'interfaccia web (predefinita 8765).\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b [generale] indirizzo\b0 : 127.0.0.1 = solo da questo PC; 0.0.0.0 = anche da altri PC della rete (in questo caso imposta anche password_web; utente qualsiasi).\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b [generale] apri_browser\b0 : si / no.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b [generale] cartella_dati, cartella_esportazioni, cartella_temporanea\b0 : dove mettere archivio, esportazioni e file temporanei (anche su un altro disco, per esempio D:\\Archivio\\dati).\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b [generale] deduplica\b0 : message-id (consigliato: la stessa email trovata in pi\u249? posti \u232? conservata una volta) oppure hash (solo file identici).\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b [importazione] cartella1 \u8230? cartella9\b0 : cartelle da cui importare. Se sono tutte vuote compaiono la cartella importa, la tua cartella utente e i dischi del computer.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b [indicizzazione] lingue\b0 : lingue dei documenti in ordine di priorit\u224? (it,en,fr,de\u8230?), usate per l'OCR.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b [indicizzazione] ocr\b0 : si / no.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b [indicizzazione] processi\b0 : quanti allegati elaborare in parallelo (2 va bene; di pi\u249? su PC potenti).\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b [indicizzazione] timeout\b0 : secondi massimi per un allegato.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b [imap] escludi_cartelle\b0 : cartelle da non sincronizzare (per esempio \\Trash,\\Junk o nomi di cartella).\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b [strumenti]\b0 : percorsi dei programmi aggiuntivi (capitolo 5); vuoto = ricerca automatica.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b [microsoft] client_id\b0 : per gli account Microsoft 365 / Outlook.com (capitolo 7).\par
+\pard\keepn\sb300\sa120\b\fs28\cf1 5. Programmi aggiuntivi da scaricare\b0\fs22\cf0\par
+\pard\sa120 Senza programmi aggiuntivi l'archivio funziona gi\u224?: importazione, sincronizzazione, ricerca nelle email e negli allegati di testo, HTML, RTF, Word/Excel/PowerPoint sia moderni (docx, xlsx, pptx) sia vecchi (doc, xls, ppt), OpenDocument, SVG, DXF, ZIP ed email allegate. Per gli altri formati servono questi programmi gratuiti:\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Poppler (PDF)\b0 : https://github.com/oschwartz10612/poppler-windows/releases \u8211? scarica Release-<versione>.zip ed estrailo in C:\\MailArchiver\\strumenti\\poppler. Serve per il testo dei PDF e per l'OCR dei PDF scansionati.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Tesseract (OCR)\b0 : https://github.com/UB-Mannheim/tesseract/wiki \u8211? scarica tesseract-ocr-w64-setup-<versione>.exe e installalo; durante l'installazione, in \u171?Additional language data\u187?, seleziona Italian e le altre lingue che ti servono. In alternativa copia la cartella installata in strumenti\\tesseract. Altre lingue: file .traineddata da https://github.com/tesseract-ocr/tessdata_fast, da mettere nella cartella tessdata di Tesseract.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Ghostscript (EPS/PS)\b0 : https://ghostscript.com/releases/gsdnld.html \u8211? versione AGPL per Windows 64 bit; installala normalmente.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b PST su Linux\b0 : Il pacchetto RPM contiene gi\u224? readpst. Lascia vuota la voce readpst nel file INI per usarlo. Il pacchetto DEB installa pst-utils.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b readpst (PST su Windows)\b0 : non ha un sito Windows ufficiale: si trova come pacchetto \u171?readpst\u187? in Cygwin (https://cygwin.com). Copia readpst.exe con le sue DLL in strumenti\\readpst. In alternativa apri il PST con Outlook, trascina le email in una cartella del disco (diventano file .msg) e importa quella cartella.\par
+\pard\sa120 Il programma trova da solo i programmi nella cartella strumenti (anche in sottocartelle) e nelle installazioni standard in C:\\Program Files. Se li hai messi altrove, scrivi il percorso completo nella sezione [strumenti] dell'ini, per esempio:\par
+\pard\li720\sa0\f1\fs19 tesseract = C:\\Program Files\\Tesseract-OCR\\tesseract.exe\f0\fs22\par
+\pard\li720\sa0\f1\fs19 pdftotext = D:\\Programmi\\poppler\\Library\\bin\\pdftotext.exe\f0\fs22\par
+\pard\sa120 Dopo aver aggiunto un programma riavvia MailArchiver: nella finestra nera, all'avvio, \u232? elencato cosa \u232? stato trovato. Gli allegati elaborati prima (rimasti senza testo) si rielaborano da \u171?Esporta / Manutenzione \u8594? Reindicizza\u187?.\par
+\pard\sa120 Disposizione consigliata:\par
+\pard\li720\sa0\f1\fs19 C:\\MailArchiver\\MailArchiver.exe\f0\fs22\par
+\pard\li720\sa0\f1\fs19 C:\\MailArchiver\\strumenti\\poppler\\Library\\bin\\pdftotext.exe\f0\fs22\par
+\pard\li720\sa0\f1\fs19 C:\\MailArchiver\\strumenti\\tesseract\\tesseract.exe   (oppure installato in Program Files)\f0\fs22\par
+\pard\li720\sa0\f1\fs19 C:\\MailArchiver\\strumenti\\readpst\\readpst.exe\f0\fs22\par
+\pard\keepn\sb300\sa120\b\fs28\cf1 6. Importare file di posta\b0\fs22\cf0\par
+\pard\fi-360\li720\sa80 1.\tab Copia i file (o intere cartelle) in C:\\MailArchiver\\importa, oppure configura le tue cartelle nella sezione [importazione] dell'ini.\par
+\pard\fi-360\li720\sa80 2.\tab Nella pagina \u171?Importa\u187? scegli la cartella, entra nelle sottocartelle e premi \u171?Importa\u187? accanto a un file, oppure \u171?Importa l'intera cartella corrente\u187?.\par
+\pard\fi-360\li720\sa80 3.\tab Facoltativo: indica la cartella di destinazione nell'archivio (per esempio Clienti/Rossi); le sottocartelle del file vengono create al suo interno.\par
+\pard\fi-360\li720\sa80 4.\tab L'avanzamento si segue nella pagina \u171?Attivit\u224?\u187?. Le email gi\u224? presenti vengono riconosciute e non duplicate.\par
+\pard\sa120 Formati: .eml .emlx .msg .mbox (anche Google Takeout, con le etichette Gmail come cartelle), .zip .tar .tgz, .pst/.ost (con readpst), cartelle intere.\par
+\pard\keepn\sb180\sa80\b Thunderbird (mbox e Maildir)\b0\par
+\pard\sa120 Il formato viene riconosciuto automaticamente per ogni casella. Se Inbox \u232? un file viene letto come mbox. Se \u232? una cartella Maildir vengono letti i singoli messaggi in cur e new, senza importare tmp n\u233? creare cartelle tecniche. Puoi scegliere anche Inbox.msf in entrambi i casi.\par
+\pard\sa120 In Attivit\u224? trovi il numero di indici senza posta locale e di messaggi saltati perch\u233? gi\u224? contrassegnati come eliminati.\par
+\pard\sa120 Chiudi Thunderbird e copia la cartella dell\u8217?account da Mail o ImapMail. Importa la cartella intera per conservare la gerarchia .sbd, oppure scegli Inbox o Inbox.msf per una sola casella. L\u8217?indice .msf richiede il file dei messaggi accanto. Per IMAP scarica prima le email per l\u8217?uso offline. I messaggi disponibili solo sul server non sono nella copia.\par
+\pard\keepn\sb300\sa120\b\fs28\cf1 7. Account IMAP (Gmail, Microsoft 365, altri)\b0\fs22\cf0\par
+\pard\sa120 Nella pagina \u171?Account IMAP\u187? aggiungi l'account e premi \u171?Prova\u187? per verificare la connessione, poi \u171?Sincronizza\u187?. Si possono scaricare tutte le email o solo un intervallo di date; le sincronizzazioni successive scaricano solo le email nuove.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Gmail\b0 : abilita la verifica in due passaggi e crea una \u171?password per le app\u187? su https://myaccount.google.com/apppasswords; usala come password. Le etichette Gmail diventano cartelle dell'archivio.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Microsoft 365 / Outlook.com\b0 : Nella pagina Account IMAP scegli Microsoft 365 e premi \u171?Autorizza Microsoft\u187?. Il profilo predefinito usa l\u8217?ID pubblico di Thunderbird e https://localhost. Il tenant predefinito \u232? organizations. Per gli account personali imposta tenant = common. Dopo l\u8217?accesso, anche se la pagina locale non si apre, copia l\u8217?indirizzo completo di ritorno nella finestra di Mail Archiver e premi Completa. Non condividere il codice. Per registrare un\u8217?app propria vedi README.md.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Altri provider\b0 : indica server, porta (993 con SSL/TLS) e password.\par
+\pard\sa120 Su Windows le credenziali sono protette da DPAPI e legate all\u8217?utente. Se sposti l'archivio su un altro PC o utente, reinserisci le password degli account.\par
+\pard\sa120 Dalla stessa pagina puoi eliminare dal server le email gi\u224? archiviate (prima una simulazione, poi la conferma). Il programma elimina solo le email che riesce a ricostruire identiche dall'archivio.\par
+\pard\keepn\sb180\sa80\b Server IMAP di deposito\b0\par
+\pard\sa120 Serve a portare nell'archivio email che hai nel client di posta (Thunderbird, Outlook), semplicemente trascinandole. Nella pagina \u171?Importa\u187? spunta \u171?Attiva il server IMAP di deposito\u187?: sotto compaiono i dati da usare. Nel client di posta aggiungi un nuovo account IMAP con server 127.0.0.1, porta 1143, nessuna crittografia (password normale), utente e password indicati nella pagina; per l'invio indica un server qualsiasi, non viene usato.\par
+\pard\sa120 Le cartelle di questo account appaiono sempre vuote. Copia o sposta le email in INBOX o in cartelle che crei: vengono archiviate identiche nella cartella \u171?IMAP/<nome cartella>\u187? e il client riceve la conferma solo dopo il salvataggio, quindi anche uno \u171?sposta\u187? non perde messaggi.\par
+\pard\sa120 Le impostazioni sono nella sezione [imap_deposito] di MailArchiver.ini (porta, indirizzo, utente, password). La connessione non \u232? cifrata: lascia indirizzo = 127.0.0.1 se non ti serve depositare da altri PC. Spegni il server quando non lo usi.\par
+\pard\keepn\sb300\sa120\b\fs28\cf1 8. Cercare\b0\fs22\cf0\par
+\pard\sa120 Accanto all\u8217?icona del tema scegli IT o EN per forzare la lingua. Auto segue la lingua del browser. Italiano se la prima lingua \u232? italiano, inglese negli altri casi. Ricarica dopo una modifica.\par
+\pard\sa120 Choose IT or EN next to the theme icon. Auto follows your preferred browser language. Italian is used for Italian locales and English for all others. Reload after changing your preference.\par
+\pard\sa120 Dall\u8217?icona circolare del tema puoi scegliere Automatico (segue il sistema), Chiaro o Scuro. Il browser ricorda la scelta per questo indirizzo.\par
+\pard\sa120 Nei campi Cerca ovunque e Testo clicca su \u9432? per gli esempi. Testo cerca solo nel corpo.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b scontrino & pagamento\b0 : servono entrambe le parole, anche in campi diversi in Cerca ovunque.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b scontrino | pagamento\b0 : basta una delle due.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b (scappato & (cavallo | cane))\b0 : scappato insieme ad almeno uno dei due animali. Senza parentesi & precede |.\par
+\pard\sa120 Attiva Regex per usare espressioni regolari RE2 nel singolo campo. Ad esempio scontrino [0-9]+ trova Scontrino 123. In questa modalit\u224? & \u232? letterale. Le maiuscole sono ignorate, gli accenti contano. Su archivi grandi limita prima le date. I filtri salvano entrambe le opzioni.\par
+\pard\sa120 Nella casella di ricerca scrivi parole qualsiasi: vengono cercate in oggetto, mittente, destinatari, testo e allegati. Le maiuscole e gli accenti non contano.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b "frase esatta"\b0 : tra virgolette.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b -parola\b0 : esclude le email che la contengono.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b parola1 or parola2\b0 : almeno una delle due.\par
+\pard\sa120 La ricerca avanzata permette condizioni per campo (Da, A, CC, Oggetto, Testo, Allegati, Cartella) collegate con E / O, anche \u171?non contiene\u187?, pi\u249? intervallo di date e \u171?solo con allegati\u187?. Da una ricerca avanzata puoi creare un filtro.\par
+\pard\keepn\sb300\sa120\b\fs28\cf1 9. Cartelle, filtri, cestino\b0\fs22\cf0\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Cartelle\b0 : crea, rinomina e sposta le cartelle virtuali (anche trascinandole); assegna le email selezionate a una cartella.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Filtri\b0 : Quando una sincronizzazione IMAP o un\u8217?importazione di file o cartelle aggiunge email e almeno un filtro attivo ha azioni, l\u8217?attivit\u224? resta in attesa anche dopo un riavvio. In Attivit\u224? scegli Applica filtri per usare le regole attive al momento della conferma solo sulle nuove email di quella attivit\u224?, escludendo i duplicati. Vale il primo filtro corrispondente in ordine di priorit\u224?, anche senza azioni. Le ricerche sul contenuto attendono l\u8217?indicizzazione. Ogni azione di esportazione produce un file per filtro e attivit\u224?, disponibile in Esporta / Manutenzione. La stessa attivit\u224? passa a completata alla fine delle azioni. Concludi senza filtri conserva le email senza eseguire azioni. Il deposito IMAP resta automatico. Applica adesso nella pagina Filtri cerca invece in tutto l\u8217?archivio.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Cestino locale\b0 : \u171?Elimina \u8594? solo dati\u187? toglie corpo e allegati ma tiene i dati per riconoscere l'email e non riscaricarla; \u171?completa\u187? la cancella del tutto.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Compatta database\b0 : (Esporta / Manutenzione) restituisce a Windows lo spazio liberato dopo molte eliminazioni.\par
+\pard\keepn\sb300\sa120\b\fs28\cf1 10. Esportare e fare il backup\b0\fs22\cf0\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Selezione\b0 : Per le email selezionate, tutti i risultati e le azioni dei filtri puoi scegliere un unico .mbox, un .mbox.gz compresso, EML divisi per cartella in uno ZIP o un mbox per cartella in uno ZIP. SQLite \u232? disponibile solo per l\u8217?intero archivio.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Intero archivio\b0 : \u171?Esporta l'intero archivio\u187? usa SQLite come formato predefinito e crea in esportazioni un file mailarchive-<data>.sqlite: una copia completa e coerente fatta anche mentre il programma \u232? in uso.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Altri formati\b0 : Scegli EML divisi in cartelle o un mbox per cartella per scaricare uno ZIP con la gerarchia originale. Ogni messaggio compare in tutte le cartelle assegnate. Il mbox unico, anche compresso con gzip, contiene ogni messaggio una volta sola. Questi quattro formati escludono il cestino locale privo di contenuto, gli indici dei testi e i risultati OCR di immagini e PDF. Alla reimportazione servir\u224? ripetere l\u8217?indicizzazione. Per il backup completo scegli SQLite.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Credenziali\b0 : Per impostazione predefinita il backup SQLite esclude password e token OAuth. Dopo il ripristino dovrai reinserire le password e autorizzare nuovamente gli account OAuth. Per salvare anche le credenziali cifrate seleziona Includi credenziali degli account prima di ciascuna esportazione. Su Windows sono legate al profilo utente. Su Linux e macOS conserva separatamente dati/credentials.key. Email, allegati e impostazioni degli account restano leggibili. Senza credenziali serve temporaneamente spazio nella cartella dati per una copia del database.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Backup\b0 : salva regolarmente la cartella dati (a programma chiuso) oppure le copie .sqlite create con l'esportazione.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Ripristino\b0 : chiudi il programma, rinomina il file esportato in archivio.sqlite e mettilo al posto di dati\\archivio.sqlite (cancella anche archivio.sqlite-wal e archivio.sqlite-shm se ci sono), poi riavvia.\par
+\pard\keepn\sb300\sa120\b\fs28\cf1 11. Problemi frequenti\b0\fs22\cf0\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Il browser dice che la pagina non \u232? raggiungibile\b0 : controlla che la finestra nera sia aperta; se la porta 8765 \u232? occupata cambia \u171?porta\u187? nell'ini.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b I PDF non vengono trovati per contenuto\b0 : manca Poppler: vedi capitolo 5 e poi Reindicizza.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Le immagini/scansioni non vengono lette\b0 : manca Tesseract o la lingua (.traineddata); controlla anche \u171?ocr = si\u187?.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Errori di indicizzazione\b0 : la pagina Esporta / Manutenzione mostra gli allegati non leggibili con il motivo (protetti da password, danneggiati, programma mancante). \u171?Riprova quelli in errore\u187? li rielabora.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Gmail o Microsoft rifiutano l'accesso\b0 : per Gmail usa una password per le app; per Microsoft serve l'autorizzazione OAuth del capitolo 7.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b Dettagli\b0 : il registro completo \u232? in dati\\mailarchiver.log; il dettaglio di ogni attivit\u224? si apre dalla pagina \u171?Attivit\u224?\u187?.\par
+}

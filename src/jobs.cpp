@@ -17,6 +17,13 @@ static int64_t now_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// Call inside the same transaction as the new message. Keep the existing
+// sync_members table and sync_filters key to resume jobs from version 1.2.4.
+void Ctx::reserve_for_filters(int64_t email_id) {
+    db::run("UPDATE emails SET filters_applied=1 WHERE id=?",email_id);
+    db::run("INSERT INTO sync_members(job_id,email_id) VALUES(?,?)",id,email_id);
+}
+
 void Ctx::log(const std::string& line) {
     time_t t = time(nullptr);
     struct tm lt;
@@ -96,7 +103,7 @@ static void loop() {
             Ctx ctx(id, params.is_discarded() ? json::object() : params);
             auto [result, msg] = it->second(ctx);
             ctx.flush(true);
-            if (type=="imap_sync") {
+            if (type=="imap_sync" || type=="import_path") {
                 db::Tx tx;
                 if (!params.contains("sync_filters") &&
                     db::scalar("SELECT EXISTS(SELECT 1 FROM sync_members WHERE job_id=?)",id) &&

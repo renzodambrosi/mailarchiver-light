@@ -152,6 +152,7 @@
   <p class="hint">Puoi importare intere cartelle, sottocartelle comprese, oppure file <b>.eml .emlx .msg .mbox</b>
     (anche Google Takeout, con le etichette come cartelle), <b>.pst .ost</b> (richiedono readpst) e archivi <b>.zip .tar.gz .tgz</b>.</p>
   <p class="hint">Thunderbird: riconoscimento automatico mbox e Maildir. Importa la cartella dell’account per mantenere la gerarchia .sbd oppure scegli la singola casella o il suo indice .msf. Servono i messaggi locali. In Maildir vengono lette cur e new, esclusa tmp.</p>
+  <p class="hint">Se ci sono email nuove e filtri con azioni attive, al termine vai in Attività e scegli Applica filtri oppure Concludi senza filtri. I duplicati sono esclusi.</p>
   <div class="import-roots" id="import-roots"></div>
   <div id="browser" class="browser hidden">
     <div class="crumbs" id="crumbs"></div>
@@ -219,7 +220,7 @@
 <!-- ============ ATTIVITÀ ============ -->
 <section id="tab-filters" class="tab">
   <h2>Filtri</h2>
-  <p class="card">Dopo una sincronizzazione IMAP con nuove email e azioni attive, scegli Applica filtri in Attività. Ogni azione di esportazione produce un file per filtro e sincronizzazione. Le importazioni da file e il deposito IMAP restano automatici.</p>
+  <p class="card">Dopo una sincronizzazione IMAP o un’importazione da file e cartelle con nuove email e azioni attive, scegli Applica filtri in Attività. Ogni azione di esportazione produce un file per filtro e attività. Il deposito IMAP resta automatico.</p>
   <p class="hint">Le email nuove (sincronizzazioni, importazioni, server IMAP di deposito) vengono confrontate con i filtri
     attivi dal primo all'ultimo: il <b>primo</b> che corrisponde esegue la sua azione e i successivi non vengono considerati.
     Usa ↑ ↓ per cambiare la priorità. Ogni filtro ha una coda di azioni eseguite in ordine; se un'azione non riesce le

@@ -291,6 +291,57 @@ with tempfile.TemporaryDirectory() as tmp:
             proc=subprocess.Popen(cmd,cwd=root)
             wait(lambda:api("config"))
         test_batch(api,wait,restart, 55 if exe.endswith(".exe") else 2005)
+        # Two independent imports, including more than one commit and one
+        # automatic filter batch. Only the chosen job may change the archive.
+        fid=api("filters",dict(name="Imported",criteria=dict(q="ImportBatchMarker")))["id"]
+        for kind,params in [("export",dict(format="eml-folders")),
+                            ("assign",dict(folder="ImportedBatch",exclusive=True))]:
+            api(f"filters/{fid}/actions",dict(type=kind,params=params))
+        def import_batch(path,expected):
+            jid=api("import/path",dict(root="i",path=path))["job_id"]
+            wait(lambda:api(f"jobs/{jid}")["status"] in ("done","waiting","error"))
+            job=api(f"jobs/{jid}")
+            assert job["status"]==expected,job
+            return jid,job["result"]
+        def message(i):
+            return (f"From: t@example.org\r\nMessage-ID: <file-{i}@example.org>\r\n"
+                    f"Subject: ImportBatchMarker {i}\r\n\r\nBody {i}\r\n").encode()
+        before=len(api("exports"))
+        single=folder/"single.eml"
+        single.write_bytes(message(0))
+        skip,r=import_batch("single.eml","waiting")
+        assert r["new"]==1
+        sub=folder/"Many"/"Nested"
+        sub.mkdir(parents=True)
+        n=205 if exe.endswith(".exe") else 2005
+        with (sub/"batch.mbox").open("wb") as stream:
+            for i in range(n):
+                stream.write(b"From t@example.org Fri Dec 11 12:00:00 2026\n"+message(i)+b"\n")
+        (sub.parent/"extra.eml").write_bytes(message(n))
+        apply,r=import_batch("Many","waiting")
+        assert r["new"]==n and r["duplicates"]==1 and not r["errors"],r
+        restart()
+        assert len(api("exports"))==before and not api("search",dict(vfolder="ImportedBatch"))["total"]
+        assert api(f"jobs/{skip}")["status"]==api(f"jobs/{apply}")["status"]=="waiting"
+        # A confirmed batch must not try to import from disk again.
+        sub.parent.rename(folder/"Moved")
+        api(f"jobs/{apply}/filters",dict(action="apply"))
+        wait(lambda:api(f"jobs/{apply}")["status"] in ("done","error"))
+        job=api(f"jobs/{apply}")
+        assert job["status"]=="done" and job["result"]["duplicates"]==1,job
+        assert api(f"jobs/{skip}")["status"]=="waiting"
+        assert api("search",dict(vfolder="ImportedBatch"))["total"]==n
+        exported=job["result"]["filters"][0]["steps"][0]["result"]["file"]
+        with zipfile.ZipFile(io.BytesIO(api("exports/"+exported,raw=True))) as z:
+            assert len(z.namelist())==n and not z.testzip()
+            assert all(b"<file-0@" not in z.read(fn) for fn in z.namelist())
+        api(f"jobs/{skip}/filters",dict(action="skip"))
+        assert api(f"jobs/{skip}")["status"]=="done"
+        _,r=import_batch("single.eml","done")
+        assert r["duplicates"]==1 and r["new"]==0
+        assert len(api("exports"))==before+1
+        assert not any(j["type"]=="filter_run" for j in api("jobs"))
+        print("File and folder filter batches OK",n)
         print("OK",version,sys.argv[1])
     finally:
         proc.terminate()

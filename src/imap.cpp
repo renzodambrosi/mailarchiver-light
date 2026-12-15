@@ -730,12 +730,7 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                     try {
                         db::exec("SAVEPOINT msg");
                         auto r = store::store_message(it.body, locs, it.internal_date, seen, flagged);
-                        // Reserve new arrivals before committing, so the automatic
-                        // importer loop can never claim part of this synchronization.
-                        if (r.is_new) {
-                            db::run("UPDATE emails SET filters_applied=1 WHERE id=?",r.id);
-                            db::run("INSERT INTO sync_members(job_id,email_id) VALUES(?,?)",ctx.id,r.id);
-                        }
+                        if (r.is_new) ctx.reserve_for_filters(r.id);
                         db::exec("RELEASE msg");
                         (r.is_new ? n_new : n_dup)++;
                     } catch (const std::exception& e) {

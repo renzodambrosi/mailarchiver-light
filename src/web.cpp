@@ -953,7 +953,7 @@ void setup(httplib::Server& svr) {
     svr.Post(R"(/api/jobs/(\d+)/filters)", wrap([](const httplib::Request& req, httplib::Response& res) {
         auto action=jstr(body(req),"action");
         if (action!="apply" && action!="skip") throw HttpError(400,"azione non valida");
-        if (!filters::confirm_sync(id_param(req),action=="apply"))
+        if (!filters::confirm_batch(id_param(req),action=="apply"))
             throw HttpError(409,"attività non in attesa");
         send_json(res,{{"ok",true}});
     }));

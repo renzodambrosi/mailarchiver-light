@@ -81,6 +81,7 @@ struct Importer {
         try {
             db::exec("SAVEPOINT msg");
             auto r = store::store_message(raw, locs, {}, seen, flagged);
+            if (r.is_new && ctx) ctx->reserve_for_filters(r.id);
             db::exec("RELEASE msg");
             (r.is_new ? n_new : n_dup)++;
         } catch (const std::exception& e) {

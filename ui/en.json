@@ -1,6 +1,7 @@
 {
   "Archivio": "Archive",
   "Importa": "Import",
+  "Se ci sono email nuove e filtri con azioni attive, al termine vai in Attività e scegli Applica filtri oppure Concludi senza filtri. I duplicati sono esclusi.": "If there are new messages and enabled filters with actions, open Jobs after the import and choose Apply filters or Finish without filters. Duplicates are excluded.",
   "Account IMAP": "IMAP accounts",
   "Filtri": "Filters",
   "Attività": "Jobs",
@@ -270,7 +271,7 @@
   "Questa esportazione conserva i messaggi e gli allegati, ma perde gli indici dei testi e i risultati OCR delle immagini e dei PDF. Alla reimportazione servirà ripetere l’indicizzazione. Per conservare gli indici scegli SQLite. L’archivio originale resta invariato.": "This export keeps messages and attachments but loses text indexes and OCR results for images and PDFs. Reimporting requires indexing again. Choose SQLite to preserve indexes. The original archive stays unchanged.",
   "Negli ZIP ogni messaggio compare in tutte le cartelle assegnate. Nel file unico compare una volta sola. Sono escluse le email del cestino locale prive di contenuto.": "ZIP files include each message in all its assigned folders. Single files include each message once. Messages without content in the local trash are excluded.",
   "Questi formati non includono gli indici dei testi e i risultati OCR. Gli ZIP conservano tutte le cartelle assegnate. Il mbox unico include ogni email una sola volta.": "These formats omit text indexes and OCR results. ZIP files preserve all assigned folders. Single mbox files include each message once.",
-  "Dopo una sincronizzazione IMAP con nuove email e azioni attive, scegli Applica filtri in Attività. Ogni azione di esportazione produce un file per filtro e sincronizzazione. Le importazioni da file e il deposito IMAP restano automatici.": "After an IMAP sync with new messages and active actions, choose Apply filters in Jobs. Each export action produces one file per filter and sync. File imports and IMAP deposits still run automatically.",
+  "Dopo una sincronizzazione IMAP o un’importazione da file e cartelle con nuove email e azioni attive, scegli Applica filtri in Attività. Ogni azione di esportazione produce un file per filtro e attività. Il deposito IMAP resta automatico.": "After an IMAP sync or file or folder import with new messages and active actions, choose Apply filters in Jobs. Each export action produces one file per filter and job. IMAP deposits still run automatically.",
   "Includi credenziali degli account": "Include account credentials",
   "Attenzione! Le password e i token OAuth saranno esclusi. Dopo il ripristino dovrai reinserire le password degli account e autorizzare di nuovo gli account OAuth.": "Warning! Passwords and OAuth tokens will be excluded. After restoring, you will need to re-enter account passwords and authorize OAuth accounts again.",
   "Le credenziali restano cifrate. Su Windows sono legate al profilo utente. Su Linux e macOS conserva separatamente dati/credentials.key. Il backup non include la chiave e non cifra email e allegati.": "Credentials stay encrypted. On Windows they are tied to the user profile. On Linux and macOS keep dati/credentials.key separately. The backup excludes the key and does not encrypt messages or attachments."

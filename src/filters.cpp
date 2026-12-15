@@ -266,9 +266,9 @@ std::pair<json, std::string> filter_run_job(jobs::Ctx& ctx) {
 
 // Only the waiting -> queued/indexing transition may authorize actions.
 // Freeze the rules here so a later edit cannot change an approved batch.
-bool confirm_sync(int64_t job, bool apply) {
+bool confirm_batch(int64_t job, bool apply) {
     db::Tx tx;
-    auto row=db::row("SELECT params FROM jobs WHERE id=? AND type='imap_sync' AND status='waiting'",job);
+    auto row=db::row("SELECT params FROM jobs WHERE id=? AND type IN ('imap_sync','import_path') AND status='waiting'",job);
     if (row.is_null()) return false;
     if (!apply) {
         db::run("DELETE FROM sync_members WHERE job_id=?",job);
@@ -289,7 +289,7 @@ bool confirm_sync(int64_t job, bool apply) {
     return true;
 }
 
-std::pair<json,std::string> run_sync_filters(jobs::Ctx& ctx) {
+std::pair<json,std::string> run_batch_filters(jobs::Ctx& ctx) {
     auto rules=ctx.params.at("sync_filters");
     json result=db::row("SELECT result FROM jobs WHERE id=?",ctx.id)["result"];
     result["filters"]=json::array();
