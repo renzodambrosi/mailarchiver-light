@@ -18,7 +18,7 @@ SQLite è integrato. Il programma si chiama MailArchiver.exe su Windows e MailAr
 Se fai di nuovo doppio clic con il programma già aperto, si apre solo il browser. Per avviarlo automaticamente all'accensione, metti un collegamento a MailArchiver.exe nella cartella Esecuzione automatica (tasti Windows+R, scrivi shell:startup).
 =3. Le cartelle del programma
 *MailArchiver.exe@il programma.
-*MailArchiver.ini@la configurazione (si modifica con il Blocco note; dopo una modifica riavvia il programma).
+*MailArchiver.ini@Apri Importa per leggere e copiare il percorso completo del file di configurazione (si modifica con il Blocco note; dopo una modifica riavvia il programma).
 *dati@l'archivio: archivio.sqlite (database con email, allegati e indici) e mailarchiver.log (registro). È la cartella da salvare nei backup.
 *esportazioni@i file creati con «Esporta».
 *temp@spazio di lavoro temporaneo per conversioni e OCR.

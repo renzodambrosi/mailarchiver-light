@@ -757,11 +757,13 @@ async function waitJob(id, onTick) {
 // ---------------------------------------------------------------- import
 const browse = { root: null, path: "" };
 async function loadImport() {
+  const c = await api("/api/config");
+  $("#import-ini-path").textContent = c.ini_path;
+  $("#import-windows-defaults").hidden = !c.windows;
   const roots = await api("/api/import/roots");
   $("#import-roots").innerHTML = roots.length ? roots.map((r) => `<button data-root="${r.id}">📁 ${esc(r.label)}</button>`).join("")
     : '<div class="card">Nessuna cartella di import disponibile. Indica le cartelle in <code>MailArchiver.ini</code> (sezione <code>[importazione]</code>) e riavvia il programma.</div>';
   $$("#import-roots [data-root]").forEach((b) => b.addEventListener("click", () => { browse.root = b.dataset.root; browse.label = b.textContent; browse.path = ""; loadBrowse(); }));
-  const c = await api("/api/config");
   $("#imap-enabled").checked = c.imap_enabled;
   $("#imap-state").textContent = c.imap_running ? "· in ascolto" : c.imap_enabled ? "· in avvio…" : "· spento";
   const host = c.imap_bind === "0.0.0.0" ? location.hostname : c.imap_bind;

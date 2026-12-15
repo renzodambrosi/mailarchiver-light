@@ -218,3 +218,5 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .fa-list { margin: 0 0 6px; padding-left: 20px; }
 .fa-list li { margin: 2px 0; }
 .fa-rm { padding: 0 6px; margin-left: 4px; font-size: 11px; line-height: 18px; }
+
+#import-ini-path { overflow-wrap: anywhere; user-select: all; }

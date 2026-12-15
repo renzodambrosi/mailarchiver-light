@@ -104,9 +104,12 @@
 <!-- ============ IMPORT ============ -->
 <section id="tab-import" class="tab">
   <h2>Importa da cartella</h2>
-  <p class="hint">Le cartelle disponibili si configurano nel file <code>MailArchiver.ini</code> (sezione <code>[importazione]</code>);
-    se non ne indichi nessuna trovi la cartella <code>importa</code> accanto al programma, la tua cartella utente e i dischi. Formati: <b>.eml .emlx .msg .mbox</b> (anche Google Takeout, con le etichette come cartelle),
-    <b>.pst .ost</b>, archivi <b>.zip .tar.gz .tgz</b> (per .pst/.ost serve readpst, vedi manuale), intere cartelle in modo ricorsivo.</p>
+  <p><strong>File di configurazione in uso</strong><br>
+    <code id="import-ini-path" dir="ltr">Caricamento…</code></p>
+  <p class="hint">Per scegliere le cartelle, modifica la sezione <code>[importazione]</code> del file e riavvia il programma.
+    Se non indichi cartelle, trovi <code>importa</code> accanto al file INI<span id="import-windows-defaults" hidden>, la cartella utente e i dischi</span>.</p>
+  <p class="hint">Puoi importare intere cartelle, sottocartelle comprese, oppure file <b>.eml .emlx .msg .mbox</b>
+    (anche Google Takeout, con le etichette come cartelle), <b>.pst .ost</b> (richiedono readpst) e archivi <b>.zip .tar.gz .tgz</b>.</p>
   <div class="import-roots" id="import-roots"></div>
   <div id="browser" class="browser hidden">
     <div class="crumbs" id="crumbs"></div>
