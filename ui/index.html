@@ -148,7 +148,12 @@
     <label>Utente <input name="username" required></label>
     <label>Autenticazione
       <select name="auth_type"><option value="password">Password / password per le app</option><option value="oauth2_ms">OAuth2 Microsoft</option></select></label>
-    <label>Password <input name="password" type="password" autocomplete="new-password" placeholder="vuota = invariata"></label>
+    <div>
+      <label>Password <input name="password" type="password" autocomplete="new-password" placeholder="vuota = invariata" aria-describedby="gmail-password-hint"></label>
+      <div id="gmail-password-hint" class="hint hidden">Per ottenere la password, vai su
+        <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">Password per le app di Google</a>,
+        genera una password e incollala qui.</div>
+    </div>
     <label>Cartelle escluse <input name="folders_exclude" placeholder="es. Spam, \Junk (oltre a IMAP_EXCLUDE_FOLDERS)"></label>
     <label class="chk"><input type="checkbox" name="enabled" checked> sincronizzazione automatica</label>
     <div class="form-actions"><button class="primary" type="submit">Salva</button> <button type="button" id="acc-new">Nuovo</button></div>
