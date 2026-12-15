@@ -21,8 +21,18 @@ code { background: var(--accent-weak); padding: 1px 4px; border-radius: 4px; }
 
 .topbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
 .brand { font-weight: 700; font-size: 16px; }
-.theme-picker { display:flex; align-items:center; gap:6px; font-size:13px; font-weight:600; }
-.theme-picker select { cursor:pointer; font-weight:400; background:var(--bg); }
+.preferences { display:flex; align-items:center; gap:6px; flex:none; }
+.preferences select { cursor:pointer; font-size:13px; font-weight:500; height:34px; }
+.theme-picker { position:relative; display:grid; place-items:center; width:36px; height:34px;
+  border-radius:7px; border:1px solid var(--line); cursor:pointer; }
+.theme-picker:hover, .preferences select:hover { border-color:var(--accent); }
+.theme-picker:focus-within { outline:2px solid var(--accent); outline-offset:2px; }
+.theme-picker svg { width:21px; height:21px; pointer-events:none; }
+.theme-picker select { position:absolute; inset:0; width:100%; opacity:0; }
+.theme-picker [data-icon] { display:none; }
+.theme-picker[data-choice="auto"] [data-icon="auto"],
+.theme-picker[data-choice="light"] [data-icon="light"],
+.theme-picker[data-choice="dark"] [data-icon="dark"] { display:block; }
 .topbar nav { display: flex; flex-wrap:wrap; gap: 4px; }
 .topbar nav button { border: none; background: none; }
 .topbar nav button.active { background: var(--accent-weak); color: var(--accent); }

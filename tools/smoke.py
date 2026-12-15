@@ -10,9 +10,9 @@ def free_port():
         sock.bind(("127.0.0.1",0))
         return sock.getsockname()[1]
 
-def api(path, body=None, raw=False):
+def api(path, body=None, raw=False, headers=None):
     data=None if body is None else json.dumps(body).encode()
-    with urlopen(Request(base+path,data,{"Content-Type":"application/json"}),timeout=5) as r:
+    with urlopen(Request(base+path,data,{"Content-Type":"application/json", **(headers or {})}),timeout=5) as r:
         return r.read() if raw else json.load(r)
 
 def wait(fn):
@@ -62,6 +62,23 @@ with tempfile.TemporaryDirectory() as tmp:
         assert r["total"]==1,r
         assert api(f"emails/{r['items'][0]['id']}/eml",raw=True)==raw
         api("filters",dict(name="Test",criteria=criteria))
+        from urllib.error import HTTPError
+        for headers,it in [({},False), ({"Accept-Language":"it-IT,en;q=0.8"},True),
+                           ({"Accept-Language":"it;q=0.3,de;q=0.8"},False),
+                           ({"Accept-Language":"it","Cookie":"ma_language=en"},False),
+                           ({"Cookie":"ma_language=it"},True)]:
+            f = api("filters",headers=headers)["filters"][0]
+            assert f["name"]=="Test" and f["criteria"]["q"]=="citta"
+            assert f["summary"] == ('ovunque "citta"' if it else 'everywhere "citta"'), f
+            msg = api(f"jobs/{job}",headers=headers)["message"]
+            assert msg.startswith("nuove " if it else "new "), msg
+            try:
+                api("search",dict(q="a &"),headers=headers)
+                raise AssertionError("Invalid expression accepted")
+            except HTTPError as err:
+                detail = json.load(err)["detail"]
+                assert ("manca un termine" if it else "missing term") in detail, detail
+        print("Language negotiation OK")
         api("imap/enabled",dict(enabled=True))
         wait(lambda:api("config")["imap_running"])
         with imaplib.IMAP4("127.0.0.1",imap,timeout=10) as server:

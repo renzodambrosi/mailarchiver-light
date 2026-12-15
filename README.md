@@ -2,6 +2,11 @@
 
 Archivio di posta monoutente in C++17 con SQLite FTS5 integrato e interfaccia web locale.
 Deriva da Mail Archiver Win. La versione corrente si legge in [VERSION](VERSION) e nella barra dell’applicazione.
+
+**Language / Lingua** — Select **IT** or **EN** next to the theme icon to override the browser language. **Auto** uses Italian when the browser prefers Italian (including it-IT and it-CH), and English otherwise. Reload after changing the preferred language. The language does not affect archived mail, saved filter values or OCR settings.
+
+Accanto all’icona del tema scegli **IT** o **EN** per forzare la lingua. **Auto** segue la lingua preferita del browser. Se è italiano, anche regionale, usa l’italiano. Altrimenti usa l’inglese. Dopo una modifica ricarica la pagina. La lingua di indicizzazione e OCR resta indipendente.
+
 Per trovare il file di configurazione, apri **Importa**. La voce **File di configurazione in uso** mostra il percorso completo di `MailArchiver.ini`. Un clic seleziona il percorso per copiarlo.
 Quando manca il corpo testuale, il visualizzatore mostra direttamente le immagini BMP, PNG, JPEG, GIF, WebP e AVIF supportate dal browser. Funziona anche sui messaggi già archiviati.
 
@@ -10,21 +15,21 @@ Quando manca il corpo testuale, il visualizzatore mostra direttamente le immagin
 
 Dalla [pagina Release](https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light/releases)
 scarica il pacchetto x86_64 adatto e apri il terminale nella cartella del download.
-Nella barra dei menu scegli **Tema**. Automatico segue il sistema anche quando cambia, Chiaro e Scuro mantengono la scelta. La preferenza viene salvata in questo browser per questo indirizzo.
+Nella barra dei menu seleziona l’icona circolare del tema. Automatico segue il sistema anche quando cambia, Chiaro e Scuro mantengono la scelta. La preferenza viene salvata in questo browser per questo indirizzo.
 
-Esegui solo il comando per il tuo sistema. I nomi seguenti sono quelli della 1.1.2.
+Esegui solo il comando per il tuo sistema. I nomi seguenti sono quelli della 1.2.0.
 
 **Debian 12/13 e Ubuntu 22.04/24.04**
 
 ```bash
 sudo apt update
-sudo apt install ./mailarchiver-light_1.1.2-1_amd64.deb
+sudo apt install ./mailarchiver-light_1.2.0-1_amd64.deb
 ```
 
 **Fedora e Rocky Linux 9/10**
 
 ```bash
-sudo dnf install ./mailarchiver-light-1.1.2-1.x86_64.rpm
+sudo dnf install ./mailarchiver-light-1.2.0-1.x86_64.rpm
 ```
 
 Usa APT o DNF per risolvere le dipendenze dai repository abilitati. I pacchetti locali non sono firmati.
@@ -70,12 +75,12 @@ chiudi il programma e sostituisci solo il file eseguibile. Non avviare il progra
 lo storico se vuoi mantenere lo stesso archivio tra versioni. Per tornare a una versione precedente usa anche
 il backup corrispondente in una cartella separata.
 
-**Linux** — per esempio dalla radice del repository, con la release 1.1.2:
+**Linux** — per esempio dalla radice del repository, con la release 1.2.0:
 
 ```bash
-(cd dist/v1.1.2 && sha256sum -c SHA256SUMS)
+(cd dist/v1.2.0 && sha256sum -c SHA256SUMS)
 mkdir -p "$HOME/MailArchiver"
-install -m 755 dist/v1.1.2/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
+install -m 755 dist/v1.2.0/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
 cd "$HOME/MailArchiver"
 ./MailArchiver
 ```
@@ -201,7 +206,7 @@ Il **manuale per l'utente** è [`Manuale MailArchiver.rtf`](Manuale%20MailArchiv
 
 ## 1. Windows • primo avvio
 
-1. Copia `dist\v1.1.2\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
+1. Copia `dist\v1.2.0\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
 2. Avvialo con un doppio clic. Al primo avvio crea `MailArchiver.ini` e le cartelle `dati`, `esportazioni`,
    `temp`, `importa`, poi apre il browser su http://127.0.0.1:8765.
 3. La finestra nera è il programma: **chiudila per uscire**. Contiene anche il registro (copiato in `dati\mailarchiver.log`).

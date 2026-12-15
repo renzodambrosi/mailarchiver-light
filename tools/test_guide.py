@@ -34,7 +34,8 @@ def check_guide(driver, url):
         find('#adv-toggle').click()
         for field in ('.searchbar', '.text-query'):
             find(field + ' .query-info').click()
-            assert 'scontrino & pagamento' in find('#query-guide').text
+            example = 'scontrino & pagamento' if driver.find_element(By.TAG_NAME, 'html').get_attribute('lang') == 'it' else 'receipt & payment'
+            assert example in find('#query-guide').text
             for element in ('#query-guide', '#query-guide code', '#query-guide button'):
                 colors = driver.execute_script("""
                     const style = getComputedStyle(arguments[0]);
@@ -56,6 +57,7 @@ def check_picker(driver):
     def verify(choice, expected):
         WebDriverWait(driver, 4).until(lambda browser: browser.execute_script("""
             return document.querySelector('#theme').value === arguments[0] &&
+                [...document.querySelectorAll('[data-icon]')].filter(el => getComputedStyle(el).display !== 'none').map(el => el.dataset.icon).join() === arguments[0] &&
                 getComputedStyle(document.documentElement).colorScheme === arguments[1];
         """, choice, expected))
 
@@ -87,6 +89,42 @@ def check_picker(driver):
     print("Tema automatico, preferenza, ricarica e layout OK")
 
 
+def check_language(driver, url):
+    def language(expected, selection):
+        WebDriverWait(driver, 8).until(lambda browser: browser.execute_script("""
+            return document.documentElement.lang === arguments[0] &&
+              document.querySelector('#language')?.value === arguments[1] &&
+              document.querySelector('[data-field=text]') !== null;
+        """, expected, selection))
+        labels = [el.text for el in driver.find_elements(By.CSS_SELECTOR, "nav button")]
+        assert labels[0] == ('Archivio' if expected == 'it' else 'Archive'), labels
+        assert labels[2] == ('Account IMAP' if expected == 'it' else 'IMAP accounts')
+        assert driver.find_element(By.ID, 'theme').get_attribute('aria-label') == ('Tema' if expected == 'it' else 'Theme')
+
+    def switch(value):
+        Select(driver.find_element(By.ID, 'language')).select_by_value(value)
+
+    driver.execute_cdp_cmd('Network.enable', {})
+    for header, expected in [('fr-FR,it;q=0.8','en'), ('en-GB','en'), ('it-CH,en;q=0.8','it'), ('it','it')]:
+        driver.execute_cdp_cmd('Network.setExtraHTTPHeaders', {'headers': {'Accept-Language':header}})
+        driver.get(url)
+        language(expected, 'auto')
+    driver.find_element(By.CSS_SELECTOR, '[data-tab=filters]').click()
+    switch('en')
+    language('en','en')
+    assert driver.find_element(By.CSS_SELECTOR, '[data-tab=filters].active')
+    driver.refresh()
+    language('en','en')
+    switch('it')
+    language('it','it')
+    driver.execute_cdp_cmd('Network.setExtraHTTPHeaders', {'headers': {'Accept-Language':'fr'}})
+    driver.refresh()
+    language('it','it')
+    switch('auto')
+    language('en','auto')
+    print('Auto, IT, EN OK')
+
+
 with tempfile.TemporaryDirectory() as tmp:
     exe = shutil.copy2(sys.argv[1], tmp)
     with socket.socket() as sock:
@@ -106,6 +144,7 @@ with tempfile.TemporaryDirectory() as tmp:
             WebDriverWait(browser, 10).until(ready)
             check_guide(browser, f'http://127.0.0.1:{port}/')
             check_picker(browser)
+            check_language(browser, f'http://127.0.0.1:{port}/')
     finally:
         proc.terminate()
         proc.wait(timeout=10)

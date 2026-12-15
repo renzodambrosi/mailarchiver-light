@@ -7,7 +7,7 @@ namespace filters {
 json validate_actions(const json& actions);   // lancia std::runtime_error con un messaggio comprensibile
 bool is_terminal(const json& action);
 json clean_criteria(const json& c);
-json list();                                   // {filters:[...], pending}
+json list(bool en = false);                                   // {filters:[...], pending}
 std::pair<json, std::string> filter_run_job(jobs::Ctx& ctx);
 void start_loop();                             // thread che valuta le email nuove
 

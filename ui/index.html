@@ -30,13 +30,32 @@
     <button data-tab="jobs">Attività <span id="jobs-badge" class="badge hidden"></span></button>
     <button data-tab="export">Esporta / Manutenzione</button>
   </nav>
-  <label class="theme-picker">Tema
-    <select id="theme" title="Automatico segue il tema del sistema">
-      <option value="auto">Automatico</option>
-      <option value="light">Chiaro</option>
-      <option value="dark">Scuro</option>
+  <div class="preferences">
+    <label class="theme-picker">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6">
+        <circle cx="12" cy="12" r="10.5"/>
+        <path data-icon="auto" fill="currentColor" d="M12 1.5a10.5 10.5 0 0 0 0 21Z"/>
+        <g data-icon="light" stroke-linecap="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M12 5v1.5M12 17.5V19M5 12h1.5M17.5 12H19M7 7l1.1 1.1M15.9 15.9 17 17M7 17l1.1-1.1M15.9 8.1 17 7"/>
+        </g>
+        <g data-icon="dark" stroke="none">
+          <circle cx="12" cy="12" r="11" fill="currentColor"/>
+          <path fill="var(--panel)" d="M12 5a7 7 0 1 0 7 9A7 7 0 0 1 12 5Z"/>
+        </g>
+      </svg>
+      <select id="theme" aria-label="Tema" title="Automatico segue il tema del sistema">
+        <option value="auto">◐ Automatico</option>
+        <option value="light">☀ Chiaro</option>
+        <option value="dark">☾ Scuro</option>
+      </select>
+    </label>
+    <select id="language" aria-label="Lingua" title="Lingua · Auto segue la lingua del browser">
+      <option value="auto">Auto</option>
+      <option value="it">IT</option>
+      <option value="en">EN</option>
     </select>
-  </label>
+  </div>
   <div id="stats" class="stats" title="Clic per i dettagli dell'indicizzazione"></div>
 </header>
 

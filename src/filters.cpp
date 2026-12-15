@@ -48,44 +48,47 @@ json validate_action(const std::string& t, const json& p0) {
     throw std::runtime_error("azione non valida");
 }
 
-std::string action_detail(const json& a, const std::map<int64_t, std::string>& accnames) {
+std::string action_detail(const json& a, const std::map<int64_t, std::string>& accnames, bool en) {
     json p = a.value("params", json::object());
     std::string t = a.value("type", "");
-    if (t == "assign") return p.value("folder", "") + (p.value("exclusive", false) ? " (solo questa)" : "");
+    if (t == "assign") return p.value("folder", "") + (p.value("exclusive", false) ? (en ? " (only this folder)" : " (solo questa)") : "");
     if (t == "export") return p.value("format", "") == "mbox" ? "mbox" : "EML in .zip";
-    if (t == "adel") return p.value("mode", "") == "full" ? "completa" : "solo dati (cestino locale)";
+    if (t == "adel") return p.value("mode", "") == "full" ? (en ? "complete" : "completa") : (en ? "remove contents (local trash)" : "solo dati (cestino locale)");
     if (t == "del") {
         auto it = accnames.find(p.value("account_id", int64_t(0)));
         return (it == accnames.end() ? std::string("?") : it->second) + " · " +
-               (p.value("mode", "") == "permanent" ? "definitiva" : "cestino del server") +
-               (p.value("delete_local", false) ? " · anche dall'archivio locale" : "");
+               (p.value("mode", "") == "permanent" ? (en ? "permanent" : "definitiva") : (en ? "server trash" : "cestino del server")) +
+               (p.value("delete_local", false) ? (en ? " \u00b7 also from local archive" : " · anche dall'archivio locale") : "");
     }
     return "";
 }
 
-std::string describe(const json& c) {
-    static const std::map<std::string, std::string> names = {{"from", "Da"}, {"to", "A"}, {"cc", "CC"}, {"bcc", "CCN"},
+std::string describe(const json& c, bool en) {
+    static const std::map<std::string, std::string> english = {{"from","From"},{"to","To"},{"cc","CC"},{"bcc","BCC"},
+        {"subject","Subject"},{"text","Text"},{"attachments","Attachments"},{"folder","Folder"},{"any","Everywhere"}};
+    static const std::map<std::string, std::string> italian = {{"from", "Da"}, {"to", "A"}, {"cc", "CC"}, {"bcc", "CCN"},
         {"subject", "Oggetto"}, {"text", "Testo"}, {"attachments", "Allegati"}, {"folder", "Cartella"}, {"any", "Ovunque"}};
+    const auto& names = en ? english : italian;
     std::vector<std::string> parts;
-    if (!c.value("q", "").empty()) parts.push_back(std::string(c.contains("q_regex") && c["q_regex"] == true ? "Regex " : "") + "ovunque \"" + c.value("q", "") + "\"");
+    if (!c.value("q", "").empty()) parts.push_back(std::string(c.contains("q_regex") && c["q_regex"] == true ? "Regex " : "") + (en ? "everywhere \"" : "ovunque \"") + c.value("q", "") + "\"");
     if (c.contains("adv") && c["adv"].is_array()) {
         int i = 0;
         for (auto& a : c["adv"]) {
             std::string f = a.value("field", "");
             auto n = names.find(f);
-            std::string s = (n == names.end() ? f : n->second) + (a.value("not", false) ? " non contiene" : " contiene") + " \"" +
+            std::string s = (n == names.end() ? f : n->second) + (a.value("not", false) ? (en ? " does not contain" : " non contiene") : (en ? " contains" : " contiene")) + " \"" +
                             a.value("value", "") + "\"";
             if (a.contains("regex") && a["regex"] == true) s = "Regex " + s;
-            if (i++) s = (util::lower(a.value("op", "")) == "or" ? "O " : "E ") + s;
+            if (i++) s = (util::lower(a.value("op", "")) == "or" ? (en ? "OR " : "O ") : (en ? "AND " : "E ")) + s;
             parts.push_back(s);
         }
     }
     if (!c.value("date_from", "").empty() || !c.value("date_to", "").empty())
         parts.push_back("date " + (c.value("date_from", "").empty() ? std::string("…") : c.value("date_from", "")) + " → " +
                         (c.value("date_to", "").empty() ? std::string("…") : c.value("date_to", "")));
-    if (c.value("has_attachments", false)) parts.push_back("con allegati");
-    if (!c.value("vfolder", "").empty()) parts.push_back("cartella " + c.value("vfolder", ""));
-    return parts.empty() ? "tutte le email" : util::join(parts, " · ");
+    if (c.value("has_attachments", false)) parts.push_back((en ? "with attachments" : "con allegati"));
+    if (!c.value("vfolder", "").empty()) parts.push_back((en ? "folder " : "cartella ") + c.value("vfolder", ""));
+    return parts.empty() ? (en ? "all messages" : "tutte le email") : util::join(parts, " · ");
 }
 
 bool uses_content(const json& c) {
@@ -183,7 +186,7 @@ json clean_criteria(const json& c) {
     return out;
 }
 
-json list() {
+json list(bool en) {
     json rows = db::rows("SELECT * FROM filters ORDER BY position, id");
     std::map<int64_t, std::string> accnames;
     {
@@ -194,12 +197,15 @@ json list() {
         json acts = json::array();
         for (auto& a : f["actions"]) {
             json x = a;
-            auto l = LABELS.find(a.value("type", ""));
-            x["label"] = l == LABELS.end() ? a.value("type", "") : l->second;
-            x["detail"] = action_detail(a, accnames);
+            static const std::map<std::string,std::string> english = {{"assign","Assign to folder"},{"export","Export to file"},
+                {"adel","Delete from local archive"},{"del","Delete from IMAP server"}};
+            const auto& labels = en ? english : LABELS;
+            auto l = labels.find(a.value("type", ""));
+            x["label"] = l == labels.end() ? a.value("type", "") : l->second;
+            x["detail"] = action_detail(a, accnames, en);
             acts.push_back(x);
         }
-        f["summary"] = describe(f["criteria"]);
+        f["summary"] = describe(f["criteria"], en);
         f["can_add"] = !(acts.size() && is_terminal(acts.back()));
         f["actions"] = acts;
         f["enabled"] = f["enabled"].get<int64_t>() != 0;

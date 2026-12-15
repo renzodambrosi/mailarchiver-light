@@ -73,7 +73,9 @@ Serve a portare nell'archivio email che hai nel client di posta (Thunderbird, Ou
 Le cartelle di questo account appaiono sempre vuote. Copia o sposta le email in INBOX o in cartelle che crei: vengono archiviate identiche nella cartella «IMAP/<nome cartella>» e il client riceve la conferma solo dopo il salvataggio, quindi anche uno «sposta» non perde messaggi.
 Le impostazioni sono nella sezione [imap_deposito] di MailArchiver.ini (porta, indirizzo, utente, password). La connessione non è cifrata: lascia indirizzo = 127.0.0.1 se non ti serve depositare da altri PC. Spegni il server quando non lo usi.
 =8. Cercare
-Dal menu Tema puoi scegliere Automatico (segue il sistema), Chiaro o Scuro. Il browser ricorda la scelta per questo indirizzo.
+Accanto all’icona del tema scegli IT o EN per forzare la lingua. Auto segue la lingua del browser. Italiano se la prima lingua è italiano, inglese negli altri casi. Ricarica dopo una modifica.
+Choose IT or EN next to the theme icon. Auto follows your preferred browser language. Italian is used for Italian locales and English for all others. Reload after changing your preference.
+Dall’icona circolare del tema puoi scegliere Automatico (segue il sistema), Chiaro o Scuro. Il browser ricorda la scelta per questo indirizzo.
 Nei campi Cerca ovunque e Testo clicca su ⓘ per gli esempi. Testo cerca solo nel corpo.
 *scontrino & pagamento@servono entrambe le parole, anche in campi diversi in Cerca ovunque.
 *scontrino | pagamento@basta una delle due.

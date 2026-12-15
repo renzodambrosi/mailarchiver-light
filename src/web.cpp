@@ -71,20 +71,52 @@ std::string qparam(const httplib::Request& req, const char* k, const std::string
     return req.has_param(k) ? req.get_param_value(k) : def;
 }
 
+bool italian(const httplib::Request& req);
+
+// Translate interface diagnostics only. Never process MIME content, filter values,
+// folder labels, credentials or other application data as interface strings.
+std::string diagnostic(const httplib::Request& req, const std::string& msg) {
+    if (msg.empty() || italian(req)) return msg;
+    static const std::pair<std::string_view,std::string_view> phrases[] = {
+#include "en.inc"
+    };
+    std::string out;
+    for (size_t i=0; i<msg.size();) {
+        bool matched = false;
+        if (!i || !std::isalpha(static_cast<unsigned char>(msg[i-1])) || msg[i]==' ') {
+            for (const auto& pair : phrases) {
+                if (msg[i] != pair.first.front() || msg.compare(i,pair.first.size(),pair.first)) continue;
+                out += pair.second;
+                i += pair.first.size();
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) out += msg[i++];
+    }
+    return out;
+}
+
+void localize(const httplib::Request& req, json& row, const char* field) {
+    if (row.contains(field) && row[field].is_string())
+        row[field] = diagnostic(req,row[field].get_ref<const std::string&>());
+}
+
 using H = std::function<void(const httplib::Request&, httplib::Response&)>;
 
 H wrap(H h) {
     return [h](const httplib::Request& req, httplib::Response& res) {
         try {
+            res.set_header("Vary", "Accept-Language, Cookie");
             h(req, res);
         } catch (const HttpError& e) {
-            send_json(res, {{"detail", e.what()}}, e.status);
+            send_json(res, {{"detail", diagnostic(req,e.what())}}, e.status);
         } catch (const std::invalid_argument& e) {
-            send_json(res, {{"detail", e.what()}}, 400);
+            send_json(res, {{"detail", diagnostic(req,e.what())}}, 400);
         } catch (const std::exception& e) {
             std::string m = e.what();
             int st = m.find("cestino locale") != std::string::npos ? 410 : m.find("inesistente") != std::string::npos ? 404 : 500;
-            send_json(res, {{"detail", m}}, st);
+            send_json(res, {{"detail", diagnostic(req,m)}}, st);
         }
     };
 }
@@ -260,31 +292,59 @@ static std::string inline_url(int64_t id, const mime::Part& part) {
            (part.path.empty() ? "1" : part.path) + "?inline=1";
 }
 
-static void append_image_preview(std::string& out, int64_t id, const mime::Part& part) {
+static void append_image_preview(std::string& out, int64_t id, const mime::Part& part, bool it) {
     if (part.kind == mime::Part::Message) return; // escludi le email allegate
     if (part.kind != mime::Part::Leaf) {
-        for (const auto& child : part.children) append_image_preview(out, id, child);
+        for (const auto& child : part.children) append_image_preview(out, id, child, it);
         return;
     }
     const auto& type = part.content_type;
     if (type != "image/bmp" && type != "image/x-ms-bmp" && type != "image/jpeg" &&
         type != "image/png" && type != "image/gif" && type != "image/webp" &&
         type != "image/avif") return;
-    const auto name = util::html_escape(part.filename.empty() ? "Immagine" : part.filename);
+    const auto name = util::html_escape(part.filename.empty() ? (it ? "Immagine" : "Image") : part.filename);
     out += "<figure style='margin:0 auto 1em;text-align:center'>"
            "<img loading='lazy' style='max-width:100%;height:auto' src='" + inline_url(id, part) +
            "' alt=\"" + name + "\"><figcaption style='font:13px system-ui;color:#666'>" +
            name + "</figcaption></figure>";
 }
 
-void email_html(int64_t id, bool remote, httplib::Response& res) {
+// Use the browser's preferred language, never a global setting shared by clients.
+bool italian(const httplib::Request& req) {
+    for (const auto& cookie : util::split(req.get_header_value("Cookie"), ';')) {
+        auto pref = util::trim(cookie);
+        if (pref == "ma_language=it") return true;
+        if (pref == "ma_language=en") return false;
+    }
+    auto header = util::lower(req.get_header_value("Accept-Language"));
+    double best = 0;
+    bool it = false;
+    for (auto item : util::split(header, ',')) {
+        auto sep = item.find(';');
+        auto lang = util::trim(item.substr(0,sep));
+        double quality = 1;
+        if (sep != std::string::npos) {
+            auto param = util::trim(item.substr(sep+1));
+            if (param.rfind("q=",0) == 0) quality = std::atof(param.c_str()+2);
+        }
+        if (!lang.empty() && quality > best && quality <= 1) {
+            best = quality;
+            it = lang == "it" || lang.rfind("it-",0) == 0;
+        }
+    }
+    return it;
+}
+
+void email_html(int64_t id, bool remote, bool it, httplib::Response& res) {
     json e = db::row("SELECT purged_at, preview FROM emails WHERE id=?", id);
     if (e.is_null()) throw HttpError(404, "email inesistente");
     if (!e["purged_at"].is_null()) {
         res.set_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
         res.set_content("<meta charset=\"utf-8\"><div style=\"font-family:system-ui,sans-serif;color:#555;padding:16px\">"
-                        "<p><b>Email nel cestino locale.</b> Allegati e contenuto sono stati eliminati per liberare spazio; "
-                        "restano i dati per riconoscerla e per non riscaricarla dal server.</p><p style=\"color:#888\">Anteprima: " +
+                        + std::string(it ? "<p><b>Email nel cestino locale.</b> Allegati e contenuto sono stati eliminati per liberare spazio; "
+                        "restano i dati per riconoscerla e per non riscaricarla dal server.</p><p style=\"color:#888\">Anteprima: " :
+                        "<p><b>Message in local trash.</b> Attachments and body have been removed to free space. "
+                        "Identifying information was kept to prevent downloading it again.</p><p>Preview: ") +
                             util::html_escape(e.value("preview", "")) + "…</p></div>",
                         "text/html; charset=utf-8");
         return;
@@ -307,8 +367,8 @@ void email_html(int64_t id, bool remote, httplib::Response& res) {
         out = "<meta charset=\"utf-8\"><pre style=\"white-space:pre-wrap;font-family:system-ui,sans-serif;font-size:14px\">" +
               linkify(util::html_escape(util::sanitize_utf8(text))) + "</pre>";
     } else {
-        append_image_preview(out, id, root);
-        if (out.empty()) out = "<p style='font-family:sans-serif;color:#888'>(nessun corpo testuale)</p>";
+        append_image_preview(out, id, root, it);
+        if (out.empty()) out = !it ? "<p>(no text body)</p>" : "<p style='font-family:sans-serif;color:#888'>(nessun corpo testuale)</p>";
         out = "<meta charset='utf-8'>" + out;
     }
     std::string img = remote ? "* data: blob:" : "'self' data:";
@@ -462,7 +522,11 @@ void setup(httplib::Server& svr) {
         }
         return false;
     };
-    svr.Get("/", [serve_ui](const httplib::Request&, httplib::Response& res) { serve_ui("/index.html", res); });
+    svr.Get("/", [serve_ui](const httplib::Request& req, httplib::Response& res) {
+        res.set_header("Vary", "Accept-Language, Cookie");
+        res.set_header("Content-Language", italian(req) ? "it" : "en");
+        serve_ui(italian(req) ? "/index.html" : "/index.en.html", res);
+    });
     svr.Get(R"(/static/(.+))", [serve_ui](const httplib::Request& req, httplib::Response& res) {
         if (!serve_ui("/" + req.matches[1].str(), res)) res.status = 404;
     });
@@ -507,6 +571,8 @@ void setup(httplib::Server& svr) {
                              limit);
         for (auto& r : rows) {
             r["category"] = extract::error_category(r.value("extract_error", ""));
+            localize(req,r,"category");
+            localize(req,r,"extract_error");
             if (r["date"].is_number()) r["date"] = util::fmt_iso_utc(r["date"].get<int64_t>());
         }
         send_json(res, rows);
@@ -516,7 +582,7 @@ void setup(httplib::Server& svr) {
     // email
     svr.Get(R"(/api/emails/(\d+))", wrap([](const httplib::Request& req, httplib::Response& res) { send_json(res, email_detail(id_param(req))); }));
     svr.Get(R"(/api/emails/(\d+)/html)", wrap([](const httplib::Request& req, httplib::Response& res) {
-        email_html(id_param(req), qparam(req, "remote", "0") == "1", res);
+        email_html(id_param(req), qparam(req, "remote", "0") == "1", italian(req), res);
     }));
     svr.Get(R"(/api/emails/(\d+)/eml)", wrap([](const httplib::Request& req, httplib::Response& res) {
         int64_t id = id_param(req);
@@ -602,9 +668,10 @@ void setup(httplib::Server& svr) {
     }));
 
     // account IMAP
-    svr.Get("/api/accounts", wrap([](const httplib::Request&, httplib::Response& res) {
+    svr.Get("/api/accounts", wrap([](const httplib::Request& req, httplib::Response& res) {
         json out = json::array();
         for (auto& a : db::rows("SELECT * FROM accounts ORDER BY name")) out.push_back(public_account(a));
+        for (auto& row : out) localize(req,row,"last_error");
         send_json(res, out);
     }));
     svr.Post("/api/accounts", wrap([](const httplib::Request& req, httplib::Response& res) {
@@ -640,7 +707,7 @@ void setup(httplib::Server& svr) {
         try {
             send_json(res, {{"ok", true}, {"folders", imap::test_account(imap::load_account(id_param(req)))}});
         } catch (const std::exception& e) {
-            send_json(res, {{"ok", false}, {"error", e.what()}});
+            send_json(res, {{"ok", false}, {"error", diagnostic(req,e.what())}});
         }
     }));
     svr.Post(R"(/api/accounts/(\d+)/sync)", wrap([](const httplib::Request& req, httplib::Response& res) {
@@ -698,21 +765,26 @@ void setup(httplib::Server& svr) {
         try {
             std::string err = qparam(req, "error_description", qparam(req, "error"));
             imap::ms_browser_finish(qparam(req, "state"), qparam(req, "code"), err);
-            msg = "L'account Microsoft è collegato: ora puoi sincronizzarlo.";
+            msg = !italian(req) ? "Your Microsoft account is connected and ready to sync." : "L'account Microsoft è collegato: ora puoi sincronizzarlo.";
         } catch (const std::exception& e) {
             ok = false;
-            msg = e.what();
+            msg = diagnostic(req,e.what());
         }
         res.status = ok ? 200 : 400;
         res.set_content(std::string("<!DOCTYPE html><meta charset=\"utf-8\"><title>Mail Archiver</title>"
                                     "<body style=\"font-family:system-ui,sans-serif;padding:40px;max-width:640px\"><h2 style=\"color:") +
-                            (ok ? "#2e9a52\">Autorizzazione completata" : "#c0392b\">Autorizzazione non riuscita") + "</h2><p>" +
-                            util::html_escape(msg) + "</p><p>Puoi chiudere questa scheda e tornare a Mail Archiver.</p><script>setTimeout(()=>window.close()," +
+                            (ok ? "#2e9a52\">" : "#c0392b\">") +
+                            (!italian(req) ? (ok ? "Authorization complete" : "Authorization failed") :
+                            (ok ? "Autorizzazione completata" : "Autorizzazione non riuscita")) + "</h2><p>" +
+                            util::html_escape(msg) + "</p><p>" + (italian(req) ? "Puoi chiudere questa scheda e tornare a Mail Archiver." :
+                            "You can close this tab and return to Mail Archiver.") + "</p><script>setTimeout(()=>window.close()," +
                             (ok ? "3000" : "600000") + ")</script></body>",
                         "text/html; charset=utf-8");
     });
     svr.Get("/api/oauth/ms/status", wrap([](const httplib::Request& req, httplib::Response& res) {
-        send_json(res, imap::ms_browser_status(qparam(req, "state")));
+        auto status = imap::ms_browser_status(qparam(req, "state"));
+        localize(req,status,"error");
+        send_json(res,status);
     }));
     svr.Post("/api/oauth/ms/complete", wrap([](const httplib::Request& req, httplib::Response& res) {
         std::string state, code, err;
@@ -778,7 +850,7 @@ void setup(httplib::Server& svr) {
     svr.Post("/api/vacuum", wrap([](const httplib::Request&, httplib::Response& res) { send_json(res, {{"job_id", jobs::enqueue("vacuum")}}); }));
 
     // filtri
-    svr.Get("/api/filters", wrap([](const httplib::Request&, httplib::Response& res) { send_json(res, filters::list()); }));
+    svr.Get("/api/filters", wrap([](const httplib::Request& req, httplib::Response& res) { send_json(res, filters::list(!italian(req))); }));
     svr.Post("/api/filters", wrap([](const httplib::Request& req, httplib::Response& res) {
         json b = body(req);
         std::string name = util::trim(jstr(b, "name"));
@@ -868,8 +940,10 @@ void setup(httplib::Server& svr) {
     // lavori
     svr.Get("/api/jobs", wrap([](const httplib::Request& req, httplib::Response& res) {
         int64_t limit = std::max<int64_t>(1, std::min<int64_t>(std::stoll(qparam(req, "limit", "50")), 1000));
-        send_json(res, db::rows("SELECT id, type, params, status, progress, total, message, result, created_at, started_at, finished_at "
-                                "FROM jobs ORDER BY id DESC LIMIT ?", limit));
+        auto rows = db::rows("SELECT id, type, params, status, progress, total, message, result, created_at, started_at, finished_at "
+                                "FROM jobs ORDER BY id DESC LIMIT ?", limit);
+        for (auto& row : rows) localize(req,row,"message");
+        send_json(res,rows);
     }));
     svr.Post("/api/jobs/clean", wrap([](const httplib::Request& req, httplib::Response& res) {
         std::string what = jstr(body(req), "what");
@@ -881,6 +955,8 @@ void setup(httplib::Server& svr) {
     svr.Get(R"(/api/jobs/(\d+))", wrap([](const httplib::Request& req, httplib::Response& res) {
         json j = db::row("SELECT * FROM jobs WHERE id=?", id_param(req));
         if (j.is_null()) throw HttpError(404, "lavoro inesistente");
+        localize(req,j,"message");
+        localize(req,j,"log");
         send_json(res, j);
     }));
     svr.Post(R"(/api/jobs/(\d+)/cancel)", wrap([](const httplib::Request& req, httplib::Response& res) {
@@ -957,13 +1033,13 @@ bool run(const std::function<void()>& on_ready) {
     svr.new_task_queue = [] { return new httplib::ThreadPool(8); };
     svr.set_payload_max_length(64u * 1024 * 1024);
     setup(svr);
-    svr.set_exception_handler([](const httplib::Request&, httplib::Response& res, std::exception_ptr ep) {
+    svr.set_exception_handler([](const httplib::Request& req, httplib::Response& res, std::exception_ptr ep) {
         try {
             if (ep) std::rethrow_exception(ep);
         } catch (const std::exception& e) {
-            send_json(res, {{"detail", e.what()}}, 500);
+            send_json(res, {{"detail", diagnostic(req,e.what())}}, 500);
         } catch (...) {
-            send_json(res, {{"detail", "errore interno"}}, 500);
+            send_json(res, {{"detail", diagnostic(req,"errore interno")}}, 500);
         }
     });
     if (!svr.bind_to_port(settings.bind, settings.port)) {

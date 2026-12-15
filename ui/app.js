@@ -2,16 +2,39 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const themePicker = $("#theme");
-themePicker.value = themeChoice;
+function updateThemeIcon() {
+  themePicker.value = themeChoice;
+  themePicker.parentElement.dataset.choice = themeChoice;
+  themePicker.title = themePicker.getAttribute("aria-label") + " · " + themePicker.selectedOptions[0].textContent;
+}
+updateThemeIcon();
 themePicker.addEventListener("change", () => {
   applyTheme(themePicker.value);
+  updateThemeIcon();
   try { localStorage.setItem(themeKey, themeChoice); } catch {}
 });
 systemTheme.addEventListener("change", () => applyTheme(themeChoice));
 window.addEventListener("storage", event => {
   if (event.key !== themeKey && event.key !== null) return;
   applyTheme(event.newValue);
-  themePicker.value = themeChoice;
+  updateThemeIcon();
+});
+const languagePicker = $("#language");
+const languageCookie = "ma_language=";
+function selectedLanguage() {
+  return ["it","en"].find(lang => document.cookie.split(";").some(c => c.trim() === languageCookie + lang)) || "auto";
+}
+languagePicker.value = selectedLanguage();
+languagePicker.addEventListener("change", () => {
+  const language = languagePicker.value;
+  document.cookie = languageCookie + language + "; Path=/; SameSite=Lax; Max-Age=" + (language === "auto" ? 0 : 31536000);
+  if (selectedLanguage() !== language) {
+    languagePicker.value = selectedLanguage();
+    toast("Abilita i cookie per cambiare lingua.");
+    return;
+  }
+  try { sessionStorage.setItem("ma.lastTab", $("nav button.active").dataset.tab); } catch {}
+  location.reload();
 });
 new ResizeObserver(([entry]) => {
   document.documentElement.style.setProperty("--bar-height", entry.target.offsetHeight + "px");
@@ -1167,3 +1190,9 @@ setInterval(() => {
 }, 4000);
 $("#stats").addEventListener("click", () => showTab("export"));
 refreshStats(); refreshBadge(); loadFolders(); doSearch();
+
+try {
+  const previous = sessionStorage.getItem("ma.lastTab");
+  sessionStorage.removeItem("ma.lastTab");
+  if ($$("nav [data-tab]").some(b => b.dataset.tab === previous)) showTab(previous);
+} catch {}

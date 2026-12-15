@@ -1,0 +1,461 @@
+# Mail Archiver Light
+
+Archivio di posta monoutente in C++17 con SQLite FTS5 integrato e interfaccia web locale.
+Deriva da Mail Archiver Win. La versione corrente si legge in [VERSION](VERSION) e nella barra dell’applicazione.
+
+**Language / Lingua** — Select **IT** or **EN** next to the theme icon to override the browser language. **Auto** uses Italian when the browser prefers Italian (including it-IT and it-CH), and English otherwise. Reload after changing the preferred language. The language does not affect archived mail, saved filter values or OCR settings.
+
+Accanto all’icona del tema scegli **IT** o **EN** per forzare la lingua. **Auto** segue la lingua preferita del browser. Se è italiano, anche regionale, usa l’italiano. Altrimenti usa l’inglese. Dopo una modifica ricarica la pagina. La lingua di indicizzazione e OCR resta indipendente.
+
+Per trovare il file di configurazione, apri **Importa**. La voce **File di configurazione in uso** mostra il percorso completo di `MailArchiver.ini`. Un clic seleziona il percorso per copiarlo.
+Quando manca il corpo testuale, il visualizzatore mostra direttamente le immagini BMP, PNG, JPEG, GIF, WebP e AVIF supportate dal browser. Funziona anche sui messaggi già archiviati.
+
+
+## Installare su Linux con il gestore pacchetti
+
+Dalla [pagina Release](https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light/releases)
+scarica il pacchetto x86_64 adatto e apri il terminale nella cartella del download.
+Nella barra dei menu seleziona l’icona circolare del tema. Automatico segue il sistema anche quando cambia, Chiaro e Scuro mantengono la scelta. La preferenza viene salvata in questo browser per questo indirizzo.
+
+Esegui solo il comando per il tuo sistema. I nomi seguenti sono quelli della 1.2.0.
+
+**Debian 12/13 e Ubuntu 22.04/24.04**
+
+```bash
+sudo apt update
+sudo apt install ./mailarchiver-light_1.2.0-1_amd64.deb
+```
+
+**Fedora e Rocky Linux 9/10**
+
+```bash
+sudo dnf install ./mailarchiver-light-1.2.0-1.x86_64.rpm
+```
+
+Usa APT o DNF per risolvere le dipendenze dai repository abilitati. I pacchetti locali non sono firmati.
+Verifica le impronte con SHA256SUMS della release. APT e DNF installano libcurl, certificati, supporto
+desktop, Poppler, Ghostscript e Tesseract con italiano, inglese, francese e tedesco.
+Per i PST, APT installa pst-utils. Dalla versione 1.0.3 il pacchetto RPM contiene
+`/usr/libexec/mailarchiver-light/readpst` (libpst 0.6.76), utilizzabile anche senza EPEL.
+Se hai impostato `readpst` in MailArchiver.ini, il tuo percorso ha precedenza. Lascia la voce vuota
+per utilizzare la copia inclusa. Il comando non viene aggiunto al PATH di sistema.
+La licenza si trova in /usr/share/licenses/mailarchiver-light/COPYING.libpst.
+Il sorgente completo e non modificato è disponibile come libpst_0.6.76.orig.tar.gz nella stessa release.
+LibreOffice rimane facoltativo.
+
+### Avvio, dati e aggiornamenti
+
+Apri **Applicazioni → Mail Archiver Light** (categoria Rete/Internet). Il collegamento usa il terminale
+predefinito del desktop per mostrare il registro e avvia il browser. Lascia aperto il terminale
+durante l’uso e premi Ctrl+C per uscire. In alternativa esegui `mailarchiver-light` senza sudo.
+Con `mailarchiver-light --no-browser` puoi aprire manualmente http://127.0.0.1:8765.
+
+Il pacchetto usa **~/.local/share/mailarchiver-light/** (oppure $XDG_DATA_HOME/mailarchiver-light/).
+Qui trovi MailArchiver.ini, dati/, esportazioni/, importa/ e temp/. Per passare dalla versione portatile
+chiudi l’app e fai una copia di sicurezza. Prima di avviare il pacchetto copia INI e tutta la cartella
+dati, inclusa credentials.key, nella directory personale indicata. Non unire due database.
+La documentazione installata si trova in /usr/share/doc/mailarchiver-light/.
+
+Per aggiornare chiudi l’app e ripeti il comando di installazione con il nuovo file. La rimozione
+con `sudo apt remove mailarchiver-light` o `sudo dnf remove mailarchiver-light` lascia intatti i dati personali.
+
+## Scaricare e aggiornare la versione portatile
+
+Apri [dist](dist) e scegli la versione desiderata. Ogni cartella contiene le impronte SHA-256, il manuale RTF,
+un esempio di configurazione e i programmi compilati per quella versione.
+
+| Sistema | File da copiare | Requisiti della prima release |
+|---|---|---|
+| Windows 10/11 x64 | `windows-x86_64/MailArchiver.exe` | DLL di sistema. Compilazione statica MinGW-w64 |
+| Linux x86_64 | `linux-x86_64/MailArchiver` | glibc ≥ 2.34, libgcc_s, libcurl.so.4. SQLite, libstdc++ e libsodium integrate nella 1.0.0 |
+| macOS | compilazione locale sperimentale | nessun binario Mac verificato nella 1.0.0 |
+
+Usa una cartella privata scrivibile. Per aggiornare, esegui prima una copia completa da **Esporta**,
+chiudi il programma e sostituisci solo il file eseguibile. Non avviare il programma direttamente dentro
+lo storico se vuoi mantenere lo stesso archivio tra versioni. Per tornare a una versione precedente usa anche
+il backup corrispondente in una cartella separata.
+
+**Linux** — per esempio dalla radice del repository, con la release 1.2.0:
+
+```bash
+(cd dist/v1.2.0 && sha256sum -c SHA256SUMS)
+mkdir -p "$HOME/MailArchiver"
+install -m 755 dist/v1.2.0/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
+cd "$HOME/MailArchiver"
+./MailArchiver
+```
+
+Per evitare l’apertura del browser usa `./MailArchiver --no-browser`. Apri http://127.0.0.1:8765.
+Termina con Ctrl+C. Non è necessario avviare il programma come root.
+Al primo avvio viene creato `MailArchiver.ini`. Su Linux e macOS l’importazione predefinita legge da
+`importa` accanto al programma. Per aggiungere altri percorsi:
+
+```ini
+[importazione]
+cartella1 = /home/mario/Posta
+cartella2 = /mnt/backup/Takeout
+```
+
+Gli strumenti vengono cercati nel percorso configurato in `[strumenti]`, poi in `strumenti/` accanto al
+programma, nel PATH e infine in /opt/homebrew/bin e /usr/local/bin. Per esempio `ghostscript = /usr/bin/gs`.
+Lascia `tessdata` vuoto per usare i modelli installati dal sistema. Controlla il registro all’avvio.
+
+### Credenziali e backup
+
+Windows usa DPAPI. Linux e macOS usano libsodium (secretbox) con chiave in `dati/credentials.key`,
+creata al primo salvataggio di credenziali, permessi 0600. Il backup SQLite non contiene la chiave:
+conservala separatamente in luogo protetto. Se cambi piattaforma, reinserisci le password e riautorizza
+gli account OAuth. I messaggi e gli allegati nel database non sono cifrati. Mantieni i servizi su localhost.
+
+## Compilazione e dipendenze su Linux
+
+Per ottenere i sorgenti con un account abilitato al repository:
+
+```bash
+git clone https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light.git
+cd mailarchiver-light
+```
+
+Le build locali usano libcurl e libsodium di sistema. SQLite, miniz e l’interfaccia sono inclusi.
+I pacchetti per OCR, PDF, EPS e PST sono facoltativi. Se la distribuzione è troppo vecchia per il binario,
+compila sul sistema di destinazione con un g++ recente.
+
+### Debian 12/13 e Ubuntu 22.04/24.04
+
+```bash
+sudo apt update
+# Solo per eseguire il binario 1.0.0 (su Ubuntu 24.04 e Debian 13 libcurl4t64)
+sudo apt install ca-certificates libgcc-s1 xdg-utils
+sudo apt install libcurl4t64 || sudo apt install libcurl4
+# Per compilare
+sudo apt install git build-essential python3 libcurl4-openssl-dev libsodium-dev
+# Strumenti facoltativi
+sudo apt install poppler-utils ghostscript pst-utils tesseract-ocr \
+  tesseract-ocr-ita tesseract-ocr-eng tesseract-ocr-fra tesseract-ocr-deu
+make -j4 PLATFORM=linux CXX=g++
+./build/linux/MailArchiver
+```
+
+### Fedora e Rocky Linux 9/10
+
+Su **Rocky** abilita prima CRB ed EPEL per i pacchetti aggiuntivi, se consentiti sul sistema:
+
+```bash
+sudo dnf install dnf-plugins-core
+sudo dnf config-manager --set-enabled crb
+sudo dnf install epel-release
+```
+
+Su **Fedora** e **Rocky**, usa quindi:
+
+```bash
+sudo dnf install ca-certificates libgcc libcurl xdg-utils
+sudo dnf install git make gcc gcc-c++ python3 libcurl-devel libsodium-devel
+make -j4 PLATFORM=linux CXX=g++
+./build/linux/MailArchiver
+```
+
+Per PDF e OCR installa i pacchetti disponibili nella tua versione. Se hai già libcurl-minimal, verifica
+prima con `ldd build/linux/MailArchiver` se risolve libcurl.so.4. Per PST cerca il pacchetto che fornisce readpst.
+
+```bash
+sudo dnf install poppler-utils ghostscript tesseract
+sudo dnf install tesseract-langpack-ita tesseract-langpack-eng tesseract-langpack-fra tesseract-langpack-deu
+dnf provides '*/readpst'
+sudo dnf install libpst   # se è il pacchetto indicato da dnf
+tesseract --list-langs
+```
+
+Se mancano i [modelli OCR](https://packages.fedoraproject.org/pkgs/tesseract-tessdata/tesseract-langpack-ita/),
+scarica i file .traineddata indicati nella sezione Windows in una cartella e imposta `tessdata` al suo percorso.
+Per formati rari come WPD, PUB e VSD puoi installare anche LibreOffice dal gestore pacchetti.
+
+### macOS sperimentale
+
+Su un Mac installa gli strumenti Apple con `xcode-select --install`, poi [Homebrew](https://brew.sh/).
+Dalla cartella del progetto:
+
+```bash
+brew install python libsodium
+brew install poppler tesseract tesseract-lang ghostscript libpst
+make -j4 PLATFORM=macos CXX=clang++ CC=clang
+./build/macos/MailArchiver
+```
+
+La seconda riga aggiunge i parser facoltativi, incluso [libpst](https://formulae.brew.sh/formula/libpst).
+L’eseguibile è per l’architettura del Mac usato. Non è firmato né notarizzato. Il port non è stato testato su macOS.
+
+## Funzioni comuni
+
+- Importa **EML, EMLX, MSG, MBOX** (anche Google Takeout, con le etichette come cartelle), **ZIP, TAR, TGZ**,
+  intere cartelle in modo ricorsivo, **PST/OST** (con readpst).
+- Sincronizza account **IMAP** (Gmail, Microsoft 365 con OAuth2, qualsiasi server IMAP); può cancellare dal server
+  le email già archiviate, dopo aver verificato che l'archivio le ricostruisce byte per byte.
+- Conserva ogni email **identica all'originale** (verifica con SHA-256); gli allegati uguali sono salvati una volta sola.
+- Ricerca libera e avanzata (AND/OR, "non contiene", per campo, date, cartelle) anche **dentro gli allegati**:
+  PDF, Word/Excel/PowerPoint (docx/xlsx/pptx e doc/xls/ppt), OpenDocument, RTF, HTML, testo, SVG, DXF, EPS/PS,
+  email allegate, zip, e **OCR** di immagini e PDF scansionati.
+- Cartelle virtuali (crea, sposta, trascina), filtri automatici con coda di azioni, cestino locale,
+  esportazione mbox/zip, copia completa del database.
+
+Il database è un unico file SQLite (`dati\archivio.sqlite`) con indici di ricerca FTS5.
+
+Il **manuale per l'utente** è [`Manuale MailArchiver.rtf`](Manuale%20MailArchiver.rtf) (si apre con WordPad o Word).
+
+---
+
+## 1. Windows • primo avvio
+
+1. Copia `dist\v1.2.0\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
+2. Avvialo con un doppio clic. Al primo avvio crea `MailArchiver.ini` e le cartelle `dati`, `esportazioni`,
+   `temp`, `importa`, poi apre il browser su http://127.0.0.1:8765.
+3. La finestra nera è il programma: **chiudila per uscire**. Contiene anche il registro (copiato in `dati\mailarchiver.log`).
+
+Tutte le impostazioni, con il valore predefinito e la spiegazione, sono in
+[`MailArchiver.esempio.ini`](MailArchiver.esempio.ini): copialo accanto all'exe come `MailArchiver.ini`
+(ogni voce è commentata, quindi valgono i predefiniti) e togli il `;` solo alle righe che vuoi cambiare.
+Un commento deve stare su una riga sua: `porta = 9000 ; nota` non funziona.
+
+Windows SmartScreen può avvisare che l'exe non è firmato: *Ulteriori informazioni → Esegui comunque*.
+
+Senza programmi aggiuntivi funzionano già: importazione, sincronizzazione IMAP, ricerca nel testo delle email e in
+allegati di testo, HTML, RTF, docx/xlsx/pptx, odt/ods/odp, SVG, DXF, zip, email allegate.
+Per PDF, OCR, PostScript, formati rari e PST servono i programmi del capitolo 2.
+
+---
+
+## 2. Programmi esterni (facoltativi)
+
+Il programma li cerca in quest'ordine:
+
+1. il percorso indicato in `MailArchiver.ini`, sezione `[strumenti]`;
+2. la cartella **`strumenti`** accanto all'exe, in qualsiasi sottocartella (fino a 5 livelli);
+3. i percorsi di installazione standard (`C:\Program Files\…`) per Tesseract e Ghostscript.
+
+All'avvio la finestra del programma elenca cosa ha trovato (`tesseract: …` oppure `(non trovato)`).
+La soluzione più semplice e "portabile" è mettere tutto dentro `strumenti`:
+
+```
+C:\MailArchiver\
+├─ MailArchiver.exe
+├─ MailArchiver.ini
+└─ strumenti\
+   ├─ poppler\Library\bin\pdftotext.exe, pdftoppm.exe, *.dll
+   ├─ tesseract\tesseract.exe, *.dll, tessdata\ita.traineddata, eng.traineddata, …
+   ├─ gs\bin\gswin64c.exe, gsdll64.dll   (+ gs\lib, gs\Resource)
+   └─ readpst\readpst.exe, *.dll
+```
+
+| Programma | Serve per | Dove si scarica | Cosa mettere in `strumenti` |
+|---|---|---|---|
+| **Poppler** (pdftotext, pdftoppm) | testo dei PDF; pagine dei PDF scansionati da passare all'OCR | https://github.com/oschwartz10612/poppler-windows/releases → `Release-<versione>.zip` | estrai lo zip in `strumenti\poppler` (gli exe sono in `Library\bin`) |
+| **Tesseract OCR** | OCR di immagini e PDF scansionati | https://github.com/UB-Mannheim/tesseract/wiki → `tesseract-ocr-w64-setup-<versione>.exe` | installalo normalmente (viene trovato in `C:\Program Files\Tesseract-OCR`) **oppure** copia quella cartella in `strumenti\tesseract` |
+| Lingue di Tesseract | riconoscimento in italiano, francese, tedesco… | nell'installazione scegli *Additional language data*, oppure scarica i file da https://github.com/tesseract-ocr/tessdata_fast (`ita.traineddata`, `eng.traineddata`, `fra.traineddata`, `deu.traineddata`, …) | metti i `.traineddata` nella cartella `tessdata` di Tesseract (o indica `tessdata =` nell'ini) |
+| **Ghostscript** | testo e OCR di file EPS/PS | https://ghostscript.com/releases/gsdnld.html → *Ghostscript AGPL Release*, Windows 64 bit | installalo (viene trovato in `C:\Program Files\gs\gs<versione>\bin\gswin64c.exe`) **oppure** copia la cartella `gs<versione>` in `strumenti\gs` |
+| **readpst** (libpst) | importazione di archivi Outlook `.pst/.ost` | non ha un sito Windows ufficiale: cerca il pacchetto *libpst/readpst* in **Cygwin** (https://cygwin.com, installer → pacchetto `readpst`) o in **MSYS2** (`pacman -Ss libpst`); copia `readpst.exe` con le DLL che usa (per Cygwin: `cygwin1.dll` e le altre `cyg*.dll` indicate) | `strumenti\readpst\readpst.exe` con le sue DLL; in alternativa apri il PST con Outlook ed esporta/trascina le email in una cartella (`.msg`), poi importa quella cartella |
+
+I vecchi formati Office **`.doc .xls .ppt`** (97-2003) non richiedono nessun programma: il testo viene estratto
+direttamente dall'exe (anche se il file ha l'estensione sbagliata). LibreOffice **non serve**; se è già installato
+viene usato solo per formati rari come WordPerfect `.wpd`, Publisher `.pub` e Visio `.vsd`.
+
+Dopo aver aggiunto o cambiato un programma **riavvia MailArchiver** e, se vuoi riprocessare gli allegati già
+saltati, usa *Esporta / Manutenzione → Indicizzazione → Reindicizza*.
+
+### Percorsi espliciti nell'ini
+
+Se preferisci indicare i percorsi a mano (vince sempre su tutto il resto):
+
+```ini
+[strumenti]
+tesseract   = C:\Program Files\Tesseract-OCR\tesseract.exe
+tessdata    = C:\Program Files\Tesseract-OCR\tessdata
+pdftotext   = C:\MailArchiver\strumenti\poppler\Library\bin\pdftotext.exe
+pdftoppm    = C:\MailArchiver\strumenti\poppler\Library\bin\pdftoppm.exe
+ghostscript = C:\Program Files\gs\gs10.05.1\bin\gswin64c.exe
+readpst     = C:\MailArchiver\strumenti\readpst\readpst.exe
+```
+
+Le lingue dell'OCR e del riconoscimento si impostano in `[indicizzazione] lingue = it,en,fr,de`
+(servono i rispettivi `.traineddata`).
+
+### Microsoft 365 / Outlook.com (OAuth2)
+
+Il programma crea questa sezione al primo avvio. Per i [valori di tenant](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) scegli una delle seguenti opzioni.
+
+| tenant | Account ammessi |
+|---|---|
+| `organizations` (predefinito anche se vuoto) | Aziendali o scolastici |
+| `consumers` | Microsoft personali, compresi Outlook.com e Hotmail |
+| `common` | Entrambi i tipi di account |
+| GUID della directory o dominio verificato, per esempio `contoso.onmicrosoft.com` | Una sola organizzazione Microsoft Entra |
+
+```ini
+[microsoft]
+client_id = 9e5f94bc-e8a4-4e73-b8be-63364c29d753
+redirect_uri = https://localhost
+tenant = organizations
+```
+
+L’ID pubblico appartiene a Thunderbird. La schermata Microsoft può mostrare quel nome e le regole aziendali
+possono impedire l’accesso. In **Account IMAP** aggiungi Microsoft 365 e premi **Autorizza Microsoft**.
+Con il redirect predefinito il browser può fermarsi su `https://localhost/?code=…`. Anche se la pagina è
+irraggiungibile, copia l’intero indirizzo nella finestra di autorizzazione di Mail Archiver e premi **Completa**.
+Non inviare a nessuno il codice o l’URL. Un INI esistente non viene riscritto. Per applicare i nuovi valori,
+sostituisci la sezione e riavvia. Per un’app Entra propria configura il relativo client_id e un redirect registrato
+come `http://localhost:8765/api/oauth/ms/callback` per il ritorno automatico. Il codice dispositivo richiede
+che l’app ammetta quel flusso.
+
+Per registrare un'app propria: https://entra.microsoft.com → *Registrazioni app → Nuova registrazione*
+(account di qualsiasi organizzazione e personali) → *Autenticazione → Aggiungi piattaforma → App per dispositivi mobili
+e desktop* con URI di reindirizzamento `http://localhost:8765/api/oauth/ms/callback` → *Autorizzazioni API → Office 365 Exchange Online →
+delegata → IMAP.AccessAsUser.All*; copia l'*ID applicazione (client)* in `client_id`.
+
+Per **Gmail**: attiva la verifica in due passaggi e crea una *password per le app*
+(https://myaccount.google.com/apppasswords); usala come password dell'account.
+
+---
+
+### Server IMAP di deposito (facoltativo)
+
+Si accende dalla pagina **Importa** ("Attiva il server IMAP di deposito"). Nel client di posta (Thunderbird, Outlook…)
+aggiungi un account IMAP con server `127.0.0.1`, porta `1143`, **nessuna crittografia**, e utente/password mostrati
+nella pagina (la password si genera al primo avvio; si può fissare nell'ini). Le cartelle appaiono sempre vuote:
+copiando o spostando email in INBOX o in cartelle create dal client, vengono archiviate byte per byte nella cartella
+`IMAP/<nome>`; il server conferma al client solo dopo il salvataggio, per prudenza prova prima con una copia.
+
+```ini
+[imap_deposito]
+porta = 1143
+; 0.0.0.0 per accettare altri PC della rete (connessione NON cifrata)
+indirizzo = 127.0.0.1
+utente = archivio
+; vuoto = generata automaticamente
+password =
+```
+
+## 3. Compilazione Windows
+
+Il codice è C++17. Tutte le librerie sono nel repository (`third_party/`) e vengono collegate in modo statico:
+
+| Libreria | Versione | Licenza | Uso |
+|---|---|---|---|
+| SQLite (amalgamation) | 3.55.0 | pubblico dominio | database, ricerca FTS5 |
+| cpp-httplib | 0.70.0 | MIT | server web |
+| nlohmann/json | 3.12.0 | MIT | JSON |
+| miniz | 3.1.2 | MIT | deflate/zip |
+| libcurl (statica, TLS Schannel di Windows) | 8.24.0 | curl (MIT-like) | connessioni IMAP/HTTPS |
+
+`third_party/curl-win/` contiene libcurl già compilata; si ricompila con `build-env/build-curl.sh`
+(che scarica i sorgenti da curl.se se mancano). L'interfaccia web (`ui/`) viene incorporata nell'exe da
+`tools/embed.py` durante la compilazione.
+
+### 3a. Su Windows con MSYS2 (consigliato su Windows)
+
+1. Scarica e installa MSYS2 da **https://www.msys2.org/** (installer `msys2-x86_64-<data>.exe`, cartella
+   predefinita `C:\msys64`).
+2. Dal menu Start apri **"MSYS2 MINGW64"** (non "MSYS2 MSYS" né "UCRT64").
+3. Aggiorna e installa compilatore e strumenti:
+   ```bash
+   pacman -Syu
+   ```
+   (se la finestra si chiude, riaprila e ripeti `pacman -Syu`), poi:
+   ```bash
+   pacman -S --needed git make python mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja
+   ```
+4. Scarica il progetto e compila:
+   ```bash
+   cd /c/
+   git clone https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light.git
+   cd mailarchiver-light
+   sh build-env/build-curl.sh --force   # ricompila libcurl con il tuo compilatore (1-2 minuti)
+   make PLATFORM=windows CROSS= -j4
+   ```
+5. Il risultato è `build/windows/MailArchiver.exe` (cioè `C:\mailarchiver-light\build\windows\MailArchiver.exe`).
+
+`CROSS=` (vuoto) dice al Makefile di usare `g++`, `gcc` e `windres` di MSYS2 invece del cross-compilatore Linux.
+
+### 3b. Da Debian con MinGW-w64
+
+```bash
+sudo apt install make python3 g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
+make PLATFORM=windows -j4
+x86_64-w64-mingw32-objdump -p build/windows/MailArchiver.exe | grep 'DLL Name'
+```
+
+Se sono presenti più varianti del compilatore, seleziona la variante posix di gcc e g++ con
+`update-alternatives`. Per il test con Wine avvia `python3 tools/smoke.py build/windows/MailArchiver.exe`.
+Su Linux il comando corrispondente è `python3 tools/smoke.py build/linux/MailArchiver`.
+
+### Pubblicare una nuova release
+
+Usa un checkout pulito su Linux x86_64 con gli strumenti di compilazione Linux e Windows.
+Servono anche dpkg-deb, Docker, curl e objdump. Su Debian installali con
+`sudo apt install dpkg docker.io curl binutils desktop-file-utils` e verifica l’accesso a Docker.
+La compilazione del pacchetto RPM avviene in Rocky Linux 9 mediante build-env/rocky.sh.
+Il Dockerfile verifica gli hash dei sorgenti e compila libsodium e readpst (libpst statica).
+Il container compila l’app con il libcurl di Rocky ed esegue rpmbuild con dipendenze ELF automatiche.
+Per ricostruire solo l’RPM dalla radice del progetto:
+```bash
+mkdir -p build/rpm-out
+python3 tools/manuale.py "build/rpm-out/Manuale MailArchiver.rtf"
+bash build-env/rocky.sh build/rpm-out
+```
+`make` da solo non modifica VERSION. Per una release coordinata:
+
+```bash
+make release
+python3 tools/bundles.py  # pacchetti per Gitea in build/bundles/vX.Y.Z
+git add VERSION dist "Manuale MailArchiver.rtf"
+git commit -m "Mail Archiver Light v$(cat VERSION)"
+git tag "v$(cat VERSION)"
+git push origin main "v$(cat VERSION)"
+```
+
+Lo script incrementa la patch (1.0.0 → 1.0.1), ricompila, prova Linux e, se presente Wine, anche Windows.
+Genera `dist/vX.Y.Z/` senza sovrascrivere cartelle esistenti, con SHA256SUMS e documentazione.
+In caso di errore ripristina VERSION. Le nuove build Linux standard dipendono dalle librerie del sistema
+di compilazione, incluse libsodium e libstdc++. La prima release usa gli header Debian 12, libstdc++ e
+libsodium statiche e `build-env/compat-arc.c` con `-Wl,--wrap=arc4random` per glibc 2.34.
+Per includere in futuro una build Mac, compila sul Mac impostando VERSION alla prossima patch,
+copia l’eseguibile in `build/macos/MailArchiver` sul computer Linux ed esegui `python3 tools/release.py --mac`
+al posto di `make release`.
+
+## 4. Struttura del codice
+
+| File | Contenuto |
+|---|---|
+| `src/main.cpp` | avvio, istanza unica, registrazione dei lavori, apertura del browser |
+| `src/config.*` | lettura di `MailArchiver.ini`, ricerca dei programmi esterni |
+| `src/db.*` | SQLite (una connessione per thread, WAL), schema |
+| `src/mime.*` | analisi MIME per posizioni (RFC 5322/2045/2047/2231) |
+| `src/store.*` | archiviazione byte-esatta: scheletro compresso + allegati deduplicati, verifica SHA-256 |
+| `src/cfb.h`, `src/oldoffice.*` | lettore OLE (Compound File); testo da Word/Excel/PowerPoint 97-2003 |
+| `src/importer.*`, `src/msg.*` | import EML/EMLX/MBOX/Takeout/ZIP/TAR/TGZ/PST, lettore MSG (CFB/MAPI) |
+| `src/extract.*` | indicizzazione degli allegati e OCR (thread dedicati, programmi esterni) |
+| `src/imap.*` | client IMAP su libcurl, sincronizzazione, cancellazione dal server, OAuth2 Microsoft |
+| `src/imap_server.*` | server IMAP "di deposito" per archiviare email copiandole dal client di posta |
+| `src/search.*` | ricerca libera e avanzata (FTS5 parole + trigrammi per "contiene") |
+| `src/filters.*` | filtri automatici con coda di azioni |
+| `src/archive.*` | cartelle, cestino locale, esportazioni, copia del database, compattazione |
+| `src/web.*` | server HTTP e API JSON |
+| `ui/` | interfaccia web (HTML/JS/CSS) incorporata nell'exe |
+
+### Differenze rispetto a *mailarchive* (versione Docker)
+
+- database SQLite invece di PostgreSQL; nessun Tika: l'estrazione usa codice interno e i programmi del capitolo 2;
+- "Esporta l'intero archivio" crea una copia `.sqlite` del database (si ripristina sostituendo `dati\archivio.sqlite`
+  a programma chiuso); le esportazioni di selezioni e filtri sono `.mbox` o `.zip` con file EML;
+- il server IMAP di deposito è solo in chiaro (niente STARTTLS/IMAPS) e per questo ascolta di base solo su `127.0.0.1`;
+- i corpi RTF compressi dei file `.msg` (messaggi salvati solo in RTF) non vengono decodificati.
+
+## Ricerca booleana ed espressioni regolari
+
+La guida ⓘ è disponibile sia in **Cerca ovunque** sia in **Testo**. Il primo cerca anche tra intestazioni e allegati indicizzati, il secondo soltanto nel corpo del messaggio.
+
+* `scontrino & pagamento` richiede entrambe le parole nella stessa email. In Cerca ovunque possono essere in campi diversi.
+* `scontrino | pagamento` richiede almeno una delle due.
+* `(scappato & (cavallo | cane))` richiede scappato e almeno un animale. Prima si valuta `&`, poi `|`. Sono ammessi 32 termini e 16 livelli di parentesi. Le virgolette proteggono le frasi dagli operatori.
+
+Attivando **Regex** sul singolo campo, il modello viene interpretato da [RE2](https://github.com/google/re2) (versione 2022-06-01 incorporata, licenza in third_party/re2/LICENSE). Scrivi ad esempio `scontrino\s+\d+` senza delimitatori per trovare Scontrino 123. Ogni campo viene confrontato separatamente. La ricerca distingue gli accenti e ignora le maiuscole, salvo prefisso `(?-i)`. Il limite è 2048 byte. Lookaround e riferimenti all'indietro non sono supportati. Le scansioni regex possono essere lente, soprattutto senza limiti di data o cartella.
+
+I filtri ricordano le caselle Regex. I filtri precedenti alla 1.1.0 conservano la sintassi originale per evitare modifiche involontarie alle azioni automatiche. Modificando il testo e creando un nuovo filtro si usa la nuova sintassi.
