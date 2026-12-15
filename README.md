@@ -10,19 +10,19 @@ Quando manca il corpo testuale, il visualizzatore mostra direttamente le immagin
 
 Dalla [pagina Release](https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light/releases)
 scarica il pacchetto x86_64 adatto e apri il terminale nella cartella del download.
-Esegui solo il comando per il tuo sistema. I nomi seguenti sono quelli della 1.0.7.
+Esegui solo il comando per il tuo sistema. I nomi seguenti sono quelli della 1.1.0.
 
 **Debian 12/13 e Ubuntu 22.04/24.04**
 
 ```bash
 sudo apt update
-sudo apt install ./mailarchiver-light_1.0.7-1_amd64.deb
+sudo apt install ./mailarchiver-light_1.1.0-1_amd64.deb
 ```
 
 **Fedora e Rocky Linux 9/10**
 
 ```bash
-sudo dnf install ./mailarchiver-light-1.0.7-1.x86_64.rpm
+sudo dnf install ./mailarchiver-light-1.1.0-1.x86_64.rpm
 ```
 
 Usa APT o DNF per risolvere le dipendenze dai repository abilitati. I pacchetti locali non sono firmati.
@@ -68,12 +68,12 @@ chiudi il programma e sostituisci solo il file eseguibile. Non avviare il progra
 lo storico se vuoi mantenere lo stesso archivio tra versioni. Per tornare a una versione precedente usa anche
 il backup corrispondente in una cartella separata.
 
-**Linux** — per esempio dalla radice del repository, con la release 1.0.7:
+**Linux** — per esempio dalla radice del repository, con la release 1.1.0:
 
 ```bash
-(cd dist/v1.0.7 && sha256sum -c SHA256SUMS)
+(cd dist/v1.1.0 && sha256sum -c SHA256SUMS)
 mkdir -p "$HOME/MailArchiver"
-install -m 755 dist/v1.0.7/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
+install -m 755 dist/v1.1.0/linux-x86_64/MailArchiver "$HOME/MailArchiver/"
 cd "$HOME/MailArchiver"
 ./MailArchiver
 ```
@@ -199,7 +199,7 @@ Il **manuale per l'utente** è [`Manuale MailArchiver.rtf`](Manuale%20MailArchiv
 
 ## 1. Windows • primo avvio
 
-1. Copia `dist\v1.0.7\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
+1. Copia `dist\v1.1.0\windows-x86_64\MailArchiver.exe` in una cartella, per esempio `C:\MailArchiver\`.
 2. Avvialo con un doppio clic. Al primo avvio crea `MailArchiver.ini` e le cartelle `dati`, `esportazioni`,
    `temp`, `importa`, poi apre il browser su http://127.0.0.1:8765.
 3. La finestra nera è il programma: **chiudila per uscire**. Contiene anche il registro (copiato in `dati\mailarchiver.log`).
@@ -440,3 +440,15 @@ al posto di `make release`.
   a programma chiuso); le esportazioni di selezioni e filtri sono `.mbox` o `.zip` con file EML;
 - il server IMAP di deposito è solo in chiaro (niente STARTTLS/IMAPS) e per questo ascolta di base solo su `127.0.0.1`;
 - i corpi RTF compressi dei file `.msg` (messaggi salvati solo in RTF) non vengono decodificati.
+
+## Ricerca booleana ed espressioni regolari
+
+La guida ⓘ è disponibile sia in **Cerca ovunque** sia in **Testo**. Il primo cerca anche tra intestazioni e allegati indicizzati, il secondo soltanto nel corpo del messaggio.
+
+* `scontrino & pagamento` richiede entrambe le parole nella stessa email. In Cerca ovunque possono essere in campi diversi.
+* `scontrino | pagamento` richiede almeno una delle due.
+* `(scappato & (cavallo | cane))` richiede scappato e almeno un animale. Prima si valuta `&`, poi `|`. Sono ammessi 32 termini e 16 livelli di parentesi. Le virgolette proteggono le frasi dagli operatori.
+
+Attivando **Regex** sul singolo campo, il modello viene interpretato da [RE2](https://github.com/google/re2) (versione 2022-06-01 incorporata, licenza in third_party/re2/LICENSE). Scrivi ad esempio `scontrino\s+\d+` senza delimitatori per trovare Scontrino 123. Ogni campo viene confrontato separatamente. La ricerca distingue gli accenti e ignora le maiuscole, salvo prefisso `(?-i)`. Il limite è 2048 byte. Lookaround e riferimenti all'indietro non sono supportati. Le scansioni regex possono essere lente, soprattutto senza limiti di data o cartella.
+
+I filtri ricordano le caselle Regex. I filtri precedenti alla 1.1.0 conservano la sintassi originale per evitare modifiche involontarie alle azioni automatiche. Modificando il testo e creando un nuovo filtro si usa la nuova sintassi.

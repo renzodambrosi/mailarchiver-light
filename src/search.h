@@ -6,6 +6,7 @@
 
 namespace search {
 
+void register_functions(sqlite3*);
 struct Where {
     std::string sql;
     std::vector<json> args;  // valori da legare in ordine

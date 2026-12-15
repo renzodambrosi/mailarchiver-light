@@ -28,13 +28,14 @@ LDFLAGS = -L$(shell brew --prefix libsodium)/lib
 endif
 endif
 DEFS += -DAPP_VERSION='"$(VERSION)"'
-INC = -Isrc -I$(TP)/sqlite -I$(TP)/httplib -I$(TP) -I$(TP)/miniz $(EXTRA_INC) -I$(B)
+INC = -I$(TP)/re2 -Isrc -I$(TP)/sqlite -I$(TP)/httplib -I$(TP) -I$(TP)/miniz $(EXTRA_INC) -I$(B)
 CXXFLAGS = -std=c++17 -O2 -Wall -Wno-unused-function -Wno-sign-compare $(DEFS) $(INC)
 SQLITE_FLAGS = -DSQLITE_ENABLE_FTS5 -DSQLITE_THREADSAFE=2 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_FOREIGN_KEYS=1 \
   -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=1 -DSQLITE_MAX_MMAP_SIZE=1073741824
 CFLAGS = -O2 $(DEFS) $(INC)
 SRCS = $(wildcard src/*.cpp)
-OBJS = $(patsubst src/%.cpp,$(B)/%.o,$(SRCS)) $(B)/sqlite3.o $(B)/miniz.o $(RES)
+RE2_OBJS = $(patsubst $(TP)/re2/%.cc,$(B)/re2/%.o,$(wildcard $(TP)/re2/re2/*.cc $(TP)/re2/util/*.cc))
+OBJS = $(RE2_OBJS) $(patsubst src/%.cpp,$(B)/%.o,$(SRCS)) $(B)/sqlite3.o $(B)/miniz.o $(RES)
 UI = $(wildcard ui/*)
 
 all: $(B)/MailArchiver$(EXT)
@@ -42,6 +43,10 @@ all: $(B)/MailArchiver$(EXT)
 $(B)/ui_data.h: $(UI) VERSION tools/embed.py
 	@mkdir -p $(B)
 	python3 tools/embed.py ui $(B)/ui_data.h
+
+$(B)/re2/%.o: $(TP)/re2/%.cc
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(B)/%.o: src/%.cpp VERSION $(wildcard src/*.h src/*.inc) $(B)/ui_data.h
 	@mkdir -p $(B)

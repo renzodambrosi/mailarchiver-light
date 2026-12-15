@@ -80,6 +80,46 @@ with tempfile.TemporaryDirectory() as tmp:
             api("import/path",dict(root="i",path="pdf.eml"))
             wait(lambda:api("search",dict(q="Parolacolibri"))["total"]==1)
             print("PDF OK")
+        from email.message import EmailMessage
+        from urllib.error import HTTPError
+        samples = [("Scontrino", "scappato cane"), ("Info", "Scontrino 123 pagamento"),
+                   ("Notizie", "scappato cavallo"), ("Altro", "cane e pagamento"),
+                   ("Nota", "scappato"), ("Modello", "a & b (2026)")]
+        for i,(subject,content) in enumerate(samples):
+            msg=EmailMessage()
+            msg["Subject"]=subject
+            msg["Message-ID"]=f"<sample{i}@example.org>"
+            msg.set_content(("abc "*1200 if i==2 else "")+content,cte="base64")
+            if i==0:
+                msg.add_attachment("pagamento ricevuto",filename="nota.txt")
+            (folder/f"ex{i}.eml").write_bytes(msg.as_bytes())
+        job=api("import/path",dict(root="i",path=""))["job_id"]
+        wait(lambda:api(f"jobs/{job}")["status"]=="done")
+        wait(lambda:api("search",dict(q="ricevuto"))["total"]==1)
+        def check(n,query,body=False,regex=False):
+            c=dict(adv=[dict(field="text",value=query,regex=regex)]) if body else dict(q=query,q_regex=regex)
+            assert api("search",c)["total"]==n,(query,api("search",c))
+            assert api("search/count",c)["total"]==n
+        for body in [True,False]:
+            check(2,"(scappato & (cavallo | cane))",body)
+            check(2,"scappato&cane|cavallo",body)
+            check(1 if body else 2,"scontrino & pagamento",body)
+            check(2 if body else 3,"scontrino | pagamento",body)
+            check(1,r"scontrino\s+\d+",body,True)
+            check(2,"scappato.*(cavallo|cane)",body,True)
+            check(1,r"a & b \(2026\)",body,True)
+        check(1,"ricevuto",False,True)
+        check(0,"ricevuto",True,True)
+        check(0,"(?-i)SCONTRINO",False,True)
+        for c in [dict(q="a &"),dict(q="(a | b"),dict(q="a||b"),dict(q="[",q_regex=True)]:
+            try: api("search",c)
+            except HTTPError as e: assert e.code==400
+            else: raise AssertionError(c)
+        c=dict(q="SCONTRINO|altro",q_regex=True,adv=[dict(field="text",value=r"\d+",regex=True)])
+        api("filters",dict(name="Regex",criteria=c))
+        saved=api("filters")["filters"][-1]["criteria"]
+        assert saved==c and api("search",saved)["total"]==1
+        print("Boolean & RE2 OK")
         print("OK",version,sys.argv[1])
     finally:
         proc.terminate()

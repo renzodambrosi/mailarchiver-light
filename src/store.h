@@ -32,7 +32,7 @@ std::string moved_folder(const std::string& vfolder);
 std::string norm_folder(const std::string& path);   // lancia std::invalid_argument se non valido
 
 // Byte originali del messaggio (lancia se l'email non esiste o è nel cestino locale)
-std::string load_raw(int64_t email_id);
+std::string load_raw(int64_t email_id, bool body_only = false);
 // true se l'originale si ricostruisce esattamente (hash identico)
 bool verify_email(int64_t email_id);
 

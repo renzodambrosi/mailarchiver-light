@@ -73,6 +73,11 @@ Serve a portare nell'archivio email che hai nel client di posta (Thunderbird, Ou
 Le cartelle di questo account appaiono sempre vuote. Copia o sposta le email in INBOX o in cartelle che crei: vengono archiviate identiche nella cartella «IMAP/<nome cartella>» e il client riceve la conferma solo dopo il salvataggio, quindi anche uno «sposta» non perde messaggi.
 Le impostazioni sono nella sezione [imap_deposito] di MailArchiver.ini (porta, indirizzo, utente, password). La connessione non è cifrata: lascia indirizzo = 127.0.0.1 se non ti serve depositare da altri PC. Spegni il server quando non lo usi.
 =8. Cercare
+Nei campi Cerca ovunque e Testo clicca su ⓘ per gli esempi. Testo cerca solo nel corpo.
+*scontrino & pagamento@servono entrambe le parole, anche in campi diversi in Cerca ovunque.
+*scontrino | pagamento@basta una delle due.
+*(scappato & (cavallo | cane))@scappato insieme ad almeno uno dei due animali. Senza parentesi & precede |.
+Attiva Regex per usare espressioni regolari RE2 nel singolo campo. Ad esempio scontrino [0-9]+ trova Scontrino 123. In questa modalità & è letterale. Le maiuscole sono ignorate, gli accenti contano. Su archivi grandi limita prima le date. I filtri salvano entrambe le opzioni.
 Nella casella di ricerca scrivi parole qualsiasi: vengono cercate in oggetto, mittente, destinatari, testo e allegati. Le maiuscole e gli accenti non contano.
 *"frase esatta"@tra virgolette.
 *-parola@esclude le email che la contengono.

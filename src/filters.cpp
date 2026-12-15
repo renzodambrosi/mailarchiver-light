@@ -67,7 +67,7 @@ std::string describe(const json& c) {
     static const std::map<std::string, std::string> names = {{"from", "Da"}, {"to", "A"}, {"cc", "CC"}, {"bcc", "CCN"},
         {"subject", "Oggetto"}, {"text", "Testo"}, {"attachments", "Allegati"}, {"folder", "Cartella"}, {"any", "Ovunque"}};
     std::vector<std::string> parts;
-    if (!c.value("q", "").empty()) parts.push_back("ovunque \"" + c.value("q", "") + "\"");
+    if (!c.value("q", "").empty()) parts.push_back(std::string(c.contains("q_regex") && c["q_regex"] == true ? "Regex " : "") + "ovunque \"" + c.value("q", "") + "\"");
     if (c.contains("adv") && c["adv"].is_array()) {
         int i = 0;
         for (auto& a : c["adv"]) {
@@ -75,6 +75,7 @@ std::string describe(const json& c) {
             auto n = names.find(f);
             std::string s = (n == names.end() ? f : n->second) + (a.value("not", false) ? " non contiene" : " contiene") + " \"" +
                             a.value("value", "") + "\"";
+            if (a.contains("regex") && a["regex"] == true) s = "Regex " + s;
             if (i++) s = (util::lower(a.value("op", "")) == "or" ? "O " : "E ") + s;
             parts.push_back(s);
         }
@@ -172,7 +173,8 @@ json clean_criteria(const json& c) {
     json out = json::object();
     for (auto k : {"q", "date_from", "date_to", "vfolder"})
         if (c.contains(k) && c[k].is_string() && !c[k].get<std::string>().empty()) out[k] = c[k];
-    if (c.value("has_attachments", false)) out["has_attachments"] = true;
+    for (auto k : {"q_regex","legacy_search"}) if (c.contains(k) && c[k] == true) out[k] = true;
+    if (c.contains("has_attachments") && c["has_attachments"] == true) out["has_attachments"] = true;
     json adv = json::array();
     if (c.contains("adv") && c["adv"].is_array())
         for (auto& a : c["adv"])

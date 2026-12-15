@@ -33,7 +33,7 @@ h2 { font-size: 17px; margin: 18px 0 10px; } h3 { font-size: 15px; margin: 18px 
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 8px 0; max-width: 900px; }
 
 .searchbar { display: flex; gap: 8px; }
-.searchbar input { flex: 1; font-size: 15px; padding: 8px 12px; }
+.searchbar #q { min-width: 0; flex: 1; font-size: 15px; padding: 8px 12px; }
 .adv { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-top: 8px; }
 .adv-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
 .adv-row > label:first-child { width: 110px; color: var(--muted); }
@@ -220,3 +220,10 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .fa-rm { padding: 0 6px; margin-left: 4px; font-size: 11px; line-height: 18px; }
 
 #import-ini-path { overflow-wrap: anywhere; user-select: all; }
+
+.text-query { display:flex; gap:6px; align-items:center; min-width:0 }
+.text-query input[data-field] { min-width:0; flex:1 }
+.query-info { font-size:18px; padding:2px 6px }
+#query-guide { width:min(540px,90vw); max-height:85vh; overflow:auto; line-height:1.45 }
+#query-guide code { font-weight:bold; overflow-wrap:anywhere }
+#query-guide h4 { border-top:1px solid #aaa6; padding-top:12px }

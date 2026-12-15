@@ -1,6 +1,8 @@
 #include "search.h"
 
 #include <map>
+#include "mime.h"
+#include "re2/re2.h"
 
 #include "store.h"
 #include "util.h"
@@ -69,6 +71,8 @@ std::string free_text(Q& q, const std::string& text) {
     return "(" + util::join(ors, " OR ") + ")";
 }
 
+#include "expression.inc"
+
 std::string field(Q& q, const std::string& f, std::string value) {
     value = util::trim(value);
     if (value.empty()) return "";
@@ -120,15 +124,23 @@ void bind_all(db::Stmt& s, const std::vector<json>& args) {
 
 }  // namespace
 
+void register_functions(sqlite3* c) {
+    sqlite3_create_function(c,"ma_match",-1,SQLITE_UTF8|SQLITE_DIRECTONLY,nullptr,match_sql,nullptr,nullptr);
+    sqlite3_create_function(c,"ma_body",2,SQLITE_UTF8|SQLITE_DIRECTONLY,c,match_sql,nullptr,nullptr);
+}
+
 Where build_where(const json& params) {
     Q q;
     std::vector<std::string> conds;
-    std::string text = util::trim(jstr(params, "q"));
-    if (!text.empty()) conds.push_back(free_text(q, text));
+    bool legacy = jbool(params,"legacy_search");
+    auto text = jstr(params,"q");
+    if (!util::trim(text).empty()) conds.push_back(expression(q,text,false,jbool(params,"q_regex"),legacy));
     std::string expr;
     if (params.contains("adv") && params["adv"].is_array()) {
         for (auto& c : params["adv"]) {
-            std::string sub = field(q, jstr(c, "field"), jstr(c, "value"));
+            auto name = jstr(c,"field"), value = jstr(c,"value");
+            if (util::trim(value).empty()) continue;
+            std::string sub = name == "text" ? expression(q,value,true,jbool(c,"regex"),legacy) : field(q,name,value);
             if (sub.empty()) continue;
             if (jbool(c, "not")) sub = "NOT " + sub;
             std::string op = util::lower(jstr(c, "op")) == "or" ? "OR" : "AND";

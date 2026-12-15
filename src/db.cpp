@@ -1,4 +1,5 @@
 #include "db.h"
+#include "search.h"
 
 #include <chrono>
 #include <mutex>
@@ -116,6 +117,7 @@ sqlite3* conn() {
         sqlite3_exec(t_conn.c, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; "
                                "PRAGMA temp_store=MEMORY; PRAGMA cache_size=-65536; PRAGMA mmap_size=268435456;",
                      nullptr, nullptr, nullptr);
+        search::register_functions(t_conn.c);
         sqlite3_create_function(t_conn.c, "ulower", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nullptr, ulower, nullptr, nullptr);
     }
     return t_conn.c;
@@ -340,6 +342,10 @@ CREATE TABLE IF NOT EXISTS filters (
 
 void init_schema() {
     exec(SCHEMA);
+    if (meta_get("boolean_filters").empty()) {
+        exec("UPDATE filters SET criteria=json_set(criteria,'$.legacy_search',1) WHERE json_valid(criteria)");
+        meta_set("boolean_filters","1");
+    }
     if (meta_get("schema_version").empty()) meta_set("schema_version", "1");
 }
 

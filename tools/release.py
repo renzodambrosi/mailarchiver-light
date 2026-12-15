@@ -34,6 +34,7 @@ def package(version, targets):
         if "linux" in targets:
             from linux_packages import build
             build(stage,version)
+        shutil.copy2("third_party/re2/LICENSE",stage/"RE2-LICENSE.txt")
         hashes=[]
         for path in sorted(stage.rglob("*")):
             if path.is_file():

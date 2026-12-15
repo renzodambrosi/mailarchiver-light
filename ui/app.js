@@ -49,9 +49,16 @@ function buildAdv() {
     </div>`).join("");
 }
 buildAdv();
+const textInput = $('[data-field="text"]');
+textInput.insertAdjacentHTML("beforebegin", '<div class="text-query"><label class="chk"><input type="checkbox" id="text-regex"> Regex</label><button type="button" class="query-info" aria-label="Guida alla ricerca nel testo" title="Ricerca booleana e regex">ⓘ</button></div>');
+$(".text-query").prepend(textInput);
+$$(".query-info").forEach(button => button.onclick = () => $("#query-guide").showModal());
+let legacySearch = false;
+for (const el of [$("#q"), textInput, $("#q-regex"), $("#text-regex")])
+  el.addEventListener("input", () => { legacySearch = false; });
 $("#adv-toggle").addEventListener("click", () => $("#adv").classList.toggle("hidden"));
 $("#reset").addEventListener("click", () => {
-  $("#q").value = "";
+  $("#q").value = ""; $("#q-regex").checked = legacySearch = false;
   $$("#adv input").forEach((i) => { if (i.type === "checkbox") i.checked = false; else i.value = ""; });
   $$("#adv-fields select[data-op]").forEach((s) => { s.value = "AND"; });
   countKey = null;
@@ -59,9 +66,9 @@ $("#reset").addEventListener("click", () => {
 });
 
 function searchParams() {
-  const adv = ADV_FIELDS.map(([k]) => ({ field: k, value: $(`[data-field="${k}"]`).value, op: $(`[data-op="${k}"]`).value, not: $(`[data-not="${k}"]`).checked })).filter((c) => c.value.trim());
+  const adv = ADV_FIELDS.map(([k]) => ({ field: k, ...(k === "text" ? {regex: $("#text-regex").checked} : {}), value: $(`[data-field="${k}"]`).value, op: $(`[data-op="${k}"]`).value, not: $(`[data-not="${k}"]`).checked })).filter((c) => c.value.trim());
   return {
-    q: $("#q").value, adv, date_from: $("#date_from").value || null, date_to: $("#date_to").value || null,
+    q: $("#q").value, q_regex: $("#q-regex").checked, legacy_search: legacySearch, adv, date_from: $("#date_from").value || null, date_to: $("#date_to").value || null,
     has_attachments: $("#has_att").checked || null, vfolder: state.trash ? null : ($("#vfolder").value || null),
     trash: state.trash || null,
   };
@@ -104,7 +111,9 @@ async function doSearch() {
     state.items = r.items; state.selected.clear();
     renderResults();
   } catch (e) {
-    if (e.name === "AbortError") return;
+    if (e.name === "AbortError" || ctl !== searchCtl) return;
+    state.items = []; state.selected.clear(); state.total = 0; countKey = null;
+    renderResults();
     toast(e.message);
   } finally {
     if (ctl === searchCtl) setBusy(false);
@@ -580,11 +589,12 @@ async function applyFilterNow(f) {
   } catch (e) { toast(e.message, 8000); }
 }
 function applyCriteria(c) {
-  $("#q").value = c.q || "";
+  $("#q").value = c.q || ""; $("#q-regex").checked = !!c.q_regex; legacySearch = !!c.legacy_search;
   $$("#adv input").forEach((i) => { if (i.type === "checkbox") i.checked = false; else i.value = ""; });
   $$("#adv-fields select[data-op]").forEach((s) => { s.value = "AND"; });
   for (const a of c.adv || []) {
     const inp = $(`[data-field="${a.field}"]`); if (!inp) continue;
+    if (a.field === "text") $("#text-regex").checked = !!a.regex;
     inp.value = a.value; $(`[data-op="${a.field}"]`).value = String(a.op || "AND").toUpperCase(); $(`[data-not="${a.field}"]`).checked = !!a.not;
   }
   $("#date_from").value = c.date_from || ""; $("#date_to").value = c.date_to || ""; $("#has_att").checked = !!c.has_attachments;

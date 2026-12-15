@@ -225,7 +225,7 @@ Result store_message(const std::string& raw, const std::vector<Location>& locs, 
     return {id, true};
 }
 
-std::string load_raw(int64_t email_id) {
+std::string load_raw(int64_t email_id, bool body_only) {
     auto s = db::q("SELECT skel, segs, purged_at FROM emails WHERE id=?", email_id);
     if (!s.step()) throw std::runtime_error("email inesistente");
     if (!s.null(2)) throw std::runtime_error("email nel cestino locale: il contenuto è stato eliminato");
@@ -233,6 +233,18 @@ std::string load_raw(int64_t email_id) {
     if (!util::inflate(s.blob(0), skel)) throw std::runtime_error("contenuto danneggiato");
     if (s.null(1)) return skel;
     json segs = json::parse(s.str(1));
+    if (body_only) {
+        // Evita di leggere i blob degli allegati durante una scansione regex.
+        auto root = mime::parse(skel);
+        auto [plain,html] = mime::body_parts(root);
+        json selected = json::array();
+        for (auto& segment : segs) {
+            auto offset = segment.at("o").get<size_t>();
+            if ((plain && plain->body_start == offset) || (html && html->body_start == offset))
+                selected.push_back(segment);
+        }
+        segs = std::move(selected);
+    }
     auto get_blob = db::q("SELECT data FROM blobs WHERE sha256=?");
     return rebuild(skel, segs, [&](const std::string& sha) {
         get_blob.reset();

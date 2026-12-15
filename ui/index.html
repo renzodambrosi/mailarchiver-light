@@ -36,6 +36,8 @@
   <form id="search-form" class="searchbar">
     <button type="button" id="tree-show" class="hidden" title="Mostra le cartelle">📁 Cartelle »</button>
     <input id="q" type="search" placeholder="Cerca ovunque: testo, mittente, destinatari, oggetto, allegati, documenti, OCR…" autocomplete="off">
+    <label class="chk"><input type="checkbox" id="q-regex"> Regex</label>
+    <button type="button" class="query-info" aria-label="Guida a Cerca ovunque" title="Ricerca booleana e regex">ⓘ</button>
     <button type="submit" class="primary">Cerca</button>
     <button type="button" id="adv-toggle">Ricerca avanzata ▾</button>
     <button type="button" id="reset">Azzera</button>
@@ -472,5 +474,18 @@
 
 <div id="toast" class="toast hidden"></div>
 <script src="/static/app.js"></script>
+<dialog id="query-guide" aria-labelledby="guide-title">
+  <form method="dialog"><button style="float:right">Chiudi</button></form>
+  <h3 id="guide-title">Come cercare</h3>
+  <p><b>Cerca ovunque</b> include intestazioni, corpo, nomi e contenuti indicizzati degli allegati, anche OCR. <b>Testo</b> cerca solo nel corpo.</p>
+  <h4>Ricerca booleana · Regex disattivata</h4>
+  <p><code>scontrino &amp; pagamento</code> richiede entrambe le parole nella stessa email, anche in campi diversi se cerchi ovunque.</p>
+  <p><code>scontrino | pagamento</code> richiede almeno una parola.</p>
+  <p><code>(scappato &amp; (cavallo | cane))</code> richiede “scappato” e almeno uno tra “cavallo” e “cane”. Senza parentesi, &amp; precede |. Usa le virgolette per una frase.</p>
+  <h4>Regex attivata · espressioni regolari</h4>
+  <p>Scrivi il modello senza barre iniziali o finali. <code>scontrino\s+\d+</code> trova “Scontrino 123”. <code>scappato.*(cavallo|cane)</code> cerca nella stessa riga “scappato” seguito da “cavallo” o “cane”.</p>
+  <p><code>&amp;</code> è letterale, <code>|</code> indica alternative e <code>()</code> raggruppa. Per cercare una parentesi usa <code>\(</code>. Ogni campo viene esaminato separatamente, ignorando maiuscole e minuscole. Usa <code>(?-i)</code> per distinguerle.</p>
+  <p>RE2 non supporta lookaround o riferimenti a gruppi precedenti. Su archivi grandi limita prima le date o la cartella perché la scansione può essere lenta.</p>
+</dialog>
 </body>
 </html>

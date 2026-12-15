@@ -13,6 +13,7 @@ Mail Archiver Light con interfaccia web locale, SQLite, IMAP e importazione PST.
 install -Dm755 /work/build/linux/MailArchiver %{buildroot}/usr/bin/%{name}
 install -Dm755 /opt/readpst %{buildroot}/usr/libexec/%{name}/readpst
 install -Dm644 /deps/libpst-0.6.76/COPYING %{buildroot}/usr/share/licenses/%{name}/COPYING.libpst
+install -Dm644 /work/third_party/re2/LICENSE %{buildroot}/usr/share/licenses/%{name}/RE2-LICENSE.txt
 install -Dm644 /work/packaging/%{name}.desktop %{buildroot}/usr/share/applications/%{name}.desktop
 install -Dm644 /work/packaging/%{name}.svg %{buildroot}/usr/share/icons/hicolor/scalable/apps/%{name}.svg
 install -d %{buildroot}/usr/share/doc/%{name}
