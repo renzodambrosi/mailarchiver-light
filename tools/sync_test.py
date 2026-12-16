@@ -27,6 +27,10 @@ def test_batch(api, wait, restart, count=2005,dbpath=None,base=None):
                 elif cmd.startswith("UID SEARCH"):
                     data = ("* SEARCH "+" ".join(map(str,range(1,self.server.count+1)))+"\r\n").encode()
                 elif cmd.startswith("UID FETCH"):
+                    if self.server.gate:
+                        self.server.gate=False
+                        self.server.fetching.set()
+                        assert self.server.release.wait(15)
                     for uid in cmd.split()[2].split(","):
                         remote_uid=uid
                         if uid=="9003": uid="3"
@@ -62,6 +66,9 @@ def test_batch(api, wait, restart, count=2005,dbpath=None,base=None):
             raise AssertionError(path)
 
     with socketserver.TCPServer(("127.0.0.1",0),Mailbox) as server:
+        server.gate=False
+        server.fetching=threading.Event()
+        server.release=threading.Event()
         server.uidplus=False
         server.deletions=[]
         server.moves=[]
@@ -82,7 +89,16 @@ def test_batch(api, wait, restart, count=2005,dbpath=None,base=None):
             api(actions,dict(type="export",params=dict(format=fmt)))
         api(actions,dict(type="assign",params=dict(folder="BatchDone",exclusive=True)))
         server.count=count
+        server.gate=True
         job=sync()
+        assert server.fetching.wait(10)
+        api(f"jobs/{job}/pause",{})
+        server.release.set()
+        finished(job,"paused")
+        assert next(j for j in api("jobs") if j["id"]==job)["pausable"]
+        rejected(f"accounts/{acc}/sync",{},409)
+        api(f"jobs/{job}/resume",{})
+        print("IMAP pause, exclusion and resume OK")
         assert finished(job,"waiting")["result"]["new"]==count-1
         before=len(api("exports"))
         restart()

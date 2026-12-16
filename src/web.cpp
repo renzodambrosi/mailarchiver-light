@@ -977,9 +977,11 @@ void setup(httplib::Server& svr) {
     svr.Get("/api/jobs", wrap([](const httplib::Request& req, httplib::Response& res) {
         int64_t limit = std::max<int64_t>(1, std::min<int64_t>(std::stoll(qparam(req, "limit", "50")), 1000));
         auto rows = db::rows("SELECT id, type, params, status, progress, total, message, result, created_at, started_at, finished_at "
-                                "FROM jobs WHERE status IN ('waiting','indexing','running','queued') OR id IN "
+                                "FROM jobs WHERE status IN ('waiting','indexing','running','pausing','paused','queued') OR id IN "
                                 "(SELECT id FROM jobs ORDER BY id DESC LIMIT ?) ORDER BY id DESC", limit);
         for (auto& row : rows) {
+            row["pausable"]=(row["type"]=="imap_sync" || row["type"]=="import_path") &&
+                              !row["params"].contains("sync_filters");
             row["params"].erase("sync_filters");
             localize(req,row,"message");
         }
@@ -1011,10 +1013,20 @@ void setup(httplib::Server& svr) {
         localize(req,j,"log");
         send_json(res, j);
     }));
+    svr.Post(R"(/api/jobs/(\d+)/(pause|resume))", wrap([](const httplib::Request& req, httplib::Response& res) {
+        const bool pause=req.matches[2].str()=="pause";
+        std::string sql=pause ?
+            "UPDATE jobs SET status='pausing' WHERE status='running'" :
+            "UPDATE jobs SET status='running' WHERE status IN ('paused','pausing')";
+        db::run(sql+" AND id=? AND cancel_requested=0 AND type IN ('import_path','imap_sync') "
+                    "AND json_type(params,'$.sync_filters') IS NULL",id_param(req));
+        if (!db::changes()) throw HttpError(409,"Stato attività cambiato");
+        send_json(res,{{"ok",true}});
+    }));
     svr.Post(R"(/api/jobs/(\d+)/cancel)", wrap([](const httplib::Request& req, httplib::Response& res) {
         int64_t id = id_param(req);
         db::run("UPDATE jobs SET status='cancelled', finished_at=? WHERE id=? AND status IN ('queued','indexing')", util::now(), id);
-        db::run("UPDATE jobs SET cancel_requested=1 WHERE id=? AND status='running'", id);
+        db::run("UPDATE jobs SET cancel_requested=1 WHERE id=? AND status IN ('paused','pausing','running')", id);
         send_json(res, {{"ok", true}});
     }));
 

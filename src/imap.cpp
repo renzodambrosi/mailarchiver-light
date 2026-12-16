@@ -800,15 +800,27 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
     int moved=0, removed=0, skipped=0;
     int64_t n_new = 0, n_dup = 0, n_err = 0, processed = 0, n_exch = 0;
     try {
-        Client cl(acc);
-        cl.connect();
-        if (!cl.is_gmail()) {
+        auto cl=std::make_unique<Client>(acc);
+        cl->connect();
+        // An idle IMAP session may time out. Reconnect and verify the UID namespace.
+        auto checkpoint=[&](const std::string& folder="", int64_t uv=0, bool writable=false) {
+            if (!ctx.checkpoint()) return;
+            cl.reset();
+            auto current=load_account(acc.id);
+            if (current.host!=acc.host || current.port!=acc.port || current.username!=acc.username ||
+                current.provider!=acc.provider) throw std::runtime_error("IMAP configuration changed");
+            cl=std::make_unique<Client>(current);
+            cl->connect();
+            if (!folder.empty() && (!uv || (writable ? cl->select_rw(folder) : cl->select(folder))!=uv))
+                throw std::runtime_error("UIDVALIDITY changed");
+        };
+        if (!cl->is_gmail()) {
             int64_t n = remove_exchange_placeholders(acc.id);
             if (n) ctx.log("tolti dall'archivio " + std::to_string(n) + " messaggi sostitutivi di Exchange (\"Retrieval using the IMAP4 protocol failed\"): verranno riscaricati");
         }
-        auto folders = cl.folders();
+        auto folders = cl->folders();
         std::vector<Folder> targets;
-        if (cl.is_gmail()) {
+        if (cl->is_gmail()) {
             if (auto am = all_mail(folders)) {
                 targets.push_back(*am);
                 ctx.log("Gmail: sincronizzo solo '" + am->name + "' (le etichette diventano cartelle)");
@@ -827,9 +839,9 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
         std::vector<Plan> plan;
         int64_t total = 0;
         for (auto& f : targets) {
-            ctx.check_cancel();
-            int64_t uv = cl.select(f.raw);
-            auto server = cl.uid_search(crit);
+            checkpoint();
+            int64_t uv = cl->select(f.raw);
+            auto server = cl->uid_search(crit);
             std::set<int64_t> known;
             {
                 auto s = db::q("SELECT uid FROM email_locations WHERE account_id=? AND folder=? AND uidvalidity=? AND uid IS NOT NULL",
@@ -842,8 +854,9 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
             if (ranged && !uids.empty()) {
                 std::vector<int64_t> keep;
                 for (size_t i = 0; i < uids.size(); i += 500) {
+                    checkpoint(f.raw,uv);
                     std::vector<int64_t> chunk(uids.begin() + i, uids.begin() + std::min(uids.size(), i + 500));
-                    for (auto& it : cl.fetch(chunk, "(UID INTERNALDATE)"))
+                    for (auto& it : cl->fetch(chunk, "(UID INTERNALDATE)"))
                         if (it.internal_date && (!dt_from || *it.internal_date >= *dt_from) && (!dt_to || *it.internal_date <= *dt_to))
                             keep.push_back(it.uid);
                 }
@@ -854,23 +867,24 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
             plan.push_back({f, uv, uids});
         }
         ctx.update(0, total, std::to_string(total) + " messaggi da scaricare", true);
-        std::string items = std::string("(UID FLAGS INTERNALDATE BODY.PEEK[]") + (cl.is_gmail() ? " X-GM-LABELS)" : ")");
+        std::string items = std::string("(UID FLAGS INTERNALDATE BODY.PEEK[]") + (cl->is_gmail() ? " X-GM-LABELS)" : ")");
         for (auto& p : plan) {
-            cl.select(p.f.raw);
+            checkpoint();
+            if (cl->select(p.f.raw)!=p.uv) throw std::runtime_error("UIDVALIDITY changed");
             ctx.log("cartella " + p.f.name + ": " + std::to_string(p.uids.size()) + " nuovi");
             for (size_t i = 0; i < p.uids.size(); i += 25) {
-                ctx.check_cancel();
+                checkpoint(p.f.raw,p.uv);
                 std::vector<int64_t> chunk(p.uids.begin() + i, p.uids.begin() + std::min(p.uids.size(), i + 25));
-                auto fetched = cl.fetch(chunk, items);
+                auto fetched = cl->fetch(chunk, items);
                 db::Tx tx;
                 for (auto& it : fetched) {
                     if (!it.has_body) { ++n_err; continue; }
-                    if (!cl.is_gmail() && exchange_placeholder(it.body)) {
+                    if (!cl->is_gmail() && exchange_placeholder(it.body)) {
                         // riprova il singolo messaggio in due modi; se Exchange insiste, non archiviare il sostitutivo
                         bool ok = false;
                         for (const char* alt : {"(UID BODY.PEEK[])", "(UID RFC822)"}) {
                             try {
-                                for (auto& again : cl.fetch({it.uid}, alt))
+                                for (auto& again : cl->fetch({it.uid}, alt))
                                     if (again.uid == it.uid && again.has_body && !exchange_placeholder(again.body)) { it.body = again.body; ok = true; }
                             } catch (const std::exception&) {}
                             if (ok) break;
@@ -884,12 +898,12 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                         }
                     }
                     std::vector<std::string> vfs;
-                    if (cl.is_gmail() && !it.labels.empty()) {
+                    if (cl->is_gmail() && !it.labels.empty()) {
                         for (auto& l : it.labels) {
                             auto m = GMAIL_LABELS.find(util::lower(l));
                             vfs.push_back(acc.name + "/" + (m == GMAIL_LABELS.end() ? l : m->second));
                         }
-                    } else if (cl.is_gmail()) {
+                    } else if (cl->is_gmail()) {
                         vfs.push_back(acc.name + "/Archivio");
                     } else {
                         vfs.push_back(acc.name + "/" + util::replace_all(p.f.name, p.f.delim, "/"));
@@ -934,10 +948,10 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
             const auto* trash=trash_folder(folders);
             const auto mode=ctx.params.value("retention_mode","trash");
             const bool permanent=mode=="permanent";
-            const bool viaTrash=!permanent || cl.is_gmail();
-            if (permanent && !cl.has_cap("UIDPLUS"))
+            const bool viaTrash=!permanent || cl->is_gmail();
+            if (permanent && !cl->has_cap("UIDPLUS"))
                 throw std::runtime_error("UIDPLUS unavailable");
-            if (viaTrash && (!trash || !cl.has_cap("MOVE")))
+            if (viaTrash && (!trash || !cl->has_cap("MOVE")))
                 throw std::runtime_error("IMAP MOVE / Trash unavailable");
             const int64_t cutoff=sync_start-int64_t(days)*86400;
             for (const auto& p:plan) {
@@ -946,20 +960,20 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                     p.f.flags.count("\\drafts")) continue;
                 int64_t last=0;
                 for (;;) {
-                    ctx.check_cancel();
+                    checkpoint(folder,p.uv,true);
                     auto page=db::rows("SELECT DISTINCT l.uid,l.email_id,e.raw_sha256 FROM email_locations l "
                         "JOIN emails e ON e.id=l.email_id WHERE l.account_id=? AND l.folder=? AND l.uidvalidity=? "
                         "AND l.uid>? AND l.internal_date<? AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL "
                         "AND e.skel IS NOT NULL ORDER BY l.uid LIMIT 8",acc.id,folder,p.uv,last,cutoff);
                     if (page.empty()) break;
-                    if (!last && cl.select_rw(folder)!=p.uv) { ++skipped; break; }
+                    if (!last && cl->select_rw(folder)!=p.uv) { ++skipped; break; }
                     std::vector<int64_t> ids;
                     for (auto& r:page) ids.push_back(r["uid"].get<int64_t>());
                     last=ids.back();
                     std::vector<std::string> valid;
                     std::map<int64_t,std::string> gmailHashes;
-                    const bool gmailPurge=permanent && cl.is_gmail();
-                    for (auto& item:cl.fetch(ids,gmailPurge ? "(UID INTERNALDATE X-GM-MSGID BODY.PEEK[])" :
+                    const bool gmailPurge=permanent && cl->is_gmail();
+                    for (auto& item:cl->fetch(ids,gmailPurge ? "(UID INTERNALDATE X-GM-MSGID BODY.PEEK[])" :
                                                        "(UID INTERNALDATE BODY.PEEK[])")) {
                         if (gmailPurge && item.gm_msgid<=0) continue;
                         if (!item.has_body || !item.internal_date || *item.internal_date>=cutoff) continue;
@@ -983,22 +997,22 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                     checkPolicy();
                     // Never use unqualified EXPUNGE: other clients may have marked unrelated mail.
                     auto erase=[&](const std::string& uids) {
-                        cl.must("UID STORE "+uids+" +FLAGS.SILENT (\\Deleted)");
-                        cl.must("UID EXPUNGE "+uids);
+                        cl->must("UID STORE "+uids+" +FLAGS.SILENT (\\Deleted)");
+                        cl->must("UID EXPUNGE "+uids);
                     };
                     if (!viaTrash) {
                         erase(util::join(valid,","));
                         removed+=int(valid.size());
                     } else {
-                        cl.must("UID MOVE "+util::join(valid,",")+" "+quote(trash->raw));
+                        cl->must("UID MOVE "+util::join(valid,",")+" "+quote(trash->raw));
                         moved+=int(valid.size());
                         if (gmailPurge) {
                             // Gmail removes labels outside Trash. Re-identify each message in Trash.
-                            if (!cl.select_rw(trash->raw)) throw std::runtime_error("Trash UIDVALIDITY unavailable");
+                            if (!cl->select_rw(trash->raw)) throw std::runtime_error("Trash UIDVALIDITY unavailable");
                             for (const auto& entry:gmailHashes) {
-                                auto candidates=cl.uid_search("X-GM-MSGID "+std::to_string(entry.first));
+                                auto candidates=cl->uid_search("X-GM-MSGID "+std::to_string(entry.first));
                                 if (candidates.size()!=1) { ++skipped; continue; }
-                                auto copy=cl.fetch(candidates,"(UID X-GM-MSGID BODY.PEEK[])");
+                                auto copy=cl->fetch(candidates,"(UID X-GM-MSGID BODY.PEEK[])");
                                 if (copy.size()!=1 || copy.front().uid!=candidates.front() ||
                                     copy.front().gm_msgid!=entry.first || !copy.front().has_body ||
                                     util::sha256_hex(copy.front().body)!=entry.second) { ++skipped; continue; }
@@ -1007,7 +1021,7 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                                 --moved;
                                 ++removed;
                             }
-                            if (cl.select_rw(folder)!=p.uv) throw std::runtime_error("UIDVALIDITY changed");
+                            if (cl->select_rw(folder)!=p.uv) throw std::runtime_error("UIDVALIDITY changed");
                         }
                     }
                     for (auto& uid:valid)

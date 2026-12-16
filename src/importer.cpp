@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <chrono>
 #include <regex>
 
 #include "config.h"
@@ -24,12 +25,14 @@ struct Importer {
     int64_t bytes_done = 0, missing_stores = 0, skipped_deleted = 0;
     int pending = 0;
     std::unique_ptr<db::Tx> tx;
+    std::chrono::steady_clock::time_point last_commit=std::chrono::steady_clock::now();
+    int archive_depth=0;
 
     std::string summary() const {
         std::string counts = "nuove " + std::to_string(n_new) + ", già presenti " + std::to_string(n_dup) + ", errori " + std::to_string(n_err);
         if (missing_stores) counts += ", indici senza posta locale " + std::to_string(missing_stores);
         if (skipped_deleted) counts += ", messaggi già eliminati " + std::to_string(skipped_deleted);
-        return counts;
+        return archive_depth ? "2/2 · Importazione · "+counts : counts;
     }
 
     // Google Takeout: X-Gmail-Labels diventa una cartella per etichetta
@@ -89,13 +92,15 @@ struct Importer {
             n_err++;
             if (ctx) ctx->log("ERRORE " + source_path + ": " + e.what());
         }
-        if (++pending >= 200) commit();
+        if (++pending >= 200 || std::chrono::steady_clock::now()-last_commit >= std::chrono::seconds(1)) commit();
         if (ctx) ctx->update(bytes_done, {}, summary());
     }
 
     void commit() {
         if (tx) { tx->commit(); tx.reset(); }
         pending = 0;
+        last_commit=std::chrono::steady_clock::now();
+        if (ctx) ctx->checkpoint();
     }
 };
 
@@ -340,8 +345,13 @@ void extract_zip(const fs::path& zip, const fs::path& dest, jobs::Ctx* ctx) {
     auto size = _ftelli64(f);
     _fseeki64(f, 0, SEEK_SET);
     if (!mz_zip_reader_init_cfile(&za, f, (mz_uint64)size, 0)) { fclose(f); throw std::runtime_error("zip non valido: " + zp); }
+    struct ZipGuard {
+        mz_zip_archive* za; FILE* f;
+        ~ZipGuard() { mz_zip_reader_end(za); fclose(f); }
+    } guard{&za,f};
     mz_uint n = mz_zip_reader_get_num_files(&za);
     for (mz_uint i = 0; i < n; i++) {
+        if (ctx) ctx->update(_ftelli64(f),{}, "1/2 · Estrazione ZIP");
         mz_zip_archive_file_stat st;
         if (!mz_zip_reader_file_stat(&za, i, &st) || st.m_is_directory) continue;
         std::string name = st.m_filename;
@@ -357,8 +367,7 @@ void extract_zip(const fs::path& zip, const fs::path& dest, jobs::Ctx* ctx) {
         fclose(out);
         if (!ok && ctx) ctx->log("zip: impossibile estrarre " + name);
     }
-    mz_zip_reader_end(&za);
-    fclose(f);
+
 }
 
 // Lettura a flusso di un file, eventualmente compresso con gzip (anche più membri concatenati)
@@ -377,6 +386,7 @@ public:
         if (gz_ && init_) mz_inflateEnd(&zs_);
         if (f_) fclose(f_);
     }
+    int64_t position() const { return _ftelli64(f_)-(gz_ ? zs_.avail_in : 0); }
     // legge esattamente n byte (meno solo a fine file)
     size_t read(char* out, size_t n) {
         size_t got = 0;
@@ -455,6 +465,7 @@ private:
 // tar (anche .tar.gz/.tgz) a flusso: formati ustar, gnu (nomi lunghi) e pax (path=)
 void extract_tar(const fs::path& file, const fs::path& dest, jobs::Ctx* ctx) {
     Reader rd(file);
+    int64_t written=0, next=0;
     char h[512];
     std::string longname;
     while (rd.read(h, 512) == 512) {
@@ -484,23 +495,29 @@ void extract_tar(const fs::path& file, const fs::path& dest, jobs::Ctx* ctx) {
         if ((type != '0' && type != '\0') || !inside(dest, target)) { rd.skip(padded); continue; }
         std::error_code ec;
         fs::create_directories(target.parent_path(), ec);
-        FILE* out = open_path(target, "wb");
-        if (!out && ctx) ctx->log("tar: impossibile estrarre " + name);
+        std::unique_ptr<FILE,decltype(&fclose)> out(open_path(target,"wb"),fclose);
+        if (!out) throw std::runtime_error("Impossibile scrivere nella cartella temporanea");
         size_t left = size;
         char buf[65536];
         while (left) {
             size_t k = rd.read(buf, std::min(left, sizeof buf));
-            if (!k) break;
-            if (out) fwrite(buf, 1, k, out);
+            if (!k) throw std::runtime_error("Archivio TAR incompleto");
+            if (fwrite(buf,1,k,out.get())!=k) throw std::runtime_error("Impossibile scrivere nella cartella temporanea");
             left -= k;
+            written+=k;
+            if (ctx && written>=next) {
+                next=written+1024*1024;
+                ctx->update(rd.position(),{}, "1/2 · Estrazione · "+std::to_string(written/1048576)+" MiB temporanei");
+            }
         }
-        if (out) fclose(out);
+        if (fclose(out.release())) throw std::runtime_error("Impossibile scrivere nella cartella temporanea");
         rd.skip(padded - size);
         if (ctx) ctx->check_cancel();
     }
 }
 
 void import_path(Importer& imp, const fs::path& path, const std::string& vfolder);
+int64_t walk_size(const fs::path&,jobs::Ctx*);
 
 void import_pst(Importer& imp, const fs::path& fp, const std::string& vfolder) {
     if (settings.readpst.empty())
@@ -569,14 +586,29 @@ void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) 
         } else if (util::iends(low, ".zip") || util::iends(low, ".tgz") || util::iends(low, ".tar.gz") || util::iends(low, ".tar")) {
             imp.commit();
             util::TempDir tmp(settings.work_dir);
-            if (imp.ctx) imp.ctx->log("estraggo archivio " + src);
+            // Each nested archive has its own compressed and expanded byte totals.
+            struct Phase {
+                Importer& imp;
+                int64_t base;
+                std::optional<int64_t> total;
+                ~Phase() {
+                    --imp.archive_depth;
+                    imp.bytes_done=base;
+                    if (imp.ctx) imp.ctx->total=total;
+                }
+            } phase{imp,imp.bytes_done,imp.ctx ? imp.ctx->total : std::nullopt};
+            ++imp.archive_depth;
+            if (imp.ctx) {
+                imp.ctx->log("estraggo archivio "+src+" → "+util::path_u8(tmp.path));
+                imp.ctx->update(0,size,"1/2 · Estrazione",true);
+            }
             if (util::iends(low, ".zip")) extract_zip(fp, tmp.path, imp.ctx);
             else extract_tar(fp, tmp.path, imp.ctx);
-            int64_t base = imp.bytes_done;
+            imp.bytes_done=0;
+            if (imp.ctx) imp.ctx->update(0,walk_size(tmp.path,imp.ctx),imp.summary(),true);
             std::string stem = name.substr(0, name.find('.'));
             import_path(imp, tmp.path, vfolder + "/" + (stem.empty() ? "archivio" : stem));
             imp.commit();
-            imp.bytes_done = base;
         } else if (util::iends(low, ".pst") || util::iends(low, ".ost")) {
             imp.commit();
             import_pst(imp, fp, vfolder);
@@ -633,12 +665,13 @@ void import_path(Importer& imp, const fs::path& path, const std::string& vfolder
     for (auto& d : dirs) import_path(imp, d, vfolder + "/" + folder_name(d));
 }
 
-int64_t walk_size(const fs::path& p) {
+int64_t walk_size(const fs::path& p,jobs::Ctx* ctx) {
     std::error_code ec;
     if (fs::is_regular_file(p, ec)) return (int64_t)fs::file_size(p, ec);
     int64_t total = 0;
     for (auto it = fs::recursive_directory_iterator(p, fs::directory_options::skip_permission_denied, ec);
          !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (ctx) ctx->check_cancel();
         if (it->is_symlink(ec)) continue;
         if (it->is_directory(ec) && it->path().filename()=="tmp" && maildir_bucket(it->path())) {
             it.disable_recursion_pending();
@@ -679,7 +712,7 @@ std::pair<json, std::string> run_import_job(jobs::Ctx& ctx) {
     else if (direct_bucket || direct_maildir) {
         vfolder += "/" + folder_name(direct_bucket ? bucket.parent_path() : path);
     }
-    ctx.update(0, walk_size(path), "avvio", true);
+    ctx.update(0, walk_size(path,&ctx), "avvio", true);
     Importer imp{&ctx, ctx.params.value("explicit_vfolder", false) ? vfolder : "Gmail"};
     try {
         if (direct_bucket && single) maildir_message(imp,path,vfolder);

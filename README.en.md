@@ -371,9 +371,8 @@ Standard Linux builds depend on the build system’s libraries including libsodi
 | `src/web.*` | HTTP server and JSON API |
 | `ui/` | Embedded HTML, JS, CSS and translations |
 
-### Differences from the Docker version of *mailarchive*
+## Export and format limitations
 
-- SQLite replaces PostgreSQL. Built-in readers and the tools in section 2 handle extraction without Tika.
 - **Export the entire archive** defaults to SQLite and creates a .sqlite snapshot. Restore it by replacing `dati/archivio.sqlite` while the application is closed.
 - Choose EML by folder or one mbox per folder to download a ZIP containing the folder tree. Each message appears in all its assigned folders. Single mbox and gzip-compressed mbox include each message once. These four formats omit local trash without content, text indexes and OCR results for images and PDFs. Reimporting requires indexing again. Use SQLite for a full backup.
 - The deposit server uses plain IMAP without STARTTLS or IMAPS. It listens only on 127.0.0.1 by default.
@@ -398,6 +397,8 @@ By default, when an IMAP sync or a file or folder import adds new messages and a
 Selected messages, all search results and filter actions support a single .mbox, a compressed .mbox.gz, EML by folder in a ZIP or one mbox per folder in a ZIP. SQLite is only available for the entire archive.
 
 ### IMAP detection
+
+**Pausing jobs and importing TGZ** — In Jobs, pause and resume active imports and IMAP syncs. Wait for Paused. The current batch or external conversion may need to finish. Keep the application running. Pausing holds a worker and temporary files. TGZ extraction reads compressed bytes into temporary files, then import measures expanded bytes. Allow enough space for both extracted files and the database. The log shows the temporary path (cartella_temporanea under [generale], default temp).
 
 Enter your email address in IMAP accounts, leave Server blank and click Detect IMAP settings. The app checks built-in providers, HTTPS Autoconfig files published by the domain and Thunderbird ISPDB. If needed, it checks DNS SRV records, uses MX records to identify selected providers, then tries imap.domain and mail.domain. External lookups receive the domain without the full address or password. If you enter a server, it checks ports 993 and 143 directly. Review the source and server before choosing a suggestion. Save and click Test.
 

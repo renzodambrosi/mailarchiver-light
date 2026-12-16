@@ -1,3 +1,8 @@
+    {"Stato attività cambiato","Job state has changed"},
+    {"Estrazione","Extraction"}, {"MiB temporanei","MiB in temporary files"},
+    {"2/2 · Importazione","2/2 · Import"},
+    {"Impossibile scrivere nella cartella temporanea","Cannot write to temporary folder"},
+    {"Archivio TAR incompleto","Incomplete TAR archive"},
     {"Maildir: cartella temporanea esclusa", "Maildir: temporary folder excluded"},
     {"Indice Thunderbird senza posta locale", "Thunderbird index with no local mail"},
     {"Casella Thunderbird non in formato mbox", "Thunderbird mailbox is not in mbox format"},

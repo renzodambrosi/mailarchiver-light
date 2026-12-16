@@ -458,9 +458,8 @@ al posto di `make release`.
 | `src/web.*` | server HTTP e API JSON |
 | `ui/` | interfaccia web (HTML/JS/CSS) incorporata nell'exe |
 
-### Differenze rispetto a *mailarchive* (versione Docker)
+## Esportazione e limiti dei formati
 
-- database SQLite invece di PostgreSQL; nessun Tika: l'estrazione usa codice interno e i programmi del capitolo 2;
 - "Esporta l'intero archivio" usa SQLite come formato predefinito e crea una copia `.sqlite` del database (si ripristina sostituendo `dati\archivio.sqlite`
   a programma chiuso);
 - Scegli EML divisi in cartelle o un mbox per cartella per scaricare uno ZIP con la gerarchia originale. Ogni messaggio compare in tutte le cartelle assegnate. Il mbox unico, anche compresso con gzip, contiene ogni messaggio una volta sola. Questi quattro formati escludono il cestino locale privo di contenuto, gli indici dei testi e i risultati OCR di immagini e PDF. Alla reimportazione servirà ripetere l’indicizzazione. Per il backup completo scegli SQLite.
@@ -486,6 +485,8 @@ Di norma, quando una sincronizzazione IMAP o un’importazione di file o cartell
 Per le email selezionate, tutti i risultati e le azioni dei filtri puoi scegliere un unico .mbox, un .mbox.gz compresso, EML divisi per cartella in uno ZIP o un mbox per cartella in uno ZIP. SQLite è disponibile solo per l’intero archivio.
 
 ### Rilevamento IMAP
+
+**Pausa delle attività e importazione TGZ** — In Attività usa Pausa e Riprendi su importazioni e sincronizzazioni IMAP in corso. Attendi lo stato In pausa. Può essere necessario completare il blocco corrente o la conversione esterna. Lascia aperto il programma. La pausa occupa un esecutore e conserva i file temporanei. Per i TGZ la prima fase misura i byte compressi letti, la seconda i byte estratti da importare. Serve spazio per i file estratti e per il database. Il log indica il percorso temporaneo (cartella_temporanea in [generale], valore iniziale temp).
 
 In Account IMAP inserisci l’indirizzo email, lascia vuoto Server e premi Rileva impostazioni IMAP. Il programma cerca prima fra i provider integrati, poi nei file Autoconfig HTTPS del dominio e nel catalogo Thunderbird ISPDB. Se necessario consulta i record DNS SRV e usa i record MX per riconoscere alcuni provider, poi verifica imap.dominio e mail.dominio. Le ricerche esterne ricevono il dominio, senza indirizzo completo o password. Se specifichi un server, controlla direttamente le porte 993 e 143. Verifica la fonte e il nome del server prima di scegliere una proposta. Dopo il salvataggio premi Prova.
 

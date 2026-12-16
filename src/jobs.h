@@ -25,6 +25,7 @@ public:
     void update(std::optional<int64_t> progress, std::optional<int64_t> total = {}, std::optional<std::string> message = {},
                 bool force = false);
     void flush(bool force = false);  // scrive su DB; lancia Cancelled se richiesto
+    bool checkpoint();
     void check_cancel() { flush(); }
 
 private:

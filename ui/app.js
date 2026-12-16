@@ -43,7 +43,7 @@ new ResizeObserver(([entry]) => {
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtBytes = (n) => { if (n == null) return ""; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; };
 // istanti del server (ISO con fuso) mostrati nell'ora locale del browser
-const STATUS_IT = { waiting: "In attesa dei filtri", indexing: "Attesa indicizzazione", queued: "In coda", running: "In corso", done: "Completato", error: "Errore", cancelled: "Annullato" };
+const STATUS_IT = { paused: "In pausa", pausing: "Pausa richiesta", waiting: "In attesa dei filtri", indexing: "Attesa indicizzazione", queued: "In coda", running: "In corso", done: "Completato", error: "Errore", cancelled: "Annullato" };
 const statusLabel = (st) => STATUS_IT[st] || st;
 const fmtTs = (s) => { if (!s) return ""; const d = new Date(s); if (isNaN(d)) return s.replace("T", " ").slice(0, 16); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
@@ -1204,17 +1204,22 @@ async function loadJobs() {
   const jobs = await api("/api/jobs");
   $("#jobs-table tbody").innerHTML = jobs.map((j) => {
     const pct = j.total ? Math.min(100, Math.round(100 * j.progress / j.total)) : (j.status === "done" ? 100 : 0);
+    const paused=["paused","pausing"].includes(j.status);
+    const control=j.pausable && (paused || j.status==="running") ?
+      `<button data-control="${paused?"resume":"pause"}" data-job="${j.id}">${paused?"Riprendi":"Pausa"}</button>` : "";
+    const bytes=j.type==="import_path" && j.total && j.pausable && (paused || j.status==="running") ?
+      `<br><small>${fmtBytes(j.progress)} / ${fmtBytes(j.total)}</small>` : "";
     const groups = j.result?.filters || (j.result?.steps ? [j.result] : []);
     const downloads = groups.flatMap(group => group.steps || [])
       .filter(step => step.type === "export" && step.result?.file)
       .map(({result}) => `<br><a class="btn" href="/api/exports/${encodeURIComponent(result.file)}">↓ ${esc(result.file)}</a>`).join("");
     return `<tr><td>${j.id}</td><td>${esc(JOB_NAMES[j.type] || j.type)}</td><td>${esc(jobDetail(j))}</td>
       <td class="status-${esc(j.status)}">${statusLabel(j.status)}</td>
-      <td><span class="progress"><div style="width:${pct}%"></div></span> ${pct}%</td>
+      <td><span class="progress"><div style="width:${pct}%"></div></span> ${pct===0 && j.progress>0 && j.total?"&lt;1":pct}%${bytes}</td>
       <td>${esc(j.message || "")}${downloads}</td>
       <td>${j.status==="waiting" ? `<button class="primary" data-sync-job="${j.id}" data-choice="apply">Applica filtri</button>
         <button data-sync-job="${j.id}" data-choice="skip">Concludi senza filtri</button>` : ""}
-        <button data-log="${j.id}">Log</button>${["queued", "running","indexing"].includes(j.status) ? ` <button data-cancel="${j.id}">Annulla</button>` : ""}</td></tr>`;
+        ${control} <button data-log="${j.id}">Log</button>${["queued", "running","paused","pausing","indexing"].includes(j.status) ? ` <button data-cancel="${j.id}">Annulla</button>` : ""}</td></tr>`;
   }).join("");
   $$("#jobs-table [data-sync-job]").forEach(b => b.onclick = async () => {
     const id = Number(b.dataset.syncJob), action = b.dataset.choice;
@@ -1229,12 +1234,18 @@ async function loadJobs() {
     await loadJobs(); refreshBadge();
   });
   $$("#jobs-table [data-log]").forEach((b) => b.addEventListener("click", async () => { const j = await api(`/api/jobs/${b.dataset.log}`); const el = $("#job-log"); el.textContent = j.log || "(vuoto)"; el.classList.remove("hidden"); }));
+  $$("#jobs-table [data-control]").forEach(b=>b.onclick=async()=>{
+    b.disabled=true;
+    try { await api(`/api/jobs/${b.dataset.job}/${b.dataset.control}`,{method:"POST"}); }
+    catch(e) { toast(e.message); }
+    finally { loadJobs(); }
+  });
   $$("#jobs-table [data-cancel]").forEach((b) => b.addEventListener("click", async () => { await api(`/api/jobs/${b.dataset.cancel}/cancel`, { method: "POST" }); loadJobs(); }));
 }
 async function refreshBadge() {
   try {
     const jobs = await api("/api/jobs?limit=30");
-    const n = jobs.filter((j) => ["queued", "running","waiting","indexing"].includes(j.status)).length;
+    const n = jobs.filter((j) => ["queued", "running","paused","pausing","waiting","indexing"].includes(j.status)).length;
     const b = $("#jobs-badge"); b.textContent = n; b.classList.toggle("hidden", !n);
   } catch (_) { /* ignore */ }
 }

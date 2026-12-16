@@ -55,6 +55,21 @@ void Ctx::flush(bool force) {
     bool cancel = s.step() && s.i64(0);
     s.exec();
     if (cancel) throw Cancelled();
+    if (params.contains("path") && sqlite3_get_autocommit(db::conn())) checkpoint();
+}
+
+// Pause only between transactions. No SQLite cursor or write lock survives the sleep.
+bool Ctx::checkpoint() {
+    bool waited=false;
+    for (;;) {
+        auto row=db::row("SELECT status,cancel_requested FROM jobs WHERE id=?",id);
+        if (row.is_null() || row["cancel_requested"]==1) throw Cancelled();
+        if (row["status"]=="pausing") {
+            db::run("UPDATE jobs SET status='paused' WHERE id=? AND status='pausing'",id);
+        } else if (row["status"]!="paused") return waited;
+        waited=true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
 }
 
 int64_t enqueue(const std::string& type, const json& params) {
@@ -65,7 +80,7 @@ int64_t enqueue(const std::string& type, const json& params) {
 void register_handler(const std::string& type, Handler h) { g_handlers[type] = std::move(h); }
 
 void recover_after_restart() {
-    db::run("UPDATE jobs SET status='error', message='interrotto dalla chiusura del programma', finished_at=? WHERE status='running'",
+    db::run("UPDATE jobs SET status='error', message='interrotto dalla chiusura del programma', finished_at=? WHERE status IN ('running','paused','pausing')",
             util::now());
 }
 
@@ -104,6 +119,7 @@ static void loop() {
             Ctx ctx(id, params.is_discarded() ? json::object() : params);
             auto [result, msg] = it->second(ctx);
             ctx.flush(true);
+            if (type=="imap_sync" || type=="import_path") ctx.checkpoint();
             if (type=="imap_sync" || type=="import_path") {
                 db::Tx tx;
                 if (!params.contains("sync_filters") &&
@@ -151,7 +167,7 @@ int64_t queue_sync(json params, bool automatic) {
     auto interval=row["sync_minutes"].get<int64_t>();
     auto now=util::now();
     if (automatic && (!interval || row["enabled"]==0 || row["ready"]==0 || row["next_check"].get<int64_t>()>now)) return 0;
-    if (db::scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE type='imap_sync' AND status IN ('queued','running','indexing') "
+    if (db::scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE type='imap_sync' AND status IN ('queued','running','pausing','paused','indexing') "
                    "AND json_extract(params,'$.account_id')=?)",id)) return 0;
     params["account_name"]=row["name"];
     params["automatic"]=automatic;
