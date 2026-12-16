@@ -975,6 +975,7 @@ void setup(httplib::Server& svr) {
 
     // lavori
     svr.Get("/api/jobs", wrap([](const httplib::Request& req, httplib::Response& res) {
+        res.set_header("Cache-Control","no-store");
         int64_t limit = std::max<int64_t>(1, std::min<int64_t>(std::stoll(qparam(req, "limit", "50")), 1000));
         auto rows = db::rows("SELECT id, type, params, status, progress, total, message, result, created_at, started_at, finished_at, cancel_requested "
                                 "FROM jobs WHERE status IN ('waiting','indexing','running','pausing','paused','queued') OR id IN "
@@ -1002,10 +1003,8 @@ void setup(httplib::Server& svr) {
     }));
     svr.Post("/api/jobs/clean", wrap([](const httplib::Request& req, httplib::Response& res) {
         std::string what = jstr(body(req), "what");
-        if (what == "done") db::run("DELETE FROM jobs WHERE status IN ('done','cancelled')");
-        else if (what == "error") db::run("DELETE FROM jobs WHERE status='error'");
-        else throw HttpError(400, "valore non valido");
-        send_json(res, {{"deleted", db::changes()}});
+        if (what!="done" && what!="error") throw HttpError(400, "valore non valido");
+        send_json(res, {{"deleted", jobs::clean_history(what=="error")}});
     }));
     svr.Get(R"(/api/jobs/(\d+))", wrap([](const httplib::Request& req, httplib::Response& res) {
         json j = db::row("SELECT * FROM jobs WHERE id=?", id_param(req));

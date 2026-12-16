@@ -88,7 +88,7 @@ struct Importer {
             l.source_path = source_path;
             locs.push_back(l);
         }
-        if (!tx) tx = std::make_unique<db::Tx>();
+        if (!tx) tx = jobs::begin_import_batch();
         try {
             db::exec("SAVEPOINT msg");
             auto r = store::store_message(raw, locs, {}, seen, flagged);

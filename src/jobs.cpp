@@ -14,6 +14,21 @@ namespace jobs {
 static std::map<std::string, Handler> g_handlers;
 static std::mutex g_claim;
 
+// Once cleanup is waiting for SQLite, don't let an importer immediately
+// reacquire the writer lock for its next batch. Never hold this gate while
+// processing messages, paused, or committing the current transaction.
+static std::mutex history_gate;
+std::unique_ptr<db::Tx> begin_import_batch() {
+    std::lock_guard<std::mutex> gate(history_gate);
+    return std::make_unique<db::Tx>();
+}
+int clean_history(bool errors) {
+    std::lock_guard<std::mutex> gate(history_gate);
+    db::run(errors ? "DELETE FROM jobs WHERE status='error'"
+                   : "DELETE FROM jobs WHERE status IN ('done','cancelled')");
+    return db::changes();
+}
+
 // Notifications must not queue behind an import holding the SQLite write lock.
 static std::mutex stops_mutex;
 static std::map<int64_t,bool> stops;

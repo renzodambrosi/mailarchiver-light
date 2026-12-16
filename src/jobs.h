@@ -2,6 +2,7 @@
 #pragma once
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -9,6 +10,8 @@
 
 namespace jobs {
 
+std::unique_ptr<db::Tx> begin_import_batch();
+int clean_history(bool errors);
 bool request_stop(int64_t id);
 bool stopping(int64_t id);
 

@@ -1141,15 +1141,39 @@ function jobDetail0(j) {
   if (j.type === "import_archive") return p.path;
   return "";
 }
+let jobsSnapshot=[], jobsEpoch=0, jobsRequest=0, jobsApplied=0;
+let cleaningHistory=null;
+function retainedJobs(rows, what) {
+  if (!what) return rows;
+  return rows.filter(j=>what==="done" ? !["done","cancelled"].includes(j.status) : j.status!=="error");
+}
 async function cleanJobs(what) {
   const label = what === "done" ? "completate (e annullate)" : "in errore";
-  if (!confirm(`Togliere dall'elenco tutte le attività ${label}?`)) return;
+  if (cleaningHistory || !confirm(`Togliere dall'elenco tutte le attività ${label}?`)) return;
+  const buttons=$$(".jobs-actions button");
+  const button=$("#jobs-clean-"+what);
+  const title=button.textContent;
+  cleaningHistory=what;
+  ++jobsEpoch;
+  buttons.forEach(b=>b.disabled=true);
+  button.textContent="Pulizia in corso…";
+  $("#job-log").classList.add("hidden");
   try {
-    const r = await api("/api/jobs/clean", { method: "POST", body: { what } });
+    renderJobs(retainedJobs(jobsSnapshot,what));
+    const r=await api("/api/jobs/clean",{method:"POST",body:{what}});
+    jobsSnapshot=retainedJobs(jobsSnapshot,what);
     toast(`${r.deleted} attività tolte dall'elenco`);
-    $("#job-log").classList.add("hidden");
-    loadJobs();
-  } catch (e) { toast(e.message, 8000); }
+  } catch (e) {
+    toast(e.message,8000);
+  } finally {
+    // Drop any polling response that saw the database before the DELETE committed.
+    ++jobsEpoch;
+    cleaningHistory=null;
+    button.textContent=title;
+    buttons.forEach(b=>b.disabled=false);
+    renderJobs(jobsSnapshot);
+    await loadJobs();
+  }
 }
 $("#jobs-clean-done").addEventListener("click", () => cleanJobs("done"));
 $("#jobs-clean-error").addEventListener("click", () => cleanJobs("error"));
@@ -1202,7 +1226,19 @@ async function previewBatch(job) {
 
 const cancellingJobs=new Set();
 async function loadJobs() {
-  const jobs = await api("/api/jobs");
+  const epoch=jobsEpoch, request=++jobsRequest;
+  try {
+    const rows=await api("/api/jobs",{cache:"no-store"});
+    if (epoch!==jobsEpoch || request<jobsApplied) return;
+    jobsApplied=request;
+    jobsSnapshot=rows;
+    renderJobs(retainedJobs(rows,cleaningHistory));
+    updateJobsBadge(rows);
+  } catch (e) {
+    if (epoch===jobsEpoch && request>=jobsApplied) toast(e.message,8000);
+  }
+}
+function renderJobs(jobs) {
   $("#jobs-table tbody").innerHTML = jobs.map((j) => {
     const pct = j.total ? Math.min(100, Math.round(100 * j.progress / j.total)) : (j.status === "done" ? 100 : 0);
     const paused=["paused","pausing"].includes(j.status);
@@ -1257,11 +1293,16 @@ async function loadJobs() {
     await loadJobs(); refreshBadge();
   });
 }
+function updateJobsBadge(jobs) {
+  const n=jobs.filter(j=>["queued","running","paused","pausing","waiting","indexing"].includes(j.status)).length;
+  const b=$("#jobs-badge");
+  b.textContent=n;
+  b.classList.toggle("hidden",!n);
+}
 async function refreshBadge() {
   try {
-    const jobs = await api("/api/jobs?limit=30");
-    const n = jobs.filter((j) => ["queued", "running","paused","pausing","waiting","indexing"].includes(j.status)).length;
-    const b = $("#jobs-badge"); b.textContent = n; b.classList.toggle("hidden", !n);
+    const rows=await api("/api/jobs?limit=30",{cache:"no-store"});
+    if (!$("#tab-jobs").classList.contains("active")) updateJobsBadge(rows);
   } catch (_) { /* ignore */ }
 }
 
@@ -1372,8 +1413,9 @@ async function refreshStats() {
 
 // ---------------------------------------------------------------- avvio
 setInterval(() => {
-  refreshStats(); refreshBadge();
+  refreshStats();
   if ($("#tab-jobs").classList.contains("active")) loadJobs();
+  else refreshBadge();
   if ($("#tab-export").classList.contains("active")) loadIndexProgress();
 }, 4000);
 $("#stats").addEventListener("click", () => showTab("export"));

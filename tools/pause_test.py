@@ -103,6 +103,15 @@ with tempfile.TemporaryDirectory() as d:
             path="jobs/"+str(api("import/path",dict(root="i",path="test.tgz"))["job_id"])
             j=wait(path,lambda j:(j["message"] or "").startswith("TAR"))
             assert j["total"]==archive.stat().st_size
+            if action=="resume":
+                assert api("jobs/clean",dict(what="done"))["deleted"]==3
+                jobs=api("jobs")
+                assert not any(row["status"] in ("done","cancelled") for row in jobs)
+                assert any(row["status"]=="error" for row in jobs)
+                assert any(str(row["id"])==path.split("/")[-1] for row in jobs)
+                assert api("jobs/clean",dict(what="error"))["deleted"]==3
+                assert len(api("jobs"))==1
+                print("History cleanup during TGZ import OK")
             api(path+"/pause",{})
             paused=wait(path,lambda j:j["status"]=="paused")
             time.sleep(.5)
