@@ -1,5 +1,5 @@
 """Run against the Linux binary with an isolated, synthetic TGZ and SQLite database."""
-import io, json, shutil, socket, subprocess, sys, tarfile, tempfile, time
+import gzip, io, json, shutil, socket, subprocess, sys, tarfile, tempfile, time
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -40,6 +40,28 @@ with tempfile.TemporaryDirectory() as d:
         raise TimeoutError(path)
     try:
         wait("config",lambda j:True)
+        def run_archive(payload,status):
+            (folder/"sizes.tgz").write_bytes(gzip.compress(payload))
+            path="jobs/"+str(api("import/path",dict(root="i",path="sizes.tgz"))["job_id"])
+            return wait(path,lambda j:j["status"]==status)
+        # A >8 GiB size with a deliberately short payload must not be read as size zero.
+        big=15*1024**3+123
+        for fmt in [tarfile.PAX_FORMAT,tarfile.GNU_FORMAT]:
+            info=tarfile.TarInfo("Takeout/Mail/large.mbox")
+            info.size=big
+            result=run_archive(info.tobuf(format=fmt)+b"abc","error")
+            assert f"3/{big} B" in result["message"],result
+        # The PAX record overrides a zero size in the legacy header.
+        msg=b"From: t@example.org\nSubject: PaxTest\nMessage-ID: <pax@example.org>\n\nbody\n"
+        info=tarfile.TarInfo("Takeout/Mail/test.eml")
+        info.pax_headers={"size":str(len(msg)),"path":"Takeout/Mail/città.eml"}
+        payload=info.tobuf(format=tarfile.PAX_FORMAT)+msg.ljust(512,b"\0")+bytes(1024)
+        assert run_archive(payload,"done")["result"]["new"]==1
+        assert "checksum" in run_archive(b"X"+payload[1:],"error")["message"]
+        conflict=tarfile.TarInfo("Takeout").tobuf()+tarfile.TarInfo("Takeout/Mail/a.eml").tobuf()
+        error=run_archive(conflict,"error")["message"]
+        assert "mkdir" in error and "available" in error and "a.eml" in error,error
+        print("PAX size override, GNU and PAX 15 GiB headers, checksum and write diagnostics OK")
         for action in ["resume","cancel"]:
             path="jobs/"+str(api("import/path",dict(root="i",path="test.tgz"))["job_id"])
             j=wait(path,lambda j:(j["message"] or "").startswith("1/2"))

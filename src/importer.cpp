@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <fstream>
 #include <chrono>
+#include <cerrno>
+#include <charconv>
+#include <limits>
 #include <regex>
 
 #include "config.h"
@@ -401,7 +404,7 @@ public:
         char buf[65536];
         while (n) {
             size_t k = read(buf, std::min(n, sizeof buf));
-            if (!k) break;
+            if (!k) throw std::runtime_error("Archivio TAR incompleto");
             n -= k;
         }
     }
@@ -462,47 +465,110 @@ private:
     }
 };
 
-// tar (anche .tar.gz/.tgz) a flusso: formati ustar, gnu (nomi lunghi) e pax (path=)
+// POSIX PAX stores the actual size in a decimal record. GNU tar can use
+// a signed base-256 field instead of the traditional 11 octal digits.
+size_t tar_number(std::string_view v,int base) {
+    size_t n=0;
+    auto parsed=std::from_chars(v.data(),v.data()+v.size(),n,base);
+    if (parsed.ec!=std::errc{} || parsed.ptr!=v.data()+v.size())
+        throw std::runtime_error("TAR: invalid numeric field");
+    return n;
+}
+
+size_t tar_size(const char* field) {
+    const auto* b=reinterpret_cast<const unsigned char*>(field);
+    if (b[0]&0x80) {
+        if (b[0]!=0x80) throw std::runtime_error("TAR: invalid binary size");
+        size_t size=0;
+        for (int i=1;i<12;i++) {
+            if (size>std::numeric_limits<size_t>::max()/256)
+                throw std::runtime_error("TAR: size overflow");
+            size=size*256+b[i];
+        }
+        return size;
+    }
+    auto octal=util::trim(std::string(field,strnlen(field,12)));
+    return octal.empty()?0:tar_number(octal,8);
+}
+
+void pax_fields(const std::string& data,std::string& name,std::optional<size_t>& size) {
+    std::string_view v(data);
+    while (!v.empty()) {
+        auto sep=v.find(' ');
+        if (sep==v.npos) throw std::runtime_error("TAR: invalid PAX record");
+        size_t length=tar_number(v.substr(0,sep),10);
+        if (length<=sep+2 || length>v.size() || v[length-1]!='\n')
+            throw std::runtime_error("TAR: invalid PAX record length");
+        auto kv=v.substr(sep+1,length-sep-2);
+        if (kv.substr(0,5)=="path=") name=std::string(kv.substr(5));
+        if (kv.substr(0,5)=="size=") size=tar_number(kv.substr(5),10);
+        v.remove_prefix(length);
+    }
+}
+
 void extract_tar(const fs::path& file, const fs::path& dest, jobs::Ctx* ctx) {
     Reader rd(file);
     int64_t written=0, next=0;
     char h[512];
     std::string longname;
-    while (rd.read(h, 512) == 512) {
-        if (h[0] == 0) break;
-        std::string name(h, strnlen(h, 100));
-        std::string prefix(h + 345, strnlen(h + 345, 155));
-        size_t size = (size_t)strtoull(std::string(h + 124, 12).c_str(), nullptr, 8);
-        char type = h[156];
-        size_t padded = (size + 511) / 512 * 512;
-        if (type == 'L' || type == 'x') {
-            std::string content(size, '\0');
-            rd.read(content.data(), size);
-            rd.skip(padded - size);
-            if (type == 'L') longname = std::string(content.c_str());
-            else {
-                size_t p = content.find(" path=");
-                if (p != std::string::npos) {
-                    size_t e = content.find('\n', p);
-                    longname = content.substr(p + 6, e - p - 6);
-                }
-            }
+    std::optional<size_t> extendedSize;
+    for (;;) {
+        auto bytes=rd.read(h,sizeof h);
+        if (!bytes) break;
+        if (bytes!=sizeof h) throw std::runtime_error("Archivio TAR incompleto");
+        if (std::all_of(h,h+512,[](char c){ return c==0; })) break;
+        unsigned checksum=0;
+        int signedSum=0;
+        for (int i=0;i<512;i++) {
+            auto c=(i>=148 && i<156)?32:static_cast<unsigned char>(h[i]);
+            checksum+=c;
+            signedSum+=static_cast<signed char>(c);
+        }
+        auto stored=tar_number(util::trim(std::string(h+148,strnlen(h+148,8))),8);
+        if (stored!=checksum && stored!=size_t(signedSum))
+            throw std::runtime_error("TAR: invalid header checksum");
+        std::string name(h,strnlen(h,100));
+        char type=h[156];
+        size_t size=tar_size(h+124);
+        if (type=='L' || type=='x') {
+            if (size>16*1024*1024) throw std::runtime_error("TAR: oversized metadata");
+            std::string content(size,'\0');
+            if (rd.read(content.data(),size)!=size) throw std::runtime_error("Archivio TAR incompleto");
+            rd.skip((512-size%512)%512);
+            if (type=='L') longname=std::string(content.c_str());
+            else pax_fields(content,longname,extendedSize);
             continue;
         }
-        if (!longname.empty()) { name = longname; longname.clear(); }
-        else if (!prefix.empty()) name = prefix + "/" + name;
-        fs::path target = (dest / util::u8path(name)).lexically_normal();
-        if ((type != '0' && type != '\0') || !inside(dest, target)) { rd.skip(padded); continue; }
+        if (extendedSize) { size=*extendedSize; extendedSize.reset(); }
+        if (size>size_t(INT64_MAX)-511) throw std::runtime_error("TAR: size overflow");
+        if (!longname.empty()) { name=longname; longname.clear(); }
+        else if (std::string_view(h+257,6)==std::string_view("ustar\0",6) && h[345])
+            name=std::string(h+345,strnlen(h+345,155))+"/"+name;
+        size_t padded=(size+511)/512*512;
+        if ((type!='0' && type!='\0') || name.empty() || name.back()=='/' || name.find('\0')!=name.npos) {
+            rd.skip(padded); continue;
+        }
+        fs::path target=(dest/util::u8path(name)).lexically_normal();
+        if (!inside(dest,target) || target.filename().empty() || target==dest) { rd.skip(padded); continue; }
+        auto failure=[&](const char* op,std::error_code error) {
+            std::error_code ignored;
+            auto available=fs::space(dest,ignored).available;
+            return std::runtime_error("Impossibile scrivere nella cartella temporanea ["+std::string(op)+
+                ", "+std::to_string(error.value())+" "+util::sanitize_utf8(error.message())+"] "+
+                util::path_u8(target)+" ("+std::to_string(size)+" B"+
+                (ignored?"":", available "+std::to_string(available)+" B")+")");
+        };
         std::error_code ec;
-        fs::create_directories(target.parent_path(), ec);
+        fs::create_directories(target.parent_path(),ec);
+        if (ec) throw failure("mkdir",ec);
         std::unique_ptr<FILE,decltype(&fclose)> out(open_path(target,"wb"),fclose);
-        if (!out) throw std::runtime_error("Impossibile scrivere nella cartella temporanea");
+        if (!out) throw failure("open",{errno,std::generic_category()});
         size_t left = size;
         char buf[65536];
         while (left) {
             size_t k = rd.read(buf, std::min(left, sizeof buf));
-            if (!k) throw std::runtime_error("Archivio TAR incompleto");
-            if (fwrite(buf,1,k,out.get())!=k) throw std::runtime_error("Impossibile scrivere nella cartella temporanea");
+            if (!k) throw std::runtime_error("Archivio TAR incompleto: "+name+" ("+std::to_string(size-left)+"/"+std::to_string(size)+" B)");
+            if (fwrite(buf,1,k,out.get())!=k) throw failure("write",{errno,std::generic_category()});
             left -= k;
             written+=k;
             if (ctx && written>=next) {
@@ -510,7 +576,7 @@ void extract_tar(const fs::path& file, const fs::path& dest, jobs::Ctx* ctx) {
                 ctx->update(rd.position(),{}, "1/2 · Estrazione · "+std::to_string(written/1048576)+" MiB temporanei");
             }
         }
-        if (fclose(out.release())) throw std::runtime_error("Impossibile scrivere nella cartella temporanea");
+        if (fclose(out.release())) throw failure("close",{errno,std::generic_category()});
         rd.skip(padded - size);
         if (ctx) ctx->check_cancel();
     }
@@ -628,6 +694,8 @@ void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) 
     } catch (const jobs::Cancelled&) {
         throw;
     } catch (const std::exception& e) {
+        if (imp.ctx && imp.archive_depth==0 && imp.ctx->params.value("path","")==src &&
+            (util::iends(low,".tgz") || util::iends(low,".tar.gz") || util::iends(low,".tar"))) throw;
         imp.n_err++;
         if (imp.ctx) imp.ctx->log("ERRORE " + src + ": " + e.what());
     }
