@@ -1,3 +1,4 @@
+    {"File temporaneo: ","Temporary file: "},
     {"Stato attività cambiato","Job state has changed"},
     {"Estrazione","Extraction"}, {"MiB temporanei","MiB in temporary files"},
     {"2/2 · Importazione","2/2 · Import"},

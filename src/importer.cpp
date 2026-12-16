@@ -6,6 +6,8 @@
 #include <fstream>
 #include <chrono>
 #include <cerrno>
+#include <cstring>
+#include <streambuf>
 #include <charconv>
 #include <limits>
 #include <regex>
@@ -30,11 +32,13 @@ struct Importer {
     std::unique_ptr<db::Tx> tx;
     std::chrono::steady_clock::time_point last_commit=std::chrono::steady_clock::now();
     int archive_depth=0;
+    std::string tar_entry;
 
     std::string summary() const {
         std::string counts = "nuove " + std::to_string(n_new) + ", già presenti " + std::to_string(n_dup) + ", errori " + std::to_string(n_err);
         if (missing_stores) counts += ", indici senza posta locale " + std::to_string(missing_stores);
         if (skipped_deleted) counts += ", messaggi già eliminati " + std::to_string(skipped_deleted);
+        if (!tar_entry.empty()) return "TAR · "+counts+" · "+tar_entry;
         return archive_depth ? "2/2 · Importazione · "+counts : counts;
     }
 
@@ -74,6 +78,7 @@ struct Importer {
 
     void ingest(const std::string& raw, const std::string& vfolder, const std::string& source_path, bool keep_folder = false,
                 bool seen = false, bool flagged = false) {
+        if (ctx) ctx->check_cancel();
         if (raw.empty()) return;
         std::vector<store::Location> locs;
         for (auto& v : (keep_folder ? std::vector<std::string>{vfolder} : vfolders(raw, vfolder))) {
@@ -123,8 +128,7 @@ std::string head_of(const fs::path& p, size_t n) {
     return s;
 }
 
-bool looks_like_eml(const fs::path& p) {
-    std::string h = head_of(p, 2048);
+bool email_header(const std::string& h) {
     if (h.rfind("From ", 0) == 0 || h.empty()) return false;
     static const std::regex HDR("^[A-Za-z0-9-]{1,76}:[ \t]?.*");
     int checked = 0;
@@ -139,6 +143,8 @@ bool looks_like_eml(const fs::path& p) {
     }
     return checked > 0;
 }
+
+bool looks_like_eml(const fs::path& p) { return email_header(head_of(p,2048)); }
 
 // Thunderbird: .msf is the index, the sibling without that suffix is the store.
 // Never follow an index to a symlink outside the selected directory.
@@ -322,9 +328,7 @@ void iter_mbox(std::istream& in, Emit&& emit, const std::function<void(int64_t)>
     if (started && !buf.empty()) finish();
 }
 
-std::string read_emlx(const fs::path& p) {
-    std::string data;
-    util::read_file(p, data);
+std::string emlx_body(const std::string& data) {
     size_t nl = data.find('\n');
     if (nl == std::string::npos) return data;
     size_t n = (size_t)atoll(data.substr(0, nl).c_str());
@@ -366,8 +370,14 @@ void extract_zip(const fs::path& zip, const fs::path& dest, jobs::Ctx* ctx) {
         fs::create_directories(target.parent_path(), ec);
         FILE* out = open_path(target, "wb");
         if (!out) continue;
-        bool ok = mz_zip_reader_extract_to_cfile(&za, i, out, 0);
-        fclose(out);
+        struct Sink { FILE* file; jobs::Ctx* ctx; } sink{out,ctx};
+        bool ok=mz_zip_reader_extract_to_callback(&za,i,[](void* arg,mz_uint64,const void* bytes,size_t n)->size_t{
+            auto& target=*static_cast<Sink*>(arg);
+            if (target.ctx && jobs::stopping(target.ctx->id)) return 0;
+            return fwrite(bytes,1,n,target.file);
+        },&sink,0);
+        if (fclose(out)) ok=false;
+        if (ctx) ctx->check_cancel();
         if (!ok && ctx) ctx->log("zip: impossibile estrarre " + name);
     }
 
@@ -506,9 +516,134 @@ void pax_fields(const std::string& data,std::string& name,std::optional<size_t>&
     }
 }
 
-void extract_tar(const fs::path& file, const fs::path& dest, jobs::Ctx* ctx) {
+// Forward-only input for one component. Keep 128 bytes across refills for
+// Thunderbird header lookahead. Neither padding nor the next header is exposed.
+class TarInput final : public std::streambuf {
+    Reader& rd;
+    Importer& imp;
+    const int64_t base;
+    const size_t length;
+    size_t loaded=0;
+    std::vector<char> buf;
+    size_t position() const { return loaded-size_t(egptr()-gptr()); }
+    int_type underflow() override {
+        if (gptr()<egptr()) return traits_type::to_int_type(*gptr());
+        if (loaded==length) return traits_type::eof();
+        size_t keep=std::min<size_t>(128,gptr()-eback());
+        auto ptr=buf.data()+keep;
+        std::memmove(buf.data(),gptr()-keep,keep);
+        auto n=std::min<size_t>(65536,length-loaded);
+        auto got=rd.read(ptr,n);
+        loaded+=got;
+        if (got!=n) throw std::runtime_error("Archivio TAR incompleto: "+imp.tar_entry+
+            " ("+std::to_string(loaded)+"/"+std::to_string(length)+" B)");
+        setg(buf.data(),ptr,ptr+n);
+        imp.bytes_done=base+rd.position();
+        if (imp.tx && std::chrono::steady_clock::now()-imp.last_commit>=std::chrono::seconds(1))
+            imp.commit();
+        if (imp.ctx) imp.ctx->update(imp.bytes_done,{},imp.summary());
+        return traits_type::to_int_type(*ptr);
+    }
+    pos_type seekoff(off_type delta,std::ios_base::seekdir dir,std::ios_base::openmode) override {
+        return dir==std::ios::cur && delta==0 ? pos_type(position()) : pos_type(-1);
+    }
+    pos_type seekpos(pos_type pos,std::ios_base::openmode) override {
+        auto back=off_type(position())-off_type(pos);
+        if (back<0 || back>gptr()-eback()) return pos_type(-1);
+        gbump(-int(back));
+        return pos;
+    }
+public:
+    TarInput(Reader& reader,Importer& importer,int64_t offset,size_t size)
+        : rd(reader),imp(importer),base(offset),length(size),buf(65536+128) {
+        setg(buf.data(),buf.data(),buf.data());
+    }
+    std::string head() {
+        if (sgetc()==traits_type::eof()) return {};
+        return std::string(gptr(),std::min<size_t>(egptr()-gptr(),2048));
+    }
+    void drain() {
+        while (sgetc()!=traits_type::eof()) gbump(int(egptr()-gptr()));
+    }
+};
+
+void import_file(Importer&,const fs::path&,const std::string&);
+
+void read_tar_entry(Importer& imp,TarInput& input,const fs::path& relative,const std::string& root,
+                    const std::string& src) {
+    auto name=util::path_u8(relative.filename());
+    auto low=util::lower(name);
+    auto parent=relative.parent_path();
+    auto bucket=parent.filename();
+    bool maildir=bucket=="cur" || bucket=="new";
+    if (bucket=="tmp" || util::iends(low,".msf") || (maildir && name.front()=='.')) return;
+    std::string folder=root;
+    for (auto& dir:(maildir ? parent.parent_path() : parent)) folder+="/"+folder_name(dir);
+    auto head=input.head();
+    if (head.empty()) return;
+    std::istream in(&input);
+    in.exceptions(std::ios::badbit);
+    const bool mbox=has_ext(low,MBOX_EXT);
+    if (mbox || head.rfind("From ",0)==0) {
+        const bool tb=!mbox && (!relative.has_extension() || util::iends(util::path_u8(bucket),".sbd"));
+        if (mbox) for (auto& ext:MBOX_EXT) if (util::iends(low,ext)) { name.resize(name.size()-ext.size()); break; }
+        folder+="/"+name;
+        iter_mbox(in,[&](const std::string& raw) {
+            if (tb && expunged(raw)) { ++imp.skipped_deleted; return; }
+            imp.ingest(raw,folder,src,tb && raw.substr(0,16384).find("X-Gmail-Labels:")==std::string::npos);
+        },[](int64_t){},tb);
+        return;
+    }
+    const auto ext=util::lower(util::path_u8(relative.extension()));
+    if (ext==".pst" || ext==".ost" || ext==".zip" || ext==".tgz" || ext==".tar" || util::iends(low,".tar.gz")) {
+        // Only formats requiring a file-based reader are spooled, one at a time.
+        imp.commit();
+        util::TempDir tmp(settings.work_dir);
+        auto suffix=util::iends(low,".tar.gz")?std::string(".tar.gz"):ext;
+        auto local=tmp.path/util::u8path(util::safe_filename(name.substr(0,name.size()-suffix.size()))+suffix);
+        if (imp.ctx) imp.ctx->log("File temporaneo: "+util::path_u8(local));
+        std::ofstream out(local,std::ios::binary);
+        out.exceptions(std::ios::failbit|std::ios::badbit);
+        std::vector<char> block(65536);
+        while (in.read(block.data(),block.size()) || in.gcount()) out.write(block.data(),in.gcount());
+        out.close();
+        auto base=imp.bytes_done;
+        import_file(imp,local,folder);
+        imp.bytes_done=base;
+        return;
+    }
+    if (ext!=".msg" && ext!=".emlx" && !has_ext(low,EML_EXT) && !email_header(head)) return;
+    std::string data((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+    if (ext==".msg") {
+        try { imp.ingest(msg::to_eml(data),folder,src); }
+        catch (const jobs::Cancelled&) { throw; }
+        catch (const std::exception& e) { ++imp.n_err; if (imp.ctx) imp.ctx->log("ERRORE "+src+": "+e.what()); }
+    } else if (ext==".emlx") imp.ingest(emlx_body(data),folder,src);
+    else if (maildir) {
+        auto at=name.rfind(":2,");
+        if (at==name.npos) at=name.rfind("!2,");
+        auto flags=at==name.npos ? std::string() : name.substr(at+3);
+        auto status=mozilla_status(data);
+        if ((status&8) || flags.find('T')!=flags.npos) { ++imp.skipped_deleted; return; }
+        imp.ingest(data,folder,src,true,(status&1)||flags.find('S')!=flags.npos,
+                   (status&4)||flags.find('F')!=flags.npos);
+    } else imp.ingest(data,folder,src);
+}
+
+void stream_tar(Importer& imp,const fs::path& file,const std::string& root) {
     Reader rd(file);
-    int64_t written=0, next=0;
+    auto base=imp.bytes_done;
+    auto src=util::path_u8(file);
+    struct Restore {
+        Importer& imp;
+        int64_t base;
+        std::string entry;
+        ~Restore() { imp.bytes_done=base; imp.tar_entry=std::move(entry); }
+    } restore{imp,base,imp.tar_entry};
+    if (imp.ctx) {
+        imp.ctx->log("TAR streaming: "+src);
+        imp.ctx->update(base,{},"TAR · "+src,true);
+    }
     char h[512];
     std::string longname;
     std::optional<size_t> extendedSize;
@@ -548,37 +683,15 @@ void extract_tar(const fs::path& file, const fs::path& dest, jobs::Ctx* ctx) {
         if ((type!='0' && type!='\0') || name.empty() || name.back()=='/' || name.find('\0')!=name.npos) {
             rd.skip(padded); continue;
         }
-        fs::path target=(dest/util::u8path(name)).lexically_normal();
-        if (!inside(dest,target) || target.filename().empty() || target==dest) { rd.skip(padded); continue; }
-        auto failure=[&](const char* op,std::error_code error) {
-            std::error_code ignored;
-            auto available=fs::space(dest,ignored).available;
-            return std::runtime_error("Impossibile scrivere nella cartella temporanea ["+std::string(op)+
-                ", "+std::to_string(error.value())+" "+util::sanitize_utf8(error.message())+"] "+
-                util::path_u8(target)+" ("+std::to_string(size)+" B"+
-                (ignored?"":", available "+std::to_string(available)+" B")+")");
-        };
-        std::error_code ec;
-        fs::create_directories(target.parent_path(),ec);
-        if (ec) throw failure("mkdir",ec);
-        std::unique_ptr<FILE,decltype(&fclose)> out(open_path(target,"wb"),fclose);
-        if (!out) throw failure("open",{errno,std::generic_category()});
-        size_t left = size;
-        char buf[65536];
-        while (left) {
-            size_t k = rd.read(buf, std::min(left, sizeof buf));
-            if (!k) throw std::runtime_error("Archivio TAR incompleto: "+name+" ("+std::to_string(size-left)+"/"+std::to_string(size)+" B)");
-            if (fwrite(buf,1,k,out.get())!=k) throw failure("write",{errno,std::generic_category()});
-            left -= k;
-            written+=k;
-            if (ctx && written>=next) {
-                next=written+1024*1024;
-                ctx->update(rd.position(),{}, "1/2 · Estrazione · "+std::to_string(written/1048576)+" MiB temporanei");
-            }
-        }
-        if (fclose(out.release())) throw failure("close",{errno,std::generic_category()});
-        rd.skip(padded - size);
-        if (ctx) ctx->check_cancel();
+        auto relative=util::u8path(util::replace_all(name,"\\","/")).lexically_normal();
+        imp.tar_entry=util::truncate_utf8(util::sanitize_utf8(name),240);
+        TarInput input(rd,imp,base,size);
+        if (!relative.has_root_path() && !relative.empty() && !relative.filename().empty() &&
+            relative!="." && *relative.begin()!="..")
+            read_tar_entry(imp,input,relative,root,src+"!/"+util::sanitize_utf8(name));
+        input.drain();
+        rd.skip(padded-size);
+        if (imp.ctx) imp.ctx->check_cancel();
     }
 }
 
@@ -592,7 +705,10 @@ void import_pst(Importer& imp, const fs::path& fp, const std::string& vfolder) {
     if (imp.ctx) imp.ctx->log("converto PST " + util::path_u8(fp) + " con readpst");
     std::string out;
     int rc = util::run_process({util::path_u8(settings.readpst), "-e", "-D", "-8", "-b", "-q", "-t", "e", "-o",
-                                util::path_u8(tmp.path), util::path_u8(fp)}, out, 24 * 3600);
+                                util::path_u8(tmp.path), util::path_u8(fp)}, out, 24 * 3600,64*1024*1024,{},[&]{
+                                    return imp.ctx && jobs::stopping(imp.ctx->id);
+                                });
+    if (imp.ctx) imp.ctx->check_cancel();
     if (rc != 0) throw std::runtime_error("readpst: " + util::truncate_utf8(out, 500));
     std::string name = util::path_u8(fp.stem());
     int64_t base = imp.bytes_done;
@@ -649,7 +765,12 @@ void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) 
             },[&](int64_t pos) { if (pos>0) imp.bytes_done = base+pos; },tb);
             if (in.bad()) throw std::runtime_error("Errore di lettura mbox");
             imp.bytes_done = base;
-        } else if (util::iends(low, ".zip") || util::iends(low, ".tgz") || util::iends(low, ".tar.gz") || util::iends(low, ".tar")) {
+        } else if (util::iends(low,".tgz") || util::iends(low,".tar.gz") || util::iends(low,".tar")) {
+            imp.commit();
+            auto stem=name.substr(0,name.find('.'));
+            stream_tar(imp,fp,vfolder+"/"+(stem.empty()?"archivio":stem));
+            imp.commit();
+        } else if (util::iends(low, ".zip")) {
             imp.commit();
             util::TempDir tmp(settings.work_dir);
             // Each nested archive has its own compressed and expanded byte totals.
@@ -668,8 +789,7 @@ void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) 
                 imp.ctx->log("estraggo archivio "+src+" → "+util::path_u8(tmp.path));
                 imp.ctx->update(0,size,"1/2 · Estrazione",true);
             }
-            if (util::iends(low, ".zip")) extract_zip(fp, tmp.path, imp.ctx);
-            else extract_tar(fp, tmp.path, imp.ctx);
+            extract_zip(fp, tmp.path, imp.ctx);
             imp.bytes_done=0;
             if (imp.ctx) imp.ctx->update(0,walk_size(tmp.path,imp.ctx),imp.summary(),true);
             std::string stem = name.substr(0, name.find('.'));
@@ -683,7 +803,9 @@ void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) 
             util::read_file(fp, data);
             imp.ingest(msg::to_eml(data), vfolder, src);
         } else if (util::iends(low, ".emlx")) {
-            imp.ingest(read_emlx(fp), vfolder, src);
+            std::string data;
+            util::read_file(fp,data);
+            imp.ingest(emlx_body(data), vfolder, src);
         } else if (has_ext(low, EML_EXT) || looks_like_eml(fp)) {
             std::string data;
             util::read_file(fp, data);

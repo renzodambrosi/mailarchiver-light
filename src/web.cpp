@@ -976,10 +976,11 @@ void setup(httplib::Server& svr) {
     // lavori
     svr.Get("/api/jobs", wrap([](const httplib::Request& req, httplib::Response& res) {
         int64_t limit = std::max<int64_t>(1, std::min<int64_t>(std::stoll(qparam(req, "limit", "50")), 1000));
-        auto rows = db::rows("SELECT id, type, params, status, progress, total, message, result, created_at, started_at, finished_at "
+        auto rows = db::rows("SELECT id, type, params, status, progress, total, message, result, created_at, started_at, finished_at, cancel_requested "
                                 "FROM jobs WHERE status IN ('waiting','indexing','running','pausing','paused','queued') OR id IN "
                                 "(SELECT id FROM jobs ORDER BY id DESC LIMIT ?) ORDER BY id DESC", limit);
         for (auto& row : rows) {
+            if (jobs::stopping(row["id"].get<int64_t>())) row["cancel_requested"]=1;
             row["pausable"]=(row["type"]=="imap_sync" || row["type"]=="import_path") &&
                               !row["params"].contains("sync_filters");
             row["params"].erase("sync_filters");
@@ -1009,6 +1010,7 @@ void setup(httplib::Server& svr) {
     svr.Get(R"(/api/jobs/(\d+))", wrap([](const httplib::Request& req, httplib::Response& res) {
         json j = db::row("SELECT * FROM jobs WHERE id=?", id_param(req));
         if (j.is_null()) throw HttpError(404, "lavoro inesistente");
+        if (jobs::stopping(id_param(req))) j["cancel_requested"]=1;
         localize(req,j,"message");
         localize(req,j,"log");
         send_json(res, j);
@@ -1025,8 +1027,13 @@ void setup(httplib::Server& svr) {
     }));
     svr.Post(R"(/api/jobs/(\d+)/cancel)", wrap([](const httplib::Request& req, httplib::Response& res) {
         int64_t id = id_param(req);
-        db::run("UPDATE jobs SET status='cancelled', finished_at=? WHERE id=? AND status IN ('queued','indexing')", util::now(), id);
-        db::run("UPDATE jobs SET cancel_requested=1 WHERE id=? AND status IN ('paused','pausing','running')", id);
+        if (!jobs::request_stop(id)) {
+            db::run("UPDATE jobs SET status=CASE WHEN status IN ('queued','indexing') THEN 'cancelled' ELSE status END,"
+                    "finished_at=CASE WHEN status IN ('queued','indexing') THEN ? ELSE finished_at END,cancel_requested=1 "
+                    "WHERE id=? AND status IN ('queued','indexing','paused','pausing','running')",util::now(),id);
+            if (!db::changes()) throw HttpError(409,"Stato attività cambiato");
+            jobs::request_stop(id);
+        }
         send_json(res, {{"ok", true}});
     }));
 

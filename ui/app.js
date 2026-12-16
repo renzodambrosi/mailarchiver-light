@@ -1200,12 +1200,16 @@ async function previewBatch(job) {
   } catch(e) { if(run===previewRun) info.textContent=e.message; }
 }
 
+const cancellingJobs=new Set();
 async function loadJobs() {
   const jobs = await api("/api/jobs");
   $("#jobs-table tbody").innerHTML = jobs.map((j) => {
     const pct = j.total ? Math.min(100, Math.round(100 * j.progress / j.total)) : (j.status === "done" ? 100 : 0);
     const paused=["paused","pausing"].includes(j.status);
-    const control=j.pausable && (paused || j.status==="running") ?
+    const active=["queued","running","paused","pausing","indexing"].includes(j.status);
+    if (!active) cancellingJobs.delete(j.id);
+    const stopping=active && (j.cancel_requested || cancellingJobs.has(j.id));
+    const control=!stopping && j.pausable && (paused || j.status==="running") ?
       `<button data-control="${paused?"resume":"pause"}" data-job="${j.id}">${paused?"Riprendi":"Pausa"}</button>` : "";
     const bytes=j.type==="import_path" && j.total && j.pausable && (paused || j.status==="running") ?
       `<br><small>${fmtBytes(j.progress)} / ${fmtBytes(j.total)}</small>` : "";
@@ -1214,12 +1218,12 @@ async function loadJobs() {
       .filter(step => step.type === "export" && step.result?.file)
       .map(({result}) => `<br><a class="btn" href="/api/exports/${encodeURIComponent(result.file)}">↓ ${esc(result.file)}</a>`).join("");
     return `<tr><td>${j.id}</td><td>${esc(JOB_NAMES[j.type] || j.type)}</td><td>${esc(jobDetail(j))}</td>
-      <td class="status-${esc(j.status)}">${statusLabel(j.status)}</td>
+      <td class="status-${esc(j.status)}">${stopping?"Annullamento in corso…":statusLabel(j.status)}</td>
       <td><span class="progress"><div style="width:${pct}%"></div></span> ${pct===0 && j.progress>0 && j.total?"&lt;1":pct}%${bytes}</td>
       <td>${esc(j.message || "")}${downloads}</td>
       <td>${j.status==="waiting" ? `<button class="primary" data-sync-job="${j.id}" data-choice="apply">Applica filtri</button>
         <button data-sync-job="${j.id}" data-choice="skip">Concludi senza filtri</button>` : ""}
-        ${control} <button data-log="${j.id}">Log</button>${["queued", "running","paused","pausing","indexing"].includes(j.status) ? ` <button data-cancel="${j.id}">Annulla</button>` : ""}</td></tr>`;
+        ${control} <button data-log="${j.id}">Log</button>${active && !stopping ? ` <button data-cancel="${j.id}">Annulla</button>` : ""}</td></tr>`;
   }).join("");
   $$("#jobs-table [data-sync-job]").forEach(b => b.onclick = async () => {
     const id = Number(b.dataset.syncJob), action = b.dataset.choice;
@@ -1240,7 +1244,18 @@ async function loadJobs() {
     catch(e) { toast(e.message); }
     finally { loadJobs(); }
   });
-  $$("#jobs-table [data-cancel]").forEach((b) => b.addEventListener("click", async () => { await api(`/api/jobs/${b.dataset.cancel}/cancel`, { method: "POST" }); loadJobs(); }));
+  $$("#jobs-table [data-cancel]").forEach(b=>b.onclick=async()=>{
+    const id=Number(b.dataset.cancel);
+    cancellingJobs.add(id);
+    b.disabled=true;
+    b.textContent="Annullamento in corso…";
+    const row=b.closest("tr");
+    row.querySelector("td:nth-child(4)").textContent=b.textContent;
+    row.querySelector("[data-control]")?.remove();
+    try { await api(`/api/jobs/${id}/cancel`,{method:"POST"}); }
+    catch (e) { cancellingJobs.delete(id); toast(e.message,8000); }
+    await loadJobs(); refreshBadge();
+  });
 }
 async function refreshBadge() {
   try {

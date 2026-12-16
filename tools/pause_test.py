@@ -22,7 +22,15 @@ with tempfile.TemporaryDirectory() as d:
         add("mail.mbox",b"".join(
             f"From sender Mon Jan  1 00:00:00 2024\nFrom: test@example.org\nMessage-ID: <{i}@example.org>\nSubject: PauseTest\n\nBody {i}\n\n".encode()
             for i in range(4000)))
-    proc=subprocess.Popen([shutil.copy2(sys.argv[1],root),"--no-browser"],cwd=d)
+    if not sys.argv[1].endswith(".exe"):
+        fake=root/"mock-readpst"
+        fake.write_text("#!/bin/sh\ntouch started\nsleep 30\n")
+        fake.chmod(0o700)
+        with (root/"MailArchiver.ini").open("a") as out:
+            out.write(f"[strumenti]\nreadpst={fake}\n")
+    cmd=[shutil.copy2(sys.argv[1],root),"--no-browser"]
+    if sys.argv[1].endswith(".exe") and sys.platform!="win32": cmd.insert(0,"wine")
+    proc=subprocess.Popen(cmd,cwd=d)
     def api(path,body=None):
         data=json.dumps(body).encode() if body is not None else None
         with urlopen(Request(f"http://127.0.0.1:{port}/api/"+path,data,{"Content-Type":"application/json"}),timeout=10) as r:
@@ -40,6 +48,10 @@ with tempfile.TemporaryDirectory() as d:
         raise TimeoutError(path)
     try:
         wait("config",lambda j:True)
+        # No process can create an extraction directory under a regular file.
+        work=root/"temp"
+        work.rmdir()
+        work.write_bytes(b"no temporary files")
         def run_archive(payload,status):
             (folder/"sizes.tgz").write_bytes(gzip.compress(payload))
             path="jobs/"+str(api("import/path",dict(root="i",path="sizes.tgz"))["job_id"])
@@ -58,13 +70,38 @@ with tempfile.TemporaryDirectory() as d:
         payload=info.tobuf(format=tarfile.PAX_FORMAT)+msg.ljust(512,b"\0")+bytes(1024)
         assert run_archive(payload,"done")["result"]["new"]==1
         assert "checksum" in run_archive(b"X"+payload[1:],"error")["message"]
-        conflict=tarfile.TarInfo("Takeout").tobuf()+tarfile.TarInfo("Takeout/Mail/a.eml").tobuf()
-        error=run_archive(conflict,"error")["message"]
-        assert "mkdir" in error and "available" in error and "a.eml" in error,error
-        print("PAX size override, GNU and PAX 15 GiB headers, checksum and write diagnostics OK")
+        print("PAX size override, GNU and PAX 15 GiB headers, checksum OK")
+        with tarfile.open(folder/"mixed.tar.gz","w:gz") as tar:
+            def message(i):
+                return f"From: t@example.org\r\nSubject: MixedStream\r\nMessage-ID: <mix{i}@example.org>\r\n\r\nTest {i}\r\n".encode()
+            sep=b"From - Mon Jan  1 00:00:00 2024\r\n"
+            add("Takeout/Mail/All.mbox",sep+b"X-Gmail-Labels: Inviati,Test\r\n"+message(1)+b"\r\n")
+            add("Takeout/Mail/sub/letter.eml",message(2))
+            add("Takeout/Mail/sub/letter.emlx",str(len(message(3))).encode()+b"\n"+message(3)+b"metadata")
+            add("Maildir/cur/one!2,S",message(4))
+            add("Maildir/new/two",message(5))
+            add("Maildir/cur/del!2,T",message(6))
+            add("Maildir/tmp/ignored",message(7))
+            add("Local/People.sbd/Team",sep+message(8)+b"\r\n"+sep+message(9)+b"\r\n")
+            add("Local/People.sbd/Team.msf",b"index")
+            add("../escape.eml",message(10))
+            add("Takeout/Mail/Long.mbox",sep+message(11)+b"z"*180000+b"\r\n\r\n"+sep+message(12)+b"\r\n")
+        def mixed():
+            path="jobs/"+str(api("import/path",dict(root="i",path="mixed.tar.gz",vfolder="Stream"))["job_id"])
+            return wait(path,lambda j:j["status"]=="done")["result"]
+        result=mixed()
+        assert result["new"]==9 and result["errors"]==0,result
+        for vf,n in [("Inviati",1),("Test",1),("mixed/Takeout/Mail/sub",2),("mixed/Maildir",2),
+                     ("mixed/Local/People/Team",2),("mixed/Takeout/Mail/Long",2)]:
+            found=api("search",dict(vfolder="Stream/"+vf))
+            assert found["total"]==n,(vf,found)
+        with urlopen(f"http://127.0.0.1:{port}/api/emails/{found['items'][0]['id']}/eml") as r:
+            assert r.read() in (message(11)+b"z"*180000+b"\r\n",message(12))
+        assert mixed()["duplicates"]==9
+        print("Nested mail, EMLX, Maildir, Thunderbird, labels, large messages and deduplication OK")
         for action in ["resume","cancel"]:
             path="jobs/"+str(api("import/path",dict(root="i",path="test.tgz"))["job_id"])
-            j=wait(path,lambda j:(j["message"] or "").startswith("1/2"))
+            j=wait(path,lambda j:(j["message"] or "").startswith("TAR"))
             assert j["total"]==archive.stat().st_size
             api(path+"/pause",{})
             paused=wait(path,lambda j:j["status"]=="paused")
@@ -75,14 +112,36 @@ with tempfile.TemporaryDirectory() as d:
             if action=="cancel":
                 wait(path,lambda j:j["status"]=="cancelled")
             else:
-                j=wait(path,lambda j:(j["message"] or "").startswith("2/2"))
-                assert j["total"]>archive.stat().st_size
-                api(path+"/pause",{})
-                wait(path,lambda j:j["status"]=="paused")
-                api(path+"/resume",{})
                 assert wait(path,lambda j:j["status"]=="done")["result"]["new"]==4000
-            assert not list((root/"temp").iterdir())
+            assert work.read_bytes()==b"no temporary files"
             print("TGZ",action,"OK")
+        if not sys.argv[1].endswith(".exe"):
+            import sqlite3
+            path="jobs/"+str(api("import/path",dict(root="i",path="test.tgz"))["job_id"])
+            wait(path,lambda j:(j["message"] or "").startswith("TAR"))
+            conn=sqlite3.connect(root/"dati"/"archivio.sqlite")
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                start=time.monotonic()
+                assert api(path+"/cancel",{})["ok"]
+                elapsed=time.monotonic()-start
+                assert elapsed<2,elapsed
+                assert api(path)["cancel_requested"]
+            finally:
+                conn.rollback()
+                conn.close()
+            wait(path,lambda j:j["status"]=="cancelled")
+            print("TGZ active cancellation with DB locked OK",elapsed)
+            work.unlink()
+            work.mkdir()
+            (folder/"fixture.pst").write_bytes(b"fixture")
+            path="jobs/"+str(api("import/path",dict(root="i",path="fixture.pst"))["job_id"])
+            wait(path,lambda j:(root/"started").exists())
+            start=time.monotonic()
+            api(path+"/cancel",{})
+            wait(path,lambda j:j["status"]=="cancelled")
+            assert time.monotonic()-start<5
+            print("External readpst cancellation OK")
     finally:
         proc.terminate()
         proc.wait(timeout=10)

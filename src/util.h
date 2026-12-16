@@ -81,6 +81,8 @@ fs::path exe_dir();
 // -2 se interrotto per tempo scaduto. stdout (e stderr) finiscono in out (max max_out byte).
 int run_process(const std::vector<std::string>& args, std::string& out, int timeout_sec,
                 size_t max_out = 64 * 1024 * 1024, const fs::path& cwd = {});
+int run_process(const std::vector<std::string>& args, std::string& out, int timeout_sec,
+                size_t max_out,const fs::path& cwd,const std::function<bool()>& stop);
 
 // Cartella temporanea univoca (cancellata dal distruttore)
 struct TempDir {

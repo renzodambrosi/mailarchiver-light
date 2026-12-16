@@ -788,7 +788,7 @@ static std::wstring quote_arg(const std::wstring& a) {
     return r;
 }
 
-int run_process(const std::vector<std::string>& args, std::string& out, int timeout_sec, size_t max_out, const fs::path& cwd) {
+int run_process(const std::vector<std::string>& args, std::string& out, int timeout_sec, size_t max_out, const fs::path& cwd,const std::function<bool()>& stop) {
     out.clear();
     if (args.empty()) return -1;
     std::wstring cmd;
@@ -832,7 +832,12 @@ int run_process(const std::vector<std::string>& args, std::string& out, int time
         }
         done = true;
     });
-    DWORD w = WaitForSingleObject(pi.hProcess, timeout_sec > 0 ? DWORD(timeout_sec) * 1000 : INFINITE);
+    DWORD timeout=timeout_sec>0 ? DWORD(timeout_sec)*1000 : INFINITE;
+    auto started=GetTickCount64();
+    DWORD w;
+    do {
+        w=WaitForSingleObject(pi.hProcess,stop ? 100 : timeout);
+    } while (w==WAIT_TIMEOUT && stop && !stop() && GetTickCount64()-started<timeout);
     int code;
     if (w == WAIT_TIMEOUT) {
         if (job) TerminateJobObject(job, 1); else TerminateProcess(pi.hProcess, 1);
@@ -854,6 +859,10 @@ int run_process(const std::vector<std::string>& args, std::string& out, int time
 #else
 #include "runtime_posix.inc"
 #endif
+int run_process(const std::vector<std::string>& args, std::string& out, int timeout_sec,
+                size_t max_out,const fs::path& cwd) {
+    return run_process(args,out,timeout_sec,max_out,cwd,{});
+}
 static auto process_id(){
 #ifdef _WIN32
     return GetCurrentProcessId();

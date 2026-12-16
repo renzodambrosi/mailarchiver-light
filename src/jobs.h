@@ -9,6 +9,9 @@
 
 namespace jobs {
 
+bool request_stop(int64_t id);
+bool stopping(int64_t id);
+
 struct Cancelled : std::exception {};
 
 class Ctx {

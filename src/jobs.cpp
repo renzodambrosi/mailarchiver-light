@@ -14,6 +14,36 @@ namespace jobs {
 static std::map<std::string, Handler> g_handlers;
 static std::mutex g_claim;
 
+// Notifications must not queue behind an import holding the SQLite write lock.
+static std::mutex stops_mutex;
+static std::map<int64_t,bool> stops;
+bool request_stop(int64_t id) {
+    std::lock_guard<std::mutex> lock(stops_mutex);
+    auto it=stops.find(id);
+    if (it==stops.end()) return false;
+    return it->second=true;
+}
+bool stopping(int64_t id) {
+    std::lock_guard<std::mutex> lock(stops_mutex);
+    auto it=stops.find(id);
+    return it!=stops.end() && it->second;
+}
+struct StopRegistration {
+    int64_t key;
+    explicit StopRegistration(int64_t id):key(id) {
+        if (key) { std::lock_guard<std::mutex> lock(stops_mutex); stops[key]=false; }
+    }
+    bool close(bool final=false) {
+        if (!key) return false;
+        std::lock_guard<std::mutex> lock(stops_mutex);
+        if (!final && stops.at(key)) return true;
+        auto node=stops.extract(key);
+        key=0;
+        return node.mapped();
+    }
+    ~StopRegistration() { close(true); }
+};
+
 static int64_t now_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -44,6 +74,7 @@ void Ctx::update(std::optional<int64_t> p, std::optional<int64_t> t, std::option
 }
 
 void Ctx::flush(bool force) {
+    if (stopping(id)) throw Cancelled();
     int64_t n = now_ms();
     if (!force && n - last_ms_ < 1500) return;
     last_ms_ = n;
@@ -62,6 +93,7 @@ void Ctx::flush(bool force) {
 bool Ctx::checkpoint() {
     bool waited=false;
     for (;;) {
+        if (stopping(id)) throw Cancelled();
         auto row=db::row("SELECT status,cancel_requested FROM jobs WHERE id=?",id);
         if (row.is_null() || row["cancel_requested"]==1) throw Cancelled();
         if (row["status"]=="pausing") {
@@ -96,6 +128,7 @@ static void loop() {
         int64_t id = 0;
         std::string type;
         json params;
+        std::optional<StopRegistration> active;
         try {
             {
                 std::lock_guard<std::mutex> g(g_claim);
@@ -117,9 +150,11 @@ static void loop() {
             if (it == g_handlers.end()) throw std::runtime_error("tipo di lavoro sconosciuto: " + type);
             LOG("avvio lavoro " << id << " " << type);
             Ctx ctx(id, params.is_discarded() ? json::object() : params);
+            active.emplace((type=="import_path" || type=="imap_sync") && !params.contains("sync_filters") ? id : 0);
             auto [result, msg] = it->second(ctx);
             ctx.flush(true);
             if (type=="imap_sync" || type=="import_path") ctx.checkpoint();
+            if (active->close()) throw Cancelled();
             if (type=="imap_sync" || type=="import_path") {
                 db::Tx tx;
                 if (!params.contains("sync_filters") &&
@@ -145,6 +180,7 @@ static void loop() {
             LOG("lavoro " << id << " completato: " << msg);
         } catch (const Cancelled&) {
             finish(id, "cancelled", "annullato dall'utente");
+            LOG("lavoro " << id << " annullato");
         } catch (const std::exception& e) {
             LOG("lavoro " << id << " in errore: " << e.what());
             if (id) {

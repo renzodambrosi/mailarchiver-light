@@ -60,7 +60,7 @@ fs::path exe_dir(){
 
 // Niente shell: percorsi e nomi dei file sono argomenti distinti.
 int run_process(const std::vector<std::string>& args,std::string& out,int timeout_sec,
-                size_t max_out,const fs::path& cwd){
+                size_t max_out,const fs::path& cwd,const std::function<bool()>& stop){
     using namespace std::chrono;
     out.clear();
     if(args.empty()) return -1;
@@ -98,7 +98,7 @@ int run_process(const std::vector<std::string>& args,std::string& out,int timeou
             if(ret<0 && errno!=EINTR){close(r.fd);return -1;}
             done=ret==pid;
         }
-        if(timeout_sec>0 && steady_clock::now()>=deadline){
+        if((stop && stop()) || (timeout_sec>0 && steady_clock::now()>=deadline)){
             if(!done){
                 kill(-pid,SIGKILL);
                 while(waitpid(pid,&status,0)<0 && errno==EINTR){}
