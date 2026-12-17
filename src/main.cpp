@@ -100,6 +100,7 @@ int main(int argc,char** argv){
     try {
         db::open(util::path_u8(settings.data_dir / L"archivio.sqlite"));
         db::init_schema();
+        archive::init_empty_index();
         addresses::start();
         jobs::recover_after_restart();
         extract::recover_after_restart();

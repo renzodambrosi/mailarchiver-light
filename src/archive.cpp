@@ -493,6 +493,48 @@ std::pair<json, std::string> vacuum_job(jobs::Ctx& ctx) {
     return {{{"before", before}, {"after", after}}, std::string("database compattato: liberati ") + mb + " MB su disco"};
 }
 
+// Keep the expensive blank-text check in a partial index. Size limits
+// remain query parameters because the user can change them at startup.
+static const std::string no_text=R"SQL(
+            WHERE is_body=0 AND extract_status IN ('done','skipped','error')
+              AND content_type NOT LIKE 'multipart/%'
+              AND content_type NOT IN ('application/pgp-signature','application/pkcs7-signature',
+                  'application/x-pkcs7-signature','application/pgp-keys')
+              AND coalesce(filename,'') NOT LIKE '%.p7s'
+              AND (text_content IS NULL OR trim(text_content,char(9,10,11,12,13,32,160))='')
+)SQL";
+static const std::string empty_where=no_text+R"SQL(
+    AND size BETWEEN 1 AND ?
+    AND NOT (size < ? AND content_type IN ('image/png','image/jpeg','image/gif',
+        'image/bmp','image/tiff','image/webp'))
+)SQL";
+
+void init_empty_index() {
+    db::exec("CREATE INDEX IF NOT EXISTS parts_empty_idx ON parts(id DESC,content_type,size)"+no_text);
+}
+
+int64_t empty_count() {
+    return db::scalar("SELECT count(*) FROM parts INDEXED BY parts_empty_idx"+empty_where,
+                      int64_t(settings.max_extract_bytes),settings.ocr_min_image_bytes);
+}
+
+json empty_parts(int page, const std::string& type) {
+    constexpr int limit=100;
+    const auto max_size=int64_t(settings.max_extract_bytes);
+    const int min_size=settings.ocr_min_image_bytes;
+    const std::string source=" FROM parts INDEXED BY parts_empty_idx"+empty_where;
+    auto types=db::rows("SELECT content_type,count(*) AS n"+source+" GROUP BY content_type ORDER BY n DESC,content_type",
+                        max_size,min_size);
+    auto rows=db::rows("SELECT p.*,e.subject,e.from_addr,e.date FROM ("
+        "SELECT id,email_id,filename,content_type,size,extract_status,extract_method,extract_error"+source+
+        " AND (?='' OR content_type=?) ORDER BY id DESC LIMIT ? OFFSET ?) p "
+        "JOIN emails e ON e.id=p.email_id ORDER BY p.id DESC",
+        max_size,min_size,type,type,limit+1,int64_t(page-1)*limit);
+    bool more=rows.size()>limit;
+    if(more) rows.erase(size_t(limit));
+    return {{"items",rows},{"types",types},{"more",more},{"page",page}};
+}
+
 std::pair<json, std::string> reindex_job(jobs::Ctx& ctx) {
     bool only_errors = ctx.params.value("only_errors", false);
     db::Tx tx;
@@ -502,16 +544,7 @@ std::pair<json, std::string> reindex_job(jobs::Ctx& ctx) {
         db::run(R"SQL(
             UPDATE parts SET extract_status='pending', extract_error=NULL, extracted_at=NULL,
                 extract_method=NULL, text_content=NULL, text_lang=NULL, ocr=0
-            WHERE is_body=0 AND extract_status IN ('done','skipped','error')
-              AND size BETWEEN 1 AND ?
-              AND content_type NOT LIKE 'multipart/%'
-              AND content_type NOT IN ('application/pgp-signature','application/pkcs7-signature',
-                  'application/x-pkcs7-signature','application/pgp-keys')
-              AND coalesce(filename,'') NOT LIKE '%.p7s'
-              AND NOT (size < ? AND content_type IN ('image/png','image/jpeg','image/gif',
-                  'image/bmp','image/tiff','image/webp'))
-              AND (text_content IS NULL OR trim(text_content,char(9,10,11,12,13,32,160))='')
-        )SQL",int64_t(settings.max_extract_bytes),settings.ocr_min_image_bytes);
+        )SQL"+empty_where,int64_t(settings.max_extract_bytes),settings.ocr_min_image_bytes);
     } else if (only_errors) {
         db::run("UPDATE parts SET extract_status='pending', extract_error=NULL WHERE extract_status='error'");
     } else {

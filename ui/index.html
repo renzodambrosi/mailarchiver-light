@@ -372,8 +372,7 @@
       <ul>
         <li><b>Da indicizzare</b>: parti in coda, non ancora elaborate.</li>
         <li><b>In elaborazione</b>: parti che il worker sta elaborando adesso, in parallelo (<code>EXTRACT_WORKERS</code>).</li>
-        <li><b>Indicizzate</b>: testo estratto e cercabile. <b>Senza testo</b>: parti che non contengono testo da cercare
-          (immagini piccole, firme, file binari).</li>
+        <li><b>Indicizzate</b>: testo estratto e cercabile. <b>Senza testo</b>: allegati che puoi riprovare, anche se saltati o in errore. Clicca per vedere i tipi di file e le email.</li>
         <li><b>In errore</b>: non è stato possibile estrarre il testo (file protetto da password, danneggiato, formato non
           supportato, tempo scaduto). <b>L'email resta archiviata integralmente</b> e l'allegato si può aprire e scaricare:
           solo il suo contenuto non è cercabile. Clicca il numero per vedere quali sono e perché.</li>
@@ -386,7 +385,13 @@
   <button id="reindex-empty">Riprova le parti senza testo</button>
   <button id="reindex-all">Reindicizza tutto</button>
   <div id="idx-errors" class="hidden">
-    <h3>Parti in errore</h3>
+    <h3 id="idx-list-title">Parti in errore</h3>
+    <div id="idx-empty-nav" class="address-nav hidden">
+      <label>Tipo MIME <select id="idx-type"></select></label>
+      <button id="idx-prev">Precedente</button>
+      <span id="idx-page" aria-live="polite"></span>
+      <button id="idx-next">Successiva</button>
+    </div>
     <div id="idx-err-summary" class="idx-err-summary"></div>
     <div class="table-wrap"><table class="grid" id="idx-err-table">
       <thead><tr><th>Email</th><th>Allegato</th><th>Tipo</th><th>Dimensione</th><th>Motivo</th></tr></thead><tbody></tbody>

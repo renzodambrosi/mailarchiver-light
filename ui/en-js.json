@@ -323,5 +323,8 @@
   ">Precedente</button>": ">Previous</button>",
   ">Successiva</button>": ">Next</button>",
   "Riprovare gli allegati senza testo, inclusi quelli saltati o in errore? Se disponibile, LibreOffice interviene sui documenti compatibili. Anche le immagini idonee possono richiedere un nuovo OCR.": "Retry attachments without text, including skipped and failed parts? LibreOffice will help with compatible documents if available. Eligible images may undergo OCR again.",
-  "Richiesta inviata. Trovi il numero di parti rimesse in coda in Attività.": "Request submitted. See Activity for the number of parts queued."
+  "Richiesta inviata. Trovi il numero di parti rimesse in coda in Attività.": "Request submitted. See Activity for the number of parts queued.",
+  "saltate": "skipped",
+  "Parti senza testo": "Parts without text",
+  "Tutti i tipi": "All types"
 }

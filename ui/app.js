@@ -1515,20 +1515,48 @@ async function loadIndexProgress() {
     <span>da indicizzare <b>${nf(p.pending)}</b></span>
     <span>in elaborazione <b>${nf(p.running)}</b></span>
     <span>indicizzate <b>${nf(p.done)}</b></span>
-    <span>senza testo <b>${nf(p.skipped)}</b></span>
+    <span>saltate <b>${nf(p.skipped)}</b></span>
+    <span>${p.empty ? `<a href="#" id="idx-empty-link" class="empty-link">senza testo <b>${nf(p.empty)}</b></a>` : "senza testo <b>0</b>"}</span>
     <span>${p.errors ? `<a href="#" id="idx-err-link" class="err-link">in errore <b>${nf(p.errors)}</b></a>` : "in errore <b>0</b>"}</span>
     <span>con OCR <b>${nf(p.ocr)}</b></span>
     ${active ? `<span>velocità <b>${nf(p.rate_per_min)}</b> parti/min</span>` : ""}`;
   $("#idx-current").innerHTML = p.current.length
     ? "Adesso: " + p.current.map((c) => esc(c.filename || c.content_type) + (c.size ? ` (${fmtBytes(c.size)})` : "")).join(", ")
     : "";
+  const empty=$("#idx-empty-link");
+  if(empty) empty.onclick=e=>{ e.preventDefault(); loadIndexErrors(true); };
   const link = $("#idx-err-link");
   if (link) link.onclick = (e) => { e.preventDefault(); loadIndexErrors(); };
 }
-async function loadIndexErrors() {
-  const rows = await api("/api/index/errors");
+let listRequest=0, emptyPage=1;
+$("#idx-prev").onclick=()=>loadIndexErrors(true,emptyPage-1,$("#idx-type").value);
+$("#idx-next").onclick=()=>loadIndexErrors(true,emptyPage+1,$("#idx-type").value);
+$("#idx-type").onchange=e=>loadIndexErrors(true,1,e.target.value);
+async function loadIndexErrors(empty=false,page=1,type="") {
+  const request=++listRequest;
+  let data;
+  try {
+    data=await api(empty ? "/api/index/empty?"+new URLSearchParams({page,type}) : "/api/index/errors",{cache:"no-store"});
+  } catch(err) { if(request===listRequest) toast(err.message); return; }
+  if(request!==listRequest) return;
+  const rows=empty ? data.items : data;
+  $("#idx-list-title").textContent=empty ? "Parti senza testo" : "Parti in errore";
+  $("#idx-empty-nav").classList.toggle("hidden",!empty);
+  if(empty){
+    if(!rows.length && (page>1 || type)) return loadIndexErrors(true);
+    emptyPage=page;
+    const total=data.types.reduce((n,r)=>n+r.n,0);
+    const select=$("#idx-type");
+    select.replaceChildren(new Option("Tutti i tipi"+" ("+nf(total)+")",""));
+    for(const r of data.types) select.add(new Option(r.content_type+" ("+nf(r.n)+")",r.content_type));
+    select.value=type;
+    const count=type ? data.types.find(r=>r.content_type===type).n : total;
+    $("#idx-page").textContent=page+" / "+Math.max(1,Math.ceil(count/100));
+    $("#idx-prev").disabled=page===1;
+    $("#idx-next").disabled=!data.more;
+  }
   const cats = {};
-  rows.forEach((r) => { cats[r.category] = (cats[r.category] || 0) + 1; });
+  if(!empty) rows.forEach((r) => { cats[r.category] = (cats[r.category] || 0) + 1; });
   $("#idx-err-summary").innerHTML = Object.entries(cats).sort((a, b) => b[1] - a[1])
     .map(([k, n]) => `<span class="chip">${esc(k)}: <b>${n}</b></span>`).join("");
   $("#idx-err-table tbody").innerHTML = rows.map((r) => `
@@ -1565,7 +1593,7 @@ $("#do-export").addEventListener("click", async () => {
     updateExportOptions();
   } catch (e) { toast(e.message,8000); }
 });
-$("#reindex-errors").addEventListener("click", async () => { await api("/api/reindex?only_errors=true", { method: "POST" }); toast("Parti in errore rimesse in coda"); $("#idx-errors").classList.add("hidden"); setTimeout(loadIndexProgress, 1500); });
+$("#reindex-errors").addEventListener("click", async () => { await api("/api/reindex?only_errors=true", { method: "POST" }); toast("Parti in errore rimesse in coda"); ++listRequest; $("#idx-errors").classList.add("hidden"); setTimeout(loadIndexProgress, 1500); });
 $("#reindex-empty").addEventListener("click", async e => {
   const button=e.currentTarget;
   if (!confirm("Riprovare gli allegati senza testo, inclusi quelli saltati o in errore? Se disponibile, LibreOffice interviene sui documenti compatibili. Anche le immagini idonee possono richiedere un nuovo OCR.")) return;
@@ -1573,7 +1601,7 @@ $("#reindex-empty").addEventListener("click", async e => {
   try {
     await api("/api/reindex?only_empty=true", {method:"POST"});
     toast("Richiesta inviata. Trovi il numero di parti rimesse in coda in Attività.");
-    $("#idx-errors").classList.add("hidden");
+    ++listRequest; $("#idx-errors").classList.add("hidden");
     setTimeout(loadIndexProgress,1500);
   } catch(err) { toast(err.message); }
   finally { button.disabled=false; }

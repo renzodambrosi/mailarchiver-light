@@ -214,7 +214,7 @@ C:\MailArchiver\
 
 Built-in readers handle **Office 97–2003** .doc, .xls and .ppt files, even with incorrect extensions. LibreOffice is optional. When available, it automatically retries compatible documents if the built-in reader fails or finds no text. It also handles WPD, PUB and VSD. Leave libreoffice blank for automatic detection and restart the application.
 
-**Restart Mail Archiver** after installing or changing tools. To process skipped attachments, use **Export / Maintenance → Indexing → Retry parts without text**. This includes skipped and failed attachments without text. Message bodies, digital signatures, empty or out-of-range files and active or queued parts are excluded.
+**Restart Mail Archiver** after installing or changing tools. To process skipped attachments, use **Export / Maintenance → Indexing → Retry parts without text**. Click the no text count to list attachments, filter by MIME type and open messages. This includes skipped and failed attachments without text. Message bodies, digital signatures, empty or out-of-range files and active or queued parts are excluded.
 
 ### Explicit INI paths
 

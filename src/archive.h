@@ -6,6 +6,10 @@
 
 namespace archive {
 
+void init_empty_index();
+int64_t empty_count();
+json empty_parts(int page, const std::string& type);
+
 bool normalize_format(std::string& fmt);
 
 std::pair<int64_t, int64_t> purge_emails(const std::vector<int64_t>& ids);   // (email, byte liberati) - dentro Tx

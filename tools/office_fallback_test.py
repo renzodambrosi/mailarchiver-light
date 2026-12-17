@@ -21,6 +21,9 @@ def run(root, installed):
     for name in ["test.fodt","test.docx","empty.rtf","billing.fods","broken.docx"]:
         msg.add_attachment((root.parent/name).read_bytes(),maintype="application",subtype="octet-stream",filename=name)
     (folder/"demo.eml").write_bytes(msg.as_bytes())
+    def get(path):
+        with urlopen(f"http://127.0.0.1:{port}/api/index/"+path,timeout=10) as response:
+            return json.load(response)
     def post(path,body):
         req=Request(f"http://127.0.0.1:{port}/api/"+path,json.dumps(body).encode(),{"Content-Type":"application/json"})
         with urlopen(req,timeout=10) as response:
@@ -56,6 +59,8 @@ def run(root, installed):
                 # message body must remain untouched, including their timestamps.
                 def preserved():
                     return db.execute("SELECT id,extracted_at,extract_status,text_content FROM parts WHERE is_body=1 OR filename='test.docx' ORDER BY id").fetchall()
+                assert get("progress")["empty"]==4
+                assert {r["filename"] for r in get("empty")["items"]}=={"broken.docx","billing.fods","empty.rtf","test.fodt"}
                 before=preserved()
                 assert len(before)==2
                 proc.terminate()
@@ -81,6 +86,19 @@ def run(root, installed):
                 assert preserved()==before
                 assert post("search",{"q":"SouthMarker"})["total"]==1
                 assert db.execute("SELECT count(*) FROM parts WHERE extract_method='libreoffice'").fetchone()==(2,)
+                assert get("progress")["empty"]==2
+                assert {r["filename"] for r in get("empty")["items"]}=={"broken.docx","empty.rtf"}
+                email_id=db.execute("SELECT id FROM emails LIMIT 1").fetchone()[0]
+                db.executemany("INSERT INTO parts(email_id,path,content_type,size,extract_status) VALUES(?,?,?,30000,'done')",
+                               [(email_id,"extra"+str(i),"application/pdf") for i in range(101)])
+                db.commit()
+                assert get("progress")["empty"]==103
+                first=get("empty?type=application%2Fpdf")
+                second=get("empty?type=application%2Fpdf&page=2")
+                assert {t["content_type"]:t["n"] for t in first["types"]}["application/pdf"]==101
+                assert first["more"] and len(first["items"])==100 and not second["more"] and len(second["items"])==1
+                assert len({r["id"] for r in first["items"]+second["items"] if r["content_type"]=="application/pdf"})==101
+                print("Empty count, types and filtered pagination OK")
                 print("Selective retry OK: 4 queued, 2 recovered, DOCX and body unchanged")
     finally:
         proc.terminate()

@@ -153,7 +153,7 @@ json index_progress() {
     double rate = last5 / 5.0;
     json eta = nullptr;
     if (rate > 0 && pending + running) eta = int64_t((pending + running) / rate + 0.5);
-    return {{"total", total}, {"finished", finished}, {"done", done}, {"skipped", skipped}, {"errors", errors},
+    return {{"empty",archive::empty_count()}, {"total", total}, {"finished", finished}, {"done", done}, {"skipped", skipped}, {"errors", errors},
             {"pending", pending}, {"running", running}, {"ocr", ocr},
             {"percent", total ? std::round(1000.0 * finished / total) / 10.0 : 100.0},
             {"rate_per_min", std::round(rate * 10) / 10.0}, {"eta_minutes", eta}, {"current", current}};
@@ -630,6 +630,22 @@ void setup(httplib::Server& svr) {
                         {"db_bytes", dbb}});
     }));
     svr.Get("/api/index/progress", wrap([](const httplib::Request&, httplib::Response& res) { send_json(res, index_progress()); }));
+    svr.Get("/api/index/empty", wrap([](const httplib::Request& req, httplib::Response& res) {
+        int page=std::stoi(qparam(req,"page","1"));
+        if(page<1) throw HttpError(400,"pagina non valida");
+        auto data=archive::empty_parts(page,qparam(req,"type"));
+        bool it=italian(req);
+        for(auto& row:data["items"]) {
+            auto status=row["extract_status"];
+            row["category"]=status=="error" ? (it?"In errore":"Failed") :
+                            status=="skipped" ? (it?"Saltata":"Skipped") :
+                            (it?"Nessun testo estratto":"No text extracted");
+            localize(req,row,"extract_error");
+            if(row["date"].is_number()) row["date"]=util::fmt_iso_utc(row["date"].get<int64_t>());
+        }
+        res.set_header("Cache-Control","no-store");
+        send_json(res,data);
+    }));
     svr.Get("/api/index/errors", wrap([](const httplib::Request& req, httplib::Response& res) {
         int64_t limit = std::max<int64_t>(1, std::min<int64_t>(std::stoll(qparam(req, "limit", "500")), 5000));
         json rows = db::rows("SELECT p.id, p.email_id, p.path, p.filename, p.content_type, p.size, p.extract_error, e.subject, e.from_addr, "

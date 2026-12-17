@@ -47,7 +47,7 @@ Without extra software you can import files, sync accounts and search messages a
 Mail Archiver searches strumenti, its subfolders and standard locations in C:\Program Files. For other locations enter full paths in [strumenti], for example
 >tesseract = C:\Program Files\Tesseract-OCR\tesseract.exe
 >pdftotext = D:\Programmi\poppler\Library\bin\pdftotext.exe
-Restart Mail Archiver after adding a tool. The console lists the tools found at startup. To process previously skipped attachments, open Export / Maintenance and choose Retry parts without text. This includes skipped and failed attachments without text. Message bodies, digital signatures, empty or out-of-range files and active or queued parts are excluded.
+Restart Mail Archiver after adding a tool. The console lists the tools found at startup. To process previously skipped attachments, open Export / Maintenance and choose Retry parts without text. Click the no text count to list attachments, filter by MIME type and open messages. This includes skipped and failed attachments without text. Message bodies, digital signatures, empty or out-of-range files and active or queued parts are excluded.
 +Suggested layout
 >C:\MailArchiver\MailArchiver.exe
 >C:\MailArchiver\strumenti\poppler\Library\bin\pdftotext.exe
