@@ -76,7 +76,7 @@ function showTab(name) {
 }
 
 // ---------------------------------------------------------------- ricerca
-const ADV_FIELDS = [["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["sender", "Mittente esatto"], ["recipient", "Destinatario esatto"]];
+const ADV_FIELDS = [["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["sender", "Mittente esatto"], ["recipient", "Destinatario esatto"], ["sender_domain", "Dominio mittente"], ["recipient_domain", "Dominio destinatario"]];
 const state = { sort: "date", dir: "desc", page: 1, size: 50, total: 0, items: [], selected: new Set(), trash: false };
 
 function buildAdv() {
@@ -1232,7 +1232,24 @@ const addressCards=$$(".address-card").map(card=>{
   let page=1, sequence=0, timer, loading=false, sort="count", dir="desc";
   const download=card.querySelector(".address-export");
   const orderButtons=card.querySelectorAll("button[data-order]");
-  const params=()=>({role,q:input.value,sort,dir});
+  const toggle=card.querySelector(".by-domain"), placeholder=input.placeholder;
+  const searches={address:"",domain:""};
+  let group="address";
+  const params=()=>({role,q:input.value,sort,dir,group});
+  toggle.checked=false;
+  toggle.onchange=()=>{
+    clearTimeout(timer);
+    searches[group]=input.value;
+    group=toggle.checked?"domain":"address";
+    input.value=searches[group];
+    input.placeholder=toggle.checked?"Cerca dominio":placeholder;
+    input.setAttribute("aria-label",input.placeholder);
+    card.querySelector('[data-order="address"]').textContent=toggle.checked?"Dominio":"Indirizzo";
+    tbody.replaceChildren();
+    page=1;
+    syncHeaders();
+    load();
+  };
   function syncHeaders(){
     download.href="/api/addresses?"+new URLSearchParams({...params(),format:"csv"});
     for(const button of orderButtons){
@@ -1259,7 +1276,8 @@ const addressCards=$$(".address-card").map(card=>{
       if(!data.items.length && page>1){ page=1; return load(); }
       tbody.innerHTML=data.items.map(({address,n})=>
         `<tr><td><button class="address-link">${esc(address)}</button></td><td>${nf(n)}</td></tr>`).join("") ||
-        '<tr><td colspan="2" class="hint">Nessun indirizzo trovato</td></tr>';
+        (toggle.checked ? '<tr><td colspan="2" class="hint">Nessun dominio trovato</td></tr>' :
+                          '<tr><td colspan="2" class="hint">Nessun indirizzo trovato</td></tr>');
       buttons[0].disabled=page===1;
       buttons[1].disabled=!data.more;
       card.querySelector(".address-nav span").textContent=page;
@@ -1276,7 +1294,7 @@ const addressCards=$$(".address-card").map(card=>{
   buttons.forEach(b=>b.onclick=()=>{page=Math.max(1,page+Number(b.dataset.step));load();});
   tbody.onclick=e=>{
     const a=e.target.closest(".address-link");
-    if(a) applyCriteria({adv:[{field:role,value:a.textContent,op:"AND"}]});
+    if(a) applyCriteria({adv:[{field:toggle.checked?role+"_domain":role,value:a.textContent,op:"AND"}]});
   };
   return {card,role,load};
 });

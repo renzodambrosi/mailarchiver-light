@@ -15,7 +15,7 @@ window.confirm=()=>true;
     if(path.startsWith('/api/addresses?')){
       const q=new URL(path,"http://localhost").searchParams;
       const role=q.get("role");
-      return {items:[{address:role+"@example.org",n:42}],more:q.get("page")==="1",index:{cursor:100,target:200,processed:100}};
+      return {items:[{address:q.get("group")==="domain"?"example.org":role+"@example.org",n:42}],more:q.get("page")==="1",index:{cursor:100,target:200,processed:100}};
     }
     if(path.startsWith("/api/search?")) searchBody=o.body;
     return {items:[],total:0};
@@ -50,6 +50,22 @@ window.confirm=()=>true;
     $(".address-card:not([hidden]) .address-link").click();
     check(searchBody.adv.length===1 && searchBody.adv[0].field===role && searchBody.adv[0].value===role+"@example.org","click search");
     check($("#tab-search").classList.contains("active") && !$("#adv").classList.contains("hidden"),"search tab");
+  }
+  for(const card of cards){
+    showTab("addresses");
+    const role=card.dataset.role;
+    document.querySelector('[data-view="'+role+'"]').click();
+    const toggle=card.querySelector(".by-domain");
+    const old=card.querySelector("input").value;
+    toggle.click();
+    await Promise.resolve();
+    check(params(card).get("group")==="domain" && params(card).get("q")==="","domain parameters");
+    check(card.querySelector(".address-link").textContent==="example.org","domain row");
+    card.querySelector(".address-link").click();
+    check(searchBody.adv.length===1 && searchBody.adv[0].field===role+"_domain" && searchBody.adv[0].value==="example.org","domain search");
+    toggle.click();
+    await Promise.resolve();
+    check(params(card).get("group")==="address" && params(card).get("q")===old,"restore address mode");
   }
   const metrics=tarSpeed({type:"import_path",status:"running",message:"TAR · abc",result:{mail_sec:300,bytes_sec:2000000,remaining_sec:43}});
   check(metrics.includes("2 MB/s") && metrics.includes("300 email/s") && metrics.includes("43 s"),"metrics");

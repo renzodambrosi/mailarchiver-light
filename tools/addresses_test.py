@@ -82,7 +82,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert response.headers.get_content_type()=="text/csv"
                 assert "attachment" in response.headers["Content-Disposition"]
                 records=list(csv.reader(io.StringIO(response.read().decode("utf-8-sig"))))
-            assert records[0]==(["Indirizzo","Email"] if language=="it" else ["Address","Emails"])
+            domain="group=domain" in params
+            assert records[0]==(["Dominio" if domain else "Indirizzo","Email"] if language=="it" else ["Domain" if domain else "Address","Emails"])
             return records[1:]
         for sort in ["address","count"]:
             for direction in ["asc","desc"]:
@@ -97,6 +98,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert download("role=recipient&q=BOB","en")==[["bob@mail.test","3"]]
         assert download("role=sender&q=absent")==[]
         assert download("role=sender&q=mail.test&sort=count&dir=asc")==[["malice@mail.test","1"],["alice@mail.test","2"]]
+        assert download("role=sender&group=domain&q=example")==[["example.org",str(count)]]
+        assert download("role=sender&group=domain&q=mail.test")==[["mail.test","3"]]
+        assert search("sender_domain","MAIL.TEST")["total"]==3
         print("CSV, all pages, both roles, sort order and filters OK",flush=True)
         exact=search("sender","ALICE@mail.test")
         assert exact["total"]==2,exact
@@ -104,6 +108,22 @@ with tempfile.TemporaryDirectory() as tmp:
             job("archive/delete",dict(mode=mode,email_ids=[item["id"]]))
         assert addresses("recipient","bob")["items"][0]["n"]==1
         assert addresses("sender","alice")["items"]==[dict(address="malice@mail.test",n=1)]
+        assert search("sender_domain","mail.test")["total"]==1
+        assert download("role=recipient&group=domain&q=mail.test")==[["mail.test","1"]]
+        extra=folder/"domain"
+        extra.mkdir()
+        (extra/"x.eml").write_text("From: a@else.test\nTo: a@mail.test, b@MAIL.TEST\nCc: c@mail.test\nBcc: d@mail.test, e@sub.mail.test\nMessage-ID: <domain@mail.test>\n\nbody")
+        (extra/"y.eml").write_text("From: b@sub.mail.test\nTo: x@sub.mail.test\nMessage-ID: <domain2@mail.test>\n\nbody")
+        assert job("import/path",dict(root="i",path="domain"))["new"]==2
+        assert job("import/path",dict(root="i",path="domain"))["duplicates"]==2
+        assert search("recipient_domain","mail.test")["total"]==2
+        assert search("recipient_domain","sub.mail.test")["total"]==2
+        assert search("sender_domain","mail.test")["total"]==1
+        assert download("role=recipient&group=domain&q=MAIL.TEST&sort=address&dir=desc","en")==[
+            ["sub.mail.test","2"],["mail.test","2"]]
+        assert download("role=recipient&group=domain&q=mail.test&sort=count&dir=asc")==[
+            ["mail.test","2"],["sub.mail.test","2"]]
+        print("Exact domains, To/CC/BCC distinct count, subdomains and CSV OK")
         print("Address counts, restart, exact match, duplicate, purge and delete OK",flush=True)
         with tarfile.open(folder/"rates.tgz","w:gz",compresslevel=1) as tar:
             info=tarfile.TarInfo("mail.mbox")

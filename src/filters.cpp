@@ -67,9 +67,9 @@ std::string action_detail(const json& a, const std::map<int64_t, std::string>& a
 }
 
 std::string describe(const json& c, bool en) {
-    static const std::map<std::string, std::string> english = {{"sender","Exact sender"},{"recipient","Exact recipient"},{"from","From"},{"to","To"},{"cc","CC"},{"bcc","BCC"},
+    static const std::map<std::string, std::string> english = {{"sender_domain","Sender domain"},{"recipient_domain","Recipient domain"},{"sender","Exact sender"},{"recipient","Exact recipient"},{"from","From"},{"to","To"},{"cc","CC"},{"bcc","BCC"},
         {"subject","Subject"},{"text","Text"},{"attachments","Attachments"},{"folder","Folder"},{"any","Everywhere"}};
-    static const std::map<std::string, std::string> italian = {{"sender","Mittente esatto"},{"recipient","Destinatario esatto"},{"from", "Da"}, {"to", "A"}, {"cc", "CC"}, {"bcc", "CCN"},
+    static const std::map<std::string, std::string> italian = {{"sender_domain","Dominio mittente"},{"recipient_domain","Dominio destinatario"},{"sender","Mittente esatto"},{"recipient","Destinatario esatto"},{"from", "Da"}, {"to", "A"}, {"cc", "CC"}, {"bcc", "CCN"},
         {"subject", "Oggetto"}, {"text", "Testo"}, {"attachments", "Allegati"}, {"folder", "Cartella"}, {"any", "Ovunque"}};
     const auto& names = en ? english : italian;
     std::vector<std::string> parts;

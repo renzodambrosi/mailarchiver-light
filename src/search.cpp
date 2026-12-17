@@ -1,4 +1,5 @@
 #include "search.h"
+#include "addresses.h"
 
 #include <map>
 #include "mime.h"
@@ -76,9 +77,12 @@ std::string free_text(Q& q, const std::string& text) {
 std::string field(Q& q, const std::string& f, std::string value) {
     value = util::trim(value);
     if (value.empty()) return "";
-    if (f=="sender" || f=="recipient")
-        return "e.id IN (SELECT email_id FROM email_addresses WHERE role="+std::to_string(f=="recipient")+
+    const bool domain=f=="sender_domain" || f=="recipient_domain";
+    if (domain || f=="sender" || f=="recipient") {
+        int role=addresses::role_id(f=="recipient" || f=="recipient_domain",domain);
+        return "e.id IN (SELECT email_id FROM email_addresses WHERE role="+std::to_string(role)+
                " AND address=ulower("+q.p(value)+"))";
+    }
     auto ac = ADDR_COLS.find(f);
     if (ac != ADDR_COLS.end()) return contains(q, {ac->second}, value);
     if (f == "subject") return contains(q, {"subject"}, value);

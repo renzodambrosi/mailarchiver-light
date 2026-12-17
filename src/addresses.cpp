@@ -19,6 +19,11 @@ class Indexer {
             insert.reset();
             insert.args(id,role,addr);
             insert.exec();
+            // The same domain may occur in multiple To, Cc and Bcc addresses.
+            // The primary key guarantees a single increment per message and role.
+            insert.reset();
+            insert.args(id,role_id(role==1,true),addr.substr(at+1));
+            insert.exec();
         }
     }
 public:
@@ -82,6 +87,14 @@ WHEN new.purged_at IS NOT NULL BEGIN
   DELETE FROM email_addresses WHERE email_id=new.id;
 END;
 )SQL");
+    if (db::meta_get("address_domains").empty()) {
+        // Also covers a partially built pre-domain archive. Existing mailbox
+        // links are idempotent and remain searchable throughout the upgrade.
+        db::Tx tx;
+        db::exec("UPDATE address_build SET cursor=0,target=(SELECT coalesce(max(id),0) FROM emails),processed=0");
+        db::meta_set("address_domains","1");
+        tx.commit();
+    }
     if (!db::scalar("SELECT cursor<target FROM address_build")) return;
     std::thread([] {
         for (;;) {
@@ -106,7 +119,7 @@ db::Stmt Directory::rows(int limit,int64_t offset) const {
                                    : (descending ? "n DESC,address ASC" : "n ASC,address ASC");
     return db::q(std::string("SELECT address,n FROM address_counts WHERE role=? AND "
                              "(?='' OR instr(address,ulower(?))>0) ORDER BY ")+order+" LIMIT ? OFFSET ?",
-                 int(recipients),query,query,limit,offset);
+                 role_id(recipients,domains),query,query,limit,offset);
 }
 
 json Directory::list(int page) const {

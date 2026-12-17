@@ -308,5 +308,11 @@
   "Nessun indirizzo trovato": "No addresses found",
   "Stima in corso…": "Estimating…",
   "Tempo residuo": "Time left",
-  "Email elaborate, inclusi i duplicati. Velocità calcolata sui byte letti dal file.": "Messages processed, including duplicates. Speed is based on bytes read from the input file."
+  "Email elaborate, inclusi i duplicati. Velocità calcolata sui byte letti dal file.": "Messages processed, including duplicates. Speed is based on bytes read from the input file.",
+  "Dominio mittente": "Sender domain",
+  "Dominio destinatario": "Recipient domain",
+  "Cerca dominio": "Search domains",
+  "Nessun dominio trovato": "No domains found",
+  "\"Dominio\"": "\"Domain\"",
+  "\"Indirizzo\"": "\"Address\""
 }

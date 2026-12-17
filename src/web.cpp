@@ -557,13 +557,16 @@ void setup(httplib::Server& svr) {
             (sort!="address" && sort!="count") || (dir!="asc" && dir!="desc"))
             throw HttpError(400,"valore non valido");
         res.set_header("Cache-Control","no-store");
-        addresses::Directory directory{role=="recipient",util::trim(qparam(req,"q")),sort=="address",dir=="desc"};
+        auto group=qparam(req,"group","address");
+        if (group!="address" && group!="domain") throw HttpError(400,"valore non valido");
+        addresses::Directory directory{role=="recipient",util::trim(qparam(req,"q")),sort=="address",dir=="desc",group=="domain"};
         if (qparam(req,"format")!="csv") {
             send_json(res,directory.list(page));
             return;
         }
         bool it=italian(req);
-        auto file=directory.recipients ? (it?"destinatari.csv":"recipients.csv") : (it?"mittenti.csv":"senders.csv");
+        std::string file=directory.recipients ? (it?"destinatari.csv":"recipients.csv") : (it?"mittenti.csv":"senders.csv");
+        if (directory.domains) file=(it?"domini-":"domains-")+file;
         res.set_header("Content-Disposition",content_disposition("attachment",file));
         res.set_chunked_content_provider("text/csv; charset=utf-8",
             [directory,it](size_t,httplib::DataSink& sink) {
@@ -571,7 +574,8 @@ void setup(httplib::Server& svr) {
                     // One read snapshot, streamed in bounded chunks even for large archives.
                     auto rows=directory.rows(-1,0);
                     std::string buf="\xEF\xBB\xBF";
-                    buf+=it?"Indirizzo,Email\r\n":"Address,Emails\r\n";
+                    if (directory.domains) buf+=it?"Dominio,Email\r\n":"Domain,Emails\r\n";
+                    else buf+=it?"Indirizzo,Email\r\n":"Address,Emails\r\n";
                     while (rows.step()) {
                         auto email=rows.str(0);
                         // Avoid spreadsheet formulas in untrusted message headers.

@@ -261,7 +261,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .address-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr)); gap:18px }
 .address-card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; min-width:0 }
 .address-card h3 { margin:0 0 12px }
-.address-card input { width:100% }
+.address-card input[type=search] { width:100% }
+.domain-toggle { margin-top:10px }
 .address-nav { margin:12px 0; justify-content:space-between }
 .address-card .grid :is(td,th):last-child { text-align:right; width:6em; font-variant-numeric:tabular-nums }
 .address-link { padding:2px 0; border:0; color:var(--accent); text-align:left; overflow-wrap:anywhere; white-space:normal }
