@@ -328,5 +328,6 @@
   "Parti senza testo": "Parts without text",
   "Tutti i tipi": "All types",
   "Riprovare solo le parti senza testo di tipo ": "Retry only parts without text of type ",
-  "Parti su tutte le pagine: ": "Parts across all pages: "
+  "Parti su tutte le pagine: ": "Parts across all pages: ",
+  "Riprovare solo le parti in errore di tipo ": "Retry only failed parts of type "
 }

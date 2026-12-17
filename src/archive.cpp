@@ -549,7 +549,9 @@ std::pair<json, std::string> reindex_job(jobs::Ctx& ctx) {
                 extract_method=NULL, text_content=NULL, text_lang=NULL, ocr=0
         )SQL"+empty_where+type_filter,int64_t(settings.max_extract_bytes),settings.ocr_min_image_bytes,type,type);
     } else if (only_errors) {
-        db::run("UPDATE parts SET extract_status='pending', extract_error=NULL WHERE extract_status='error'");
+        const auto type=ctx.params.value("mime_type",std::string{});
+        db::run("UPDATE parts SET extract_status='pending', extract_error=NULL WHERE extract_status='error'"+
+                type_filter,type,type);
     } else {
         auto s = db::q("SELECT id FROM parts WHERE text_content IS NOT NULL AND is_body=0");
         while (s.step()) db::run("DELETE FROM parts_fts WHERE rowid=?", s.i64(0));

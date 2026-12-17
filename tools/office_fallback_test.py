@@ -131,6 +131,31 @@ def run(root, installed):
                 assert untouched==other_parts()
                 assert not get("empty?"+query)["items"]
                 print("101 DOCX parts retried, PNG and other MIME types untouched")
+                # More than the legacy 500 rows, including a non-failed DOCX.
+                db.executemany("INSERT INTO parts(email_id,path,content_type,size,extract_status,extract_error) VALUES(?,?,?,30000,'error','timeout')",
+                               [(email_id,"failed"+str(i),"application/pdf") for i in range(501)])
+                db.execute("UPDATE parts SET text_content=NULL,extract_status='error',extract_error='timeout' WHERE filename LIKE 'doc%.docx' OR filename='keep.png'")
+                db.execute("INSERT INTO parts(email_id,path,content_type,size,extract_status) VALUES(?,?,?,30000,'done')",
+                           (email_id,"notfailed","application/"+subtype))
+                db.commit()
+                pdf=[get("errors?type=application%2Fpdf&page="+str(n)) for n in range(1,7)]
+                assert len({r["id"] for page in pdf for r in page["items"]})==501
+                assert len(pdf[-1]["items"])==1 and not pdf[-1]["more"] and pdf[4]["more"]
+                counts={t["content_type"]:t["n"] for t in pdf[0]["types"]}
+                assert counts["application/pdf"]==501 and counts["application/"+subtype]==101
+                assert sum(pdf[0]["categories"].values())==501
+                assert len(get("errors?limit=2"))==2
+                assert len(get("errors?page=2&"+query)["items"])==1
+                untouched=other_parts()
+                job=post("reindex?only_errors=true&"+query,{})["job_id"]
+                for i in range(300):
+                    status,result=db.execute("SELECT status,result FROM jobs WHERE id=?",(job,)).fetchone()
+                    if status=="done" and not db.execute("SELECT 1 FROM parts WHERE extract_status IN ('pending','running')").fetchone(): break
+                    time.sleep(.1)
+                assert status=="done" and json.loads(result)["parts"]==101
+                assert not get("errors?page=1&"+query)["items"]
+                assert untouched==other_parts()
+                print("501 PDF failures across six pages, 101 DOCX failures retried, other parts unchanged")
                 print("Empty count, types and filtered pagination OK")
                 print("Selective retry OK: 4 queued, 2 recovered, DOCX and body unchanged")
     finally:

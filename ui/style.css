@@ -284,6 +284,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .domain-member .address-link,.domain-line .address-link { min-width:0; overflow-wrap:anywhere; }
 .domain-pager { justify-content:center; flex-wrap:wrap; margin-top:6px; }
 .idx-numbers .empty-link,.idx-numbers .empty-link b { color:var(--accent); text-decoration:underline; }
-#idx-empty-nav { justify-content:flex-start; }
-#idx-empty-nav label { min-width:0; max-width:100%; }
+#idx-list-nav { justify-content:flex-start; }
+#idx-list-nav label { min-width:0; max-width:100%; }
 #idx-type { width:min(440px,100%); max-width:100%; }

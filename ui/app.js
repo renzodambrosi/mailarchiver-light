@@ -1528,46 +1528,44 @@ async function loadIndexProgress() {
   const link = $("#idx-err-link");
   if (link) link.onclick = (e) => { e.preventDefault(); loadIndexErrors(); };
 }
-let listRequest=0, emptyPage=1;
-$("#idx-prev").onclick=()=>loadIndexErrors(true,emptyPage-1,$("#idx-type").value);
-$("#idx-next").onclick=()=>loadIndexErrors(true,emptyPage+1,$("#idx-type").value);
-$("#idx-type").onchange=e=>loadIndexErrors(true,1,e.target.value);
+let listRequest=0, indexPage=1, showingEmpty=false;
+$("#idx-prev").onclick=()=>loadIndexErrors(showingEmpty,indexPage-1,$("#idx-type").value);
+$("#idx-next").onclick=()=>loadIndexErrors(showingEmpty,indexPage+1,$("#idx-type").value);
+$("#idx-type").onchange=e=>loadIndexErrors(showingEmpty,1,e.target.value);
 async function loadIndexErrors(empty=false,page=1,type="") {
   const retry=$("#reindex-type");
   retry.hidden=true;
   const request=++listRequest;
   let data;
   try {
-    data=await api(empty ? "/api/index/empty?"+new URLSearchParams({page,type}) : "/api/index/errors",{cache:"no-store"});
+    data=await api((empty ? "/api/index/empty?" : "/api/index/errors?")+new URLSearchParams({page,type}),{cache:"no-store"});
   } catch(err) { if(request===listRequest) toast(err.message); return; }
   if(request!==listRequest) return;
-  const rows=empty ? data.items : data;
+  const rows=data.items;
   $("#idx-list-title").textContent=empty ? "Parti senza testo" : "Parti in errore";
-  $("#idx-empty-nav").classList.toggle("hidden",!empty);
-  if(empty){
-    if(!rows.length && (page>1 || type)) return loadIndexErrors(true);
-    emptyPage=page;
-    const total=data.types.reduce((n,r)=>n+r.n,0);
-    const select=$("#idx-type");
-    select.replaceChildren(new Option("Tutti i tipi"+" ("+nf(total)+")",""));
-    for(const r of data.types) select.add(new Option(r.content_type+" ("+nf(r.n)+")",r.content_type));
-    select.value=type;
-    const count=type ? data.types.find(r=>r.content_type===type).n : total;
-    if(type && count){
-      retry.onclick=()=>{
-        if(select.value!==type || request!==listRequest) return;
-        const question="Riprovare solo le parti senza testo di tipo "+type+"?\n"+
-          "Parti su tutte le pagine: "+nf(count)+".";
-        if(confirm(question)) return retryEmpty(retry,type);
-      };
-      retry.hidden=false;
-    }
-    $("#idx-page").textContent=page+" / "+Math.max(1,Math.ceil(count/100));
-    $("#idx-prev").disabled=page===1;
-    $("#idx-next").disabled=!data.more;
+  if(!rows.length && page>1) return loadIndexErrors(empty,1,type);
+  if(!rows.length && type) return loadIndexErrors(empty);
+  showingEmpty=empty;
+  indexPage=page;
+  const total=data.types.reduce((n,r)=>n+r.n,0);
+  const select=$("#idx-type");
+  select.replaceChildren(new Option("Tutti i tipi"+" ("+nf(total)+")",""));
+  for(const r of data.types) select.add(new Option(r.content_type+" ("+nf(r.n)+")",r.content_type));
+  select.value=type;
+  const count=type ? (data.types.find(r=>r.content_type===type)?.n || 0) : total;
+  if(type && count){
+    retry.onclick=()=>{
+      if(select.value!==type || request!==listRequest) return;
+      const question=(empty ? "Riprovare solo le parti senza testo di tipo " : "Riprovare solo le parti in errore di tipo ")+type+"?\n"+
+        "Parti su tutte le pagine: "+nf(count)+".";
+      if(confirm(question)) return retryParts(retry,empty,type);
+    };
+    retry.hidden=false;
   }
-  const cats = {};
-  if(!empty) rows.forEach((r) => { cats[r.category] = (cats[r.category] || 0) + 1; });
+  $("#idx-page").textContent=page+" / "+Math.max(1,Math.ceil(count/100));
+  $("#idx-prev").disabled=page===1;
+  $("#idx-next").disabled=!data.more;
+  const cats=data.categories || {};
   $("#idx-err-summary").innerHTML = Object.entries(cats).sort((a, b) => b[1] - a[1])
     .map(([k, n]) => `<span class="chip">${esc(k)}: <b>${n}</b></span>`).join("");
   $("#idx-err-table tbody").innerHTML = rows.map((r) => `
@@ -1608,10 +1606,10 @@ $("#reindex-errors").addEventListener("click", async () => { await api("/api/rei
 $("#reindex-empty").addEventListener("click", async e => {
   const button=e.currentTarget;
   if (!confirm("Riprovare gli allegati senza testo, inclusi quelli saltati o in errore? Se disponibile, LibreOffice interviene sui documenti compatibili. Anche le immagini idonee possono richiedere un nuovo OCR.")) return;
-  await retryEmpty(button);
+  await retryParts(button,true);
 });
-async function retryEmpty(button,type="") {
-  const params=new URLSearchParams({only_empty:"true"});
+async function retryParts(button,empty,type="") {
+  const params=new URLSearchParams(empty ? {only_empty:"true"} : {only_errors:"true"});
   if(type) params.set("type",type);
   button.disabled=true;
   try {

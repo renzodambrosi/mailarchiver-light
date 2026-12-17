@@ -6,6 +6,8 @@
 #include <winsock2.h>
 #endif
 
+#include <algorithm>
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -647,17 +649,34 @@ void setup(httplib::Server& svr) {
         send_json(res,data);
     }));
     svr.Get("/api/index/errors", wrap([](const httplib::Request& req, httplib::Response& res) {
-        int64_t limit = std::max<int64_t>(1, std::min<int64_t>(std::stoll(qparam(req, "limit", "500")), 5000));
-        json rows = db::rows("SELECT p.id, p.email_id, p.path, p.filename, p.content_type, p.size, p.extract_error, e.subject, e.from_addr, "
-                             "e.date FROM parts p JOIN emails e ON e.id=p.email_id WHERE p.extract_status='error' ORDER BY p.id DESC LIMIT ?",
-                             limit);
-        for (auto& r : rows) {
-            r["category"] = extract::error_category(r.value("extract_error", ""));
-            localize(req,r,"category");
-            localize(req,r,"extract_error");
-            if (r["date"].is_number()) r["date"] = util::fmt_iso_utc(r["date"].get<int64_t>());
+        // Preserve the array response for older clients that only request a limit.
+        const bool paged=req.has_param("page") || req.has_param("type");
+        int page=std::stoi(qparam(req,"page","1"));
+        if(page<1) throw HttpError(400,"pagina non valida");
+        int64_t limit=paged ? 100 : std::clamp<int64_t>(std::stoll(qparam(req,"limit","500")),1,5000);
+        auto type=qparam(req,"type");
+        auto rows=db::rows("SELECT p.id,p.email_id,p.path,p.filename,p.content_type,p.size,p.extract_error,"
+                           "e.subject,e.from_addr,e.date FROM parts p JOIN emails e ON e.id=p.email_id "
+                           "WHERE p.extract_status='error' AND (?='' OR p.content_type=?) "
+                           "ORDER BY p.id DESC LIMIT ? OFFSET ?",type,type,limit+1,(page-1)*limit);
+        bool more=rows.size()>size_t(limit);
+        if(more) rows.erase(size_t(limit));
+        for(auto& row:rows) {
+            row["category"]=diagnostic(req,extract::error_category(row["extract_error"].is_string()
+                ? row["extract_error"].get<std::string>() : ""));
+            localize(req,row,"extract_error");
+            if(row["date"].is_number()) row["date"]=util::fmt_iso_utc(row["date"].get<int64_t>());
         }
-        send_json(res, rows);
+        res.set_header("Cache-Control","no-store");
+        if(!paged) { send_json(res,rows); return; }
+        auto types=db::rows("SELECT content_type,count(*) AS n FROM parts WHERE extract_status='error' "
+                            "GROUP BY content_type ORDER BY n DESC,content_type");
+        std::map<std::string,int64_t> categories;
+        auto reasons=db::q("SELECT extract_error,count(*) FROM parts WHERE extract_status='error' "
+                           "AND (?='' OR content_type=?) GROUP BY extract_error",type,type);
+        while(reasons.step())
+            categories[diagnostic(req,extract::error_category(reasons.str(0)))]+=reasons.i64(1);
+        send_json(res,{{"items",rows},{"more",more},{"page",page},{"types",types},{"categories",categories}});
     }));
     svr.Get("/api/folders", wrap([](const httplib::Request&, httplib::Response& res) { send_json(res, folders_list()); }));
 
@@ -1141,7 +1160,7 @@ void setup(httplib::Server& svr) {
         bool errors=qparam(req,"only_errors")=="true", empty=qparam(req,"only_empty")=="true";
         if(errors && empty) throw HttpError(400,"modalità incompatibili");
         auto type=qparam(req,"type");
-        if(req.has_param("type") && (!empty || util::trim(type).empty()))
+        if(req.has_param("type") && ((!empty && !errors) || util::trim(type).empty()))
             throw HttpError(400,"tipo MIME non valido");
         send_json(res, {{"job_id", jobs::enqueue("reindex", {{"only_errors",errors},{"only_empty",empty},{"mime_type",type}})}});
     }));
