@@ -52,6 +52,36 @@ def run(root, installed):
                 assert post("search",{"q":"SouthMarker"})["total"]==1
             else:
                 assert rows["test.fodt"][0]=="skipped" and rows["empty.rtf"][1]=="rtf"
+                # Simulate installing LibreOffice after indexing. The DOCX and
+                # message body must remain untouched, including their timestamps.
+                def preserved():
+                    return db.execute("SELECT id,extracted_at,extract_status,text_content FROM parts WHERE is_body=1 OR filename='test.docx' ORDER BY id").fetchall()
+                before=preserved()
+                assert len(before)==2
+                proc.terminate()
+                proc.wait(timeout=10)
+                db.execute("UPDATE parts SET text_content=? WHERE filename='empty.rtf'",(" \t\r\n",))
+                db.commit()
+                (root/"MailArchiver.ini").write_text(f"[generale]\nporta={port}\n")
+                proc=subprocess.Popen([exe,"--no-browser"],cwd=root,stdout=subprocess.DEVNULL)
+                for i in range(100):
+                    try:
+                        job=post("reindex?only_empty=true",{})["job_id"]
+                        break
+                    except ConnectionRefusedError:
+                        time.sleep(.1)
+                    except OSError as err:
+                        if getattr(err,"code",None) or i==99: raise
+                        time.sleep(.1)
+                for i in range(450):
+                    status,result=db.execute("SELECT status,result FROM jobs WHERE id=?",(job,)).fetchone()
+                    if status=="done" and not db.execute("SELECT 1 FROM parts WHERE extract_status IN ('pending','running')").fetchone(): break
+                    time.sleep(.2)
+                assert status=="done" and json.loads(result)["parts"]==4,(status,result)
+                assert preserved()==before
+                assert post("search",{"q":"SouthMarker"})["total"]==1
+                assert db.execute("SELECT count(*) FROM parts WHERE extract_method='libreoffice'").fetchone()==(2,)
+                print("Selective retry OK: 4 queued, 2 recovered, DOCX and body unchanged")
     finally:
         proc.terminate()
         proc.wait(timeout=10)

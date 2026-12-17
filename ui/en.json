@@ -321,5 +321,6 @@
   "Visualizzazione indirizzi": "Address view",
   "Esporta CSV": "Export CSV",
   "Esporta tutte le pagine della ricerca corrente": "Export all pages of the current search",
-  "Raggruppa per dominio": "Group by domain"
+  "Raggruppa per dominio": "Group by domain",
+  "Riprova le parti senza testo": "Retry parts without text"
 }

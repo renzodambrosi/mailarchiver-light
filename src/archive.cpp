@@ -496,7 +496,23 @@ std::pair<json, std::string> vacuum_job(jobs::Ctx& ctx) {
 std::pair<json, std::string> reindex_job(jobs::Ctx& ctx) {
     bool only_errors = ctx.params.value("only_errors", false);
     db::Tx tx;
-    if (only_errors) {
+    if (ctx.params.value("only_empty",false)) {
+        // Bodies live in body_fts and normally have NULL text_content. Never
+        // queue them or interfere with a part already claimed by a worker.
+        db::run(R"SQL(
+            UPDATE parts SET extract_status='pending', extract_error=NULL, extracted_at=NULL,
+                extract_method=NULL, text_content=NULL, text_lang=NULL, ocr=0
+            WHERE is_body=0 AND extract_status IN ('done','skipped','error')
+              AND size BETWEEN 1 AND ?
+              AND content_type NOT LIKE 'multipart/%'
+              AND content_type NOT IN ('application/pgp-signature','application/pkcs7-signature',
+                  'application/x-pkcs7-signature','application/pgp-keys')
+              AND coalesce(filename,'') NOT LIKE '%.p7s'
+              AND NOT (size < ? AND content_type IN ('image/png','image/jpeg','image/gif',
+                  'image/bmp','image/tiff','image/webp'))
+              AND (text_content IS NULL OR trim(text_content,char(9,10,11,12,13,32,160))='')
+        )SQL",int64_t(settings.max_extract_bytes),settings.ocr_min_image_bytes);
+    } else if (only_errors) {
         db::run("UPDATE parts SET extract_status='pending', extract_error=NULL WHERE extract_status='error'");
     } else {
         auto s = db::q("SELECT id FROM parts WHERE text_content IS NOT NULL AND is_body=0");

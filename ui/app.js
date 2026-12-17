@@ -1566,6 +1566,18 @@ $("#do-export").addEventListener("click", async () => {
   } catch (e) { toast(e.message,8000); }
 });
 $("#reindex-errors").addEventListener("click", async () => { await api("/api/reindex?only_errors=true", { method: "POST" }); toast("Parti in errore rimesse in coda"); $("#idx-errors").classList.add("hidden"); setTimeout(loadIndexProgress, 1500); });
+$("#reindex-empty").addEventListener("click", async e => {
+  const button=e.currentTarget;
+  if (!confirm("Riprovare gli allegati senza testo, inclusi quelli saltati o in errore? Se disponibile, LibreOffice interviene sui documenti compatibili. Anche le immagini idonee possono richiedere un nuovo OCR.")) return;
+  button.disabled=true;
+  try {
+    await api("/api/reindex?only_empty=true", {method:"POST"});
+    toast("Richiesta inviata. Trovi il numero di parti rimesse in coda in Attività.");
+    $("#idx-errors").classList.add("hidden");
+    setTimeout(loadIndexProgress,1500);
+  } catch(err) { toast(err.message); }
+  finally { button.disabled=false; }
+});
 $("#reindex-all").addEventListener("click", async () => { if (confirm("Reindicizzare tutti gli allegati (OCR incluso)? Può richiedere molto tempo.")) { await api("/api/reindex", { method: "POST" }); toast("Reindicizzazione avviata"); } });
 
 async function refreshStats() {
