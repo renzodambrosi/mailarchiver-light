@@ -1,3 +1,4 @@
+#include "addresses.h"
 #include "platform.h"
 #include "web.h"
 
@@ -549,6 +550,13 @@ void setup(httplib::Server& svr) {
     });
 
     // ricerca
+    svr.Get("/api/addresses",wrap([](const httplib::Request& req,httplib::Response& res) {
+        auto role=qparam(req,"role");
+        int page=std::stoi(qparam(req,"page","1"));
+        if ((role!="sender" && role!="recipient") || page<1) throw HttpError(400,"valore non valido");
+        res.set_header("Cache-Control","no-store");
+        send_json(res,addresses::list(role=="recipient",util::trim(qparam(req,"q")),page));
+    }));
     svr.Post("/api/search", wrap([](const httplib::Request& req, httplib::Response& res) {
         json b = body(req);
         try {

@@ -1,3 +1,4 @@
+#include "addresses.h"
 #include "platform.h"
 // Mail Archiver Win: archivio di posta locale con interfaccia web (http://127.0.0.1:8765).
 #ifdef _WIN32
@@ -99,6 +100,7 @@ int main(int argc,char** argv){
     try {
         db::open(util::path_u8(settings.data_dir / L"archivio.sqlite"));
         db::init_schema();
+        addresses::start();
         jobs::recover_after_restart();
         extract::recover_after_restart();
     } catch (const std::exception& e) {

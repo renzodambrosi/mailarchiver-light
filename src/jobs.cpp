@@ -96,8 +96,29 @@ void Ctx::flush(bool force) {
     std::string lg;
     lg.swap(logbuf_);
     logn_ = 0;
-    auto s = db::q("UPDATE jobs SET progress=?, total=?, message=?, log=substr(log || ?, -200000) WHERE id=? RETURNING cancel_requested");
-    s.args(progress, total, util::truncate_utf8(message, 1000), lg, id);
+    // Smooth rates over recent active samples. Pauses and input changes reset the window.
+    std::optional<std::string> live;
+    if (streaming) {
+        if (sample_ms_ && n>sample_ms_ && progress>=sample_bytes_) {
+            double dt=double(n-sample_ms_)/1000;
+            double weight=byte_rate_>0 ? dt/(dt+5) : 1;
+            byte_rate_+=weight*((progress-sample_bytes_)/dt-byte_rate_);
+            mail_rate_+=weight*((processed_mail-sample_mail_)/dt-mail_rate_);
+            json rate={{"bytes_sec",byte_rate_},{"mail_sec",mail_rate_}};
+            if (total && progress<*total && byte_rate_>=1)
+                rate["remaining_sec"]=double(*total-progress)/byte_rate_;
+            live=rate.dump();
+        } else {
+            byte_rate_=mail_rate_=0;
+            live="{}";
+        }
+        sample_ms_=n;
+        sample_bytes_=progress;
+        sample_mail_=processed_mail;
+    } else sample_ms_=0;
+    auto s = db::q("UPDATE jobs SET progress=?, total=?, message=?, log=substr(log || ?, -200000),"
+                   "result=coalesce(?,result) WHERE id=? RETURNING cancel_requested");
+    s.args(progress, total, util::truncate_utf8(message, 1000), lg, live, id);
     bool cancel = s.step() && s.i64(0);
     s.exec();
     if (cancel) throw Cancelled();
@@ -114,6 +135,7 @@ bool Ctx::checkpoint() {
         if (row["status"]=="pausing") {
             db::run("UPDATE jobs SET status='paused' WHERE id=? AND status='pausing'",id);
         } else if (row["status"]!="paused") return waited;
+        sample_ms_=0;
         waited=true;
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
     }

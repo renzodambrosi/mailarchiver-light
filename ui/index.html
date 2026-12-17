@@ -24,6 +24,7 @@
   <div class="brand">Mail Archiver Light @VERSION@</div>
   <nav>
     <button data-tab="search" class="active">Archivio</button>
+    <button data-tab="addresses">Indirizzi</button>
     <button data-tab="import">Importa</button>
     <button data-tab="accounts">Account IMAP</button>
     <button data-tab="filters">Filtri</button>
@@ -140,6 +141,39 @@
   </div>
   </div>
  </div>
+</section>
+
+<section id="tab-addresses" class="tab">
+  <h2>Indirizzi</h2>
+  <div class="address-views" role="group" aria-label="Visualizzazione indirizzi">
+    <button data-view="both" aria-pressed="true">Affianca</button>
+    <button data-view="sender" aria-pressed="false">Mittenti</button>
+    <button data-view="recipient" aria-pressed="false">Destinatari</button>
+  </div>
+  <p class="hint">Ogni email conta una volta per indirizzo. I destinatari includono A, CC e CCN. Il cestino locale è escluso.</p>
+  <p id="address-index" role="status" hidden></p>
+  <div class="address-grid">
+    <article class="address-card" data-role="sender">
+      <h3>Mittenti</h3>
+      <input type="search" aria-label="Cerca mittente" placeholder="Cerca mittente" autocomplete="off">
+      <div class="address-nav">
+        <button data-step="-1" disabled>Precedente</button>
+        <span aria-live="polite">1</span>
+        <button data-step="1" disabled>Successiva</button>
+      </div>
+      <table class="grid"><thead><tr><th>Indirizzo</th><th>Email</th></tr></thead><tbody></tbody></table>
+    </article>
+    <article class="address-card" data-role="recipient">
+      <h3>Destinatari</h3>
+      <input type="search" aria-label="Cerca destinatario" placeholder="Cerca destinatario" autocomplete="off">
+      <div class="address-nav">
+        <button data-step="-1" disabled>Precedente</button>
+        <span aria-live="polite">1</span>
+        <button data-step="1" disabled>Successiva</button>
+      </div>
+      <table class="grid"><thead><tr><th>Indirizzo</th><th>Email</th></tr></thead><tbody></tbody></table>
+    </article>
+  </div>
 </section>
 
 <!-- ============ IMPORT ============ -->

@@ -66,6 +66,7 @@ $$(".topbar nav button").forEach((b) => b.addEventListener("click", () => showTa
 function showTab(name) {
   $$(".topbar nav button").forEach((x) => x.classList.toggle("active", x.dataset.tab === name));
   $$(".tab").forEach((x) => x.classList.toggle("active", x.id === "tab-" + name));
+  if (name === "addresses") loadAddresses();
   if (name === "import") loadImport();
   if (name === "accounts") loadAccounts();
   if (name === "jobs") loadJobs();
@@ -75,7 +76,7 @@ function showTab(name) {
 }
 
 // ---------------------------------------------------------------- ricerca
-const ADV_FIELDS = [["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"]];
+const ADV_FIELDS = [["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["sender", "Mittente esatto"], ["recipient", "Destinatario esatto"]];
 const state = { sort: "date", dir: "desc", page: 1, size: 50, total: 0, items: [], selected: new Set(), trash: false };
 
 function buildAdv() {
@@ -1224,6 +1225,60 @@ async function previewBatch(job) {
   } catch(e) { if(run===previewRun) info.textContent=e.message; }
 }
 
+// Each column keeps its own search, page and request sequence.
+const addressCards=$$(".address-card").map(card=>{
+  const role=card.dataset.role, input=card.querySelector("input");
+  const tbody=card.querySelector("tbody"), buttons=card.querySelectorAll("button[data-step]");
+  let page=1, sequence=0, timer, loading=false;
+  async function load(poll=false){
+    if(card.hidden || (poll && loading)) return;
+    const run=++sequence;
+    loading=true;
+    card.setAttribute("aria-busy","true");
+    try {
+      const data=await api("/api/addresses?"+new URLSearchParams({role,page,q:input.value}),{cache:"no-store"});
+      if(run!==sequence) return;
+      if(!data.items.length && page>1){ page=1; return load(); }
+      tbody.innerHTML=data.items.map(({address,n})=>
+        `<tr><td><button class="address-link">${esc(address)}</button></td><td>${nf(n)}</td></tr>`).join("") ||
+        '<tr><td colspan="2" class="hint">Nessun indirizzo trovato</td></tr>';
+      buttons[0].disabled=page===1;
+      buttons[1].disabled=!data.more;
+      card.querySelector(".address-nav span").textContent=page;
+      const index=data.index, notice=$("#address-index");
+      notice.hidden=index.cursor>=index.target;
+      if(!notice.hidden) notice.textContent=`Indice indirizzi in aggiornamento · ${nf(index.processed)} email · ${Math.floor(index.cursor*100/index.target)}% · conteggi parziali`;
+    } catch(e) { if(run===sequence) toast(e.message); }
+    finally { if(run===sequence){loading=false;card.removeAttribute("aria-busy");} }
+  }
+  input.oninput=()=>{
+    ++sequence; page=1; clearTimeout(timer);
+    timer=setTimeout(()=>load(),220);
+  };
+  buttons.forEach(b=>b.onclick=()=>{page=Math.max(1,page+Number(b.dataset.step));load();});
+  tbody.onclick=e=>{
+    const a=e.target.closest(".address-link");
+    if(a) applyCriteria({adv:[{field:role,value:a.textContent,op:"AND"}]});
+  };
+  return {card,role,load};
+});
+function loadAddresses(poll=false) { addressCards.forEach(c=>c.load(poll)); }
+$$(".address-views button").forEach(button=>button.onclick=()=>{
+  $$(".address-views button").forEach(b=>b.setAttribute("aria-pressed",String(b===button)));
+  for(const c of addressCards) c.card.hidden=button.dataset.view!=="both" && c.role!==button.dataset.view;
+  loadAddresses();
+});
+
+function tarSpeed(j){
+  if(j.type!=="import_path" || j.status!=="running" || !j.message?.startsWith("TAR ·")) return "";
+  const r=j.result;
+  if(r?.bytes_sec==null) return "<br><small>Stima in corso…</small>";
+  const seconds=Math.ceil(r.remaining_sec||0);
+  const eta=seconds>0 ? (seconds<60 ? seconds+" s" : fmtEta(Math.ceil(seconds/60))) : "Stima in corso…";
+  const rate=n=>n>0 && n<0.01?"&lt;0.01":n.toLocaleString("it-IT",{maximumFractionDigits:2});
+  return `<br><small title="Email elaborate, inclusi i duplicati. Velocità calcolata sui byte letti dal file.">${rate(r.bytes_sec/1000000)} MB/s · ${rate(r.mail_sec)} email/s<br>Tempo residuo · ${eta}</small>`;
+}
+
 const cancellingJobs=new Set();
 async function loadJobs() {
   const epoch=jobsEpoch, request=++jobsRequest;
@@ -1255,7 +1310,7 @@ function renderJobs(jobs) {
       .map(({result}) => `<br><a class="btn" href="/api/exports/${encodeURIComponent(result.file)}">↓ ${esc(result.file)}</a>`).join("");
     return `<tr><td>${j.id}</td><td>${esc(JOB_NAMES[j.type] || j.type)}</td><td>${esc(jobDetail(j))}</td>
       <td class="status-${esc(j.status)}">${stopping?"Annullamento in corso…":statusLabel(j.status)}</td>
-      <td><span class="progress"><div style="width:${pct}%"></div></span> ${pct===0 && j.progress>0 && j.total?"&lt;1":pct}%${bytes}</td>
+      <td><span class="progress"><div style="width:${pct}%"></div></span> ${pct===0 && j.progress>0 && j.total?"&lt;1":pct}%${bytes}${tarSpeed(j)}</td>
       <td>${esc(j.message || "")}${downloads}</td>
       <td>${j.status==="waiting" ? `<button class="primary" data-sync-job="${j.id}" data-choice="apply">Applica filtri</button>
         <button data-sync-job="${j.id}" data-choice="skip">Concludi senza filtri</button>` : ""}
@@ -1416,6 +1471,7 @@ setInterval(() => {
   refreshStats();
   if ($("#tab-jobs").classList.contains("active")) loadJobs();
   else refreshBadge();
+  if ($("#tab-addresses").classList.contains("active") && !$("#address-index").hidden) loadAddresses(true);
   if ($("#tab-export").classList.contains("active")) loadIndexProgress();
 }, 4000);
 $("#stats").addEventListener("click", () => showTab("export"));

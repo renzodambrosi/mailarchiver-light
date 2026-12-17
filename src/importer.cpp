@@ -100,6 +100,7 @@ struct Importer {
             n_err++;
             if (ctx) ctx->log("ERRORE " + source_path + ": " + e.what());
         }
+        if (ctx) ctx->processed_mail=n_new+n_dup;
         if (++pending >= 200 || std::chrono::steady_clock::now()-last_commit >= std::chrono::seconds(1)) commit();
         if (ctx) ctx->update(bytes_done, {}, summary());
     }
@@ -638,9 +639,15 @@ void stream_tar(Importer& imp,const fs::path& file,const std::string& root) {
         Importer& imp;
         int64_t base;
         std::string entry;
-        ~Restore() { imp.bytes_done=base; imp.tar_entry=std::move(entry); }
-    } restore{imp,base,imp.tar_entry};
+        bool streaming;
+        ~Restore() {
+            imp.bytes_done=base;
+            imp.tar_entry=std::move(entry);
+            if (imp.ctx) imp.ctx->streaming=streaming;
+        }
+    } restore{imp,base,imp.tar_entry,imp.ctx && imp.ctx->streaming};
     if (imp.ctx) {
+        imp.ctx->streaming=true;
         imp.ctx->log("TAR streaming: "+src);
         imp.ctx->update(base,{},"TAR · "+src,true);
     }

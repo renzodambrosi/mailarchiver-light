@@ -300,5 +300,13 @@
   "Calcolo delle corrispondenze…": "Counting matches…",
   "Indicizzazione in corso. L’anteprima si aggiornerà automaticamente.": "Indexing in progress. Preview will refresh automatically.",
   "senza corrispondenza": "unmatched",
-  "Riapri l’anteprima.": "Reopen the preview."
+  "Riapri l’anteprima.": "Reopen the preview.",
+  "Mittente esatto": "Exact sender",
+  "Destinatario esatto": "Exact recipient",
+  "Indice indirizzi in aggiornamento": "Updating address index",
+  "conteggi parziali": "partial counts",
+  "Nessun indirizzo trovato": "No addresses found",
+  "Stima in corso…": "Estimating…",
+  "Tempo residuo": "Time left",
+  "Email elaborate, inclusi i duplicati. Velocità calcolata sui byte letti dal file.": "Messages processed, including duplicates. Speed is based on bytes read from the input file."
 }

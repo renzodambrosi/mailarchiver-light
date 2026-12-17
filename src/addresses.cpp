@@ -1,0 +1,112 @@
+#include "addresses.h"
+#include "log.h"
+#include "mime.h"
+#include "util.h"
+#include <chrono>
+#include <thread>
+
+namespace addresses {
+namespace {
+class Indexer {
+    db::Stmt insert=db::q("INSERT INTO email_addresses(email_id,role,address) VALUES(?,?,ulower(?)) "
+                          "ON CONFLICT DO NOTHING");
+    void field(int64_t id,int role,const std::string& text) {
+        if (text.empty()) return;
+        for (const auto& pair:mime::parse_addresses(text)) {
+            const auto& addr=pair.second;
+            auto at=addr.rfind('@');
+            if (at==addr.npos || at==0 || at+1==addr.size() || addr.find_first_of("\r\n<>")!=addr.npos) continue;
+            insert.reset();
+            insert.args(id,role,addr);
+            insert.exec();
+        }
+    }
+public:
+    void add(int64_t id,const std::string& from,const std::string& to,
+             const std::string& cc,const std::string& bcc) {
+        field(id,0,from);
+        field(id,1,to);
+        field(id,1,cc);
+        field(id,1,bcc);
+    }
+};
+
+// The cursor and counts commit together. The upper bound is fixed at upgrade.
+// Newly delivered messages are already indexed in their insertion transaction.
+bool batch() {
+    db::Tx tx;
+    int64_t cursor=db::scalar("SELECT cursor FROM address_build");
+    int64_t target=db::scalar("SELECT target FROM address_build");
+    if (cursor>=target) return false;
+    auto rows=db::q("SELECT id,from_addr,to_addrs,cc_addrs,bcc_addrs FROM emails "
+                    "WHERE id>? AND id<=? AND purged_at IS NULL ORDER BY id LIMIT 300",cursor,target);
+    Indexer index;
+    int n=0;
+    while (rows.step()) {
+        cursor=rows.i64(0);
+        index.add(cursor,rows.str(1),rows.str(2),rows.str(3),rows.str(4));
+        ++n;
+    }
+    if (n<300) cursor=target;
+    db::run("UPDATE address_build SET cursor=?,processed=processed+?",cursor,n);
+    tx.commit();
+    return cursor<target;
+}
+}
+
+void start() {
+    db::exec(R"SQL(
+CREATE TABLE IF NOT EXISTS address_build(
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),cursor INTEGER,target INTEGER,processed INTEGER
+);
+INSERT OR IGNORE INTO address_build VALUES(1,0,(SELECT coalesce(max(id),0) FROM emails),0);
+CREATE TABLE IF NOT EXISTS email_addresses(
+  email_id INTEGER NOT NULL REFERENCES emails(id) ON DELETE CASCADE,
+  role INTEGER NOT NULL,address TEXT NOT NULL,PRIMARY KEY(email_id,role,address)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS by_address ON email_addresses(role,address,email_id);
+CREATE TABLE IF NOT EXISTS address_counts(
+  role INTEGER NOT NULL,address TEXT NOT NULL,n INTEGER NOT NULL,PRIMARY KEY(role,address)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS by_frequency ON address_counts(role,n DESC,address);
+CREATE TRIGGER IF NOT EXISTS address_increment AFTER INSERT ON email_addresses BEGIN
+  INSERT INTO address_counts VALUES(new.role,new.address,1)
+  ON CONFLICT(role,address) DO UPDATE SET n=n+1;
+END;
+CREATE TRIGGER IF NOT EXISTS address_decrement AFTER DELETE ON email_addresses BEGIN
+  UPDATE address_counts SET n=n-1 WHERE role=old.role AND address=old.address;
+  DELETE FROM address_counts WHERE role=old.role AND address=old.address AND n=0;
+END;
+CREATE TRIGGER IF NOT EXISTS address_purge AFTER UPDATE OF purged_at ON emails
+WHEN new.purged_at IS NOT NULL BEGIN
+  DELETE FROM email_addresses WHERE email_id=new.id;
+END;
+)SQL");
+    if (!db::scalar("SELECT cursor<target FROM address_build")) return;
+    std::thread([] {
+        for (;;) {
+            try {
+                if (!batch()) return;
+                std::this_thread::sleep_for(std::chrono::milliseconds(25));
+            } catch (const std::exception& e) {
+                LOG("Indice indirizzi: "<<e.what());
+                std::this_thread::sleep_for(std::chrono::seconds(10));
+            }
+        }
+    }).detach();
+}
+
+void add(int64_t id,const std::string& from,const std::string& to,const std::string& cc,const std::string& bcc) {
+    Indexer().add(id,from,to,cc,bcc);
+}
+
+json list(bool recipients,const std::string& query,int page) {
+    constexpr int size=50;
+    auto status=db::row("SELECT cursor,target,processed FROM address_build");
+    auto rows=db::rows("SELECT address,n FROM address_counts WHERE role=? AND (?='' OR instr(address,ulower(?))>0) "
+                       "ORDER BY n DESC,address LIMIT ? OFFSET ?",int(recipients),query,query,size+1,int64_t(page-1)*size);
+    bool more=rows.size()>size;
+    if (more) rows.erase(size_t(size));
+    return {{"items",rows},{"more",more},{"page",page},{"index",status}};
+}
+}

@@ -306,5 +306,16 @@
   "Elimina definitivamente dal server": "Permanently delete from server",
   "Attenzione! Le email verranno eliminate definitivamente dal server senza ulteriori conferme. Non potrai recuperarle dal cestino. La copia locale resterà in archivio, salvo eventuali eliminazioni tramite filtri.": "Warning! Messages will be permanently deleted from the server without further confirmation. They cannot be recovered from trash. The local copies will remain unless deleted by filters.",
   "La pulizia avviene dopo una sincronizzazione riuscita, prima dei filtri. Include le email archiviate e verificate anche fuori intervallo, in base alla data di ricezione sul server.": "Cleanup runs after successful sync, before filters. It includes verified archived messages even outside the sync range, based on the server delivery date.",
-  "Pulisci sul server le email più vecchie della soglia": "Clean up messages older than the threshold on the server"
+  "Pulisci sul server le email più vecchie della soglia": "Clean up messages older than the threshold on the server",
+  "Indirizzi": "Addresses",
+  "Mittenti": "Senders",
+  "Destinatari": "Recipients",
+  "Affianca": "Side by side",
+  "Cerca mittente": "Search senders",
+  "Cerca destinatario": "Search recipients",
+  "Indirizzo": "Address",
+  "Precedente": "Previous",
+  "Successiva": "Next",
+  "Ogni email conta una volta per indirizzo. I destinatari includono A, CC e CCN. Il cestino locale è escluso.": "Each message counts once per address. Recipients include To, CC and BCC. Local trash is excluded.",
+  "Visualizzazione indirizzi": "Address view"
 }

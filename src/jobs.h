@@ -26,6 +26,8 @@ public:
     std::optional<int64_t> total;
     std::string message;
 
+    bool streaming=false;
+    int64_t processed_mail=0;
     void reserve_for_filters(int64_t email_id);
     void log(const std::string& line);
     void update(std::optional<int64_t> progress, std::optional<int64_t> total = {}, std::optional<std::string> message = {},
@@ -38,6 +40,8 @@ private:
     std::string logbuf_;
     int logn_ = 0;
     int64_t last_ms_ = 0;
+    int64_t sample_ms_=0, sample_bytes_=0, sample_mail_=0;
+    double byte_rate_=0, mail_rate_=0;
 };
 
 // Il gestore ritorna (risultato JSON, messaggio)

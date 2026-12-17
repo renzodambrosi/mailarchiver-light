@@ -1,3 +1,4 @@
+#include "addresses.h"
 #include "store.h"
 
 #include <set>
@@ -221,6 +222,7 @@ Result store_message(const std::string& raw, const std::vector<Location>& locs, 
     // indice di ricerca
     std::string hdr_text = subject + "\n" + from_addr + "\n" + to + "\n" + cc + "\n" + bcc + "\n" + reply_to + "\n" + att_str;
     db::q("INSERT INTO body_fts(rowid, hdr, body) VALUES (?,?,?)", id, hdr_text, util::truncate_utf8(body, FTS_MAX)).exec();
+    addresses::add(id,from_addr,to,cc,bcc);
     add_locations(id, locs);
     return {id, true};
 }
