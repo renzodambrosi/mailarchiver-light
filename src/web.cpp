@@ -1140,7 +1140,10 @@ void setup(httplib::Server& svr) {
     svr.Post("/api/reindex", wrap([](const httplib::Request& req, httplib::Response& res) {
         bool errors=qparam(req,"only_errors")=="true", empty=qparam(req,"only_empty")=="true";
         if(errors && empty) throw HttpError(400,"modalità incompatibili");
-        send_json(res, {{"job_id", jobs::enqueue("reindex", {{"only_errors",errors},{"only_empty",empty}})}});
+        auto type=qparam(req,"type");
+        if(req.has_param("type") && (!empty || util::trim(type).empty()))
+            throw HttpError(400,"tipo MIME non valido");
+        send_json(res, {{"job_id", jobs::enqueue("reindex", {{"only_errors",errors},{"only_empty",empty},{"mime_type",type}})}});
     }));
     svr.Post("/api/imap/enabled", wrap([](const httplib::Request& req, httplib::Response& res) {
         json b = body(req);

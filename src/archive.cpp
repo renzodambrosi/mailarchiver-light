@@ -509,6 +509,8 @@ static const std::string empty_where=no_text+R"SQL(
         'image/bmp','image/tiff','image/webp'))
 )SQL";
 
+static const std::string type_filter=" AND (?='' OR content_type=?)";
+
 void init_empty_index() {
     db::exec("CREATE INDEX IF NOT EXISTS parts_empty_idx ON parts(id DESC,content_type,size)"+no_text);
 }
@@ -527,7 +529,7 @@ json empty_parts(int page, const std::string& type) {
                         max_size,min_size);
     auto rows=db::rows("SELECT p.*,e.subject,e.from_addr,e.date FROM ("
         "SELECT id,email_id,filename,content_type,size,extract_status,extract_method,extract_error"+source+
-        " AND (?='' OR content_type=?) ORDER BY id DESC LIMIT ? OFFSET ?) p "
+        type_filter+" ORDER BY id DESC LIMIT ? OFFSET ?) p "
         "JOIN emails e ON e.id=p.email_id ORDER BY p.id DESC",
         max_size,min_size,type,type,limit+1,int64_t(page-1)*limit);
     bool more=rows.size()>limit;
@@ -539,12 +541,13 @@ std::pair<json, std::string> reindex_job(jobs::Ctx& ctx) {
     bool only_errors = ctx.params.value("only_errors", false);
     db::Tx tx;
     if (ctx.params.value("only_empty",false)) {
+        const auto type=ctx.params.value("mime_type",std::string{});
         // Bodies live in body_fts and normally have NULL text_content. Never
         // queue them or interfere with a part already claimed by a worker.
         db::run(R"SQL(
             UPDATE parts SET extract_status='pending', extract_error=NULL, extracted_at=NULL,
                 extract_method=NULL, text_content=NULL, text_lang=NULL, ocr=0
-        )SQL"+empty_where,int64_t(settings.max_extract_bytes),settings.ocr_min_image_bytes);
+        )SQL"+empty_where+type_filter,int64_t(settings.max_extract_bytes),settings.ocr_min_image_bytes,type,type);
     } else if (only_errors) {
         db::run("UPDATE parts SET extract_status='pending', extract_error=NULL WHERE extract_status='error'");
     } else {

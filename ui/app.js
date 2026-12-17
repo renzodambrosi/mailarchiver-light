@@ -1533,6 +1533,8 @@ $("#idx-prev").onclick=()=>loadIndexErrors(true,emptyPage-1,$("#idx-type").value
 $("#idx-next").onclick=()=>loadIndexErrors(true,emptyPage+1,$("#idx-type").value);
 $("#idx-type").onchange=e=>loadIndexErrors(true,1,e.target.value);
 async function loadIndexErrors(empty=false,page=1,type="") {
+  const retry=$("#reindex-type");
+  retry.hidden=true;
   const request=++listRequest;
   let data;
   try {
@@ -1551,6 +1553,15 @@ async function loadIndexErrors(empty=false,page=1,type="") {
     for(const r of data.types) select.add(new Option(r.content_type+" ("+nf(r.n)+")",r.content_type));
     select.value=type;
     const count=type ? data.types.find(r=>r.content_type===type).n : total;
+    if(type && count){
+      retry.onclick=()=>{
+        if(select.value!==type || request!==listRequest) return;
+        const question="Riprovare solo le parti senza testo di tipo "+type+"?\n"+
+          "Parti su tutte le pagine: "+nf(count)+".";
+        if(confirm(question)) return retryEmpty(retry,type);
+      };
+      retry.hidden=false;
+    }
     $("#idx-page").textContent=page+" / "+Math.max(1,Math.ceil(count/100));
     $("#idx-prev").disabled=page===1;
     $("#idx-next").disabled=!data.more;
@@ -1597,15 +1608,20 @@ $("#reindex-errors").addEventListener("click", async () => { await api("/api/rei
 $("#reindex-empty").addEventListener("click", async e => {
   const button=e.currentTarget;
   if (!confirm("Riprovare gli allegati senza testo, inclusi quelli saltati o in errore? Se disponibile, LibreOffice interviene sui documenti compatibili. Anche le immagini idonee possono richiedere un nuovo OCR.")) return;
+  await retryEmpty(button);
+});
+async function retryEmpty(button,type="") {
+  const params=new URLSearchParams({only_empty:"true"});
+  if(type) params.set("type",type);
   button.disabled=true;
   try {
-    await api("/api/reindex?only_empty=true", {method:"POST"});
+    await api("/api/reindex?"+params, {method:"POST"});
     toast("Richiesta inviata. Trovi il numero di parti rimesse in coda in Attività.");
     ++listRequest; $("#idx-errors").classList.add("hidden");
     setTimeout(loadIndexProgress,1500);
   } catch(err) { toast(err.message); }
   finally { button.disabled=false; }
-});
+}
 $("#reindex-all").addEventListener("click", async () => { if (confirm("Reindicizzare tutti gli allegati (OCR incluso)? Può richiedere molto tempo.")) { await api("/api/reindex", { method: "POST" }); toast("Reindicizzazione avviata"); } });
 
 async function refreshStats() {

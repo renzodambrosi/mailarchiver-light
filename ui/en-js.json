@@ -326,5 +326,7 @@
   "Richiesta inviata. Trovi il numero di parti rimesse in coda in Attività.": "Request submitted. See Activity for the number of parts queued.",
   "saltate": "skipped",
   "Parti senza testo": "Parts without text",
-  "Tutti i tipi": "All types"
+  "Tutti i tipi": "All types",
+  "Riprovare solo le parti senza testo di tipo ": "Retry only parts without text of type ",
+  "Parti su tutte le pagine: ": "Parts across all pages: "
 }

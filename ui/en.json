@@ -323,5 +323,6 @@
   "Esporta tutte le pagine della ricerca corrente": "Export all pages of the current search",
   "Raggruppa per dominio": "Group by domain",
   "Riprova le parti senza testo": "Retry parts without text",
-  ": allegati che puoi riprovare, anche se saltati o in errore. Clicca per vedere i tipi di file e le email.": ": attachments eligible for retry, including skipped and failed parts. Click to see file types and messages."
+  ": allegati che puoi riprovare, anche se saltati o in errore. Clicca per vedere i tipi di file e le email.": ": attachments eligible for retry, including skipped and failed parts. Click to see file types and messages.",
+  "Riprova solo questo tipo MIME": "Retry only this MIME type"
 }

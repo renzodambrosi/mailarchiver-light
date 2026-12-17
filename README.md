@@ -275,7 +275,7 @@ I vecchi formati Office **`.doc .xls .ppt`** (97-2003) non richiedono nessun pro
 direttamente dall'exe (anche se il file ha l'estensione sbagliata). LibreOffice è facoltativo. Se disponibile, riprova automaticamente i documenti compatibili quando il lettore interno fallisce o non trova testo. Gestisce anche WPD, PUB e VSD. Lascia vuota la voce libreoffice per il rilevamento automatico e riavvia il programma.
 
 Dopo aver aggiunto o cambiato un programma **riavvia MailArchiver** e, se vuoi riprocessare gli allegati già
-saltati, usa *Esporta / Manutenzione → Indicizzazione → Riprova le parti senza testo*. Clicca sul conteggio «senza testo» per vedere gli allegati, filtrarli per tipo MIME e aprire le email. Sono inclusi anche gli allegati saltati o in errore senza testo. Restano esclusi i corpi dei messaggi, le firme digitali, i file vuoti o fuori dai limiti di dimensione e le parti già in coda o in lavorazione.
+saltati, usa *Esporta / Manutenzione → Indicizzazione → Riprova le parti senza testo*. Clicca sul conteggio «senza testo» per vedere gli allegati, filtrarli per tipo MIME e aprire le email. Seleziona un tipo e premi «Riprova solo questo tipo MIME» per rielaborare tutte le pagine del filtro senza coinvolgere altri formati. Sono inclusi anche gli allegati saltati o in errore senza testo. Restano esclusi i corpi dei messaggi, le firme digitali, i file vuoti o fuori dai limiti di dimensione e le parti già in coda o in lavorazione.
 
 ### Percorsi espliciti nell'ini
 

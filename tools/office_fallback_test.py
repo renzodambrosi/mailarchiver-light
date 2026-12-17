@@ -98,6 +98,39 @@ def run(root, installed):
                 assert {t["content_type"]:t["n"] for t in first["types"]}["application/pdf"]==101
                 assert first["more"] and len(first["items"])==100 and not second["more"] and len(second["items"])==1
                 assert len({r["id"] for r in first["items"]+second["items"] if r["content_type"]=="application/pdf"})==101
+                # Populate two pages of real DOCX parts, plus an image eligible
+                # for OCR. Simulate an earlier extraction with no text.
+                subtype="vnd.openxmlformats-officedocument.wordprocessingml.document"
+                batch=EmailMessage()
+                batch["Subject"]="MIME selection"
+                batch.set_content("Test")
+                for i in range(101):
+                    batch.add_attachment((root.parent/"test.docx").read_bytes(),
+                                         maintype="application",subtype=subtype,filename=f"doc{i}.docx")
+                batch.add_attachment(bytes(30000),maintype="image",subtype="png",filename="keep.png")
+                (folder/"batch.eml").write_bytes(batch.as_bytes())
+                post("import/path",dict(root="i",path="batch.eml"))
+                for i in range(300):
+                    if db.execute("SELECT count(*) FROM parts WHERE (filename LIKE 'doc%.docx' OR filename='keep.png') AND extract_status NOT IN ('pending','running')").fetchone()==(102,): break
+                    time.sleep(.1)
+                else: raise TimeoutError("batch import")
+                db.execute("UPDATE parts SET text_content=NULL,extract_status='done',extracted_at=1 WHERE filename LIKE 'doc%.docx' OR filename='keep.png'")
+                db.commit()
+                def other_parts():
+                    return db.execute("SELECT * FROM parts WHERE filename NOT LIKE 'doc%.docx' ORDER BY id").fetchall()
+                untouched=other_parts()
+                query="type=application%2F"+subtype
+                assert len(get("empty?page=2&"+query)["items"])==1
+                job=post("reindex?only_empty=true&"+query,{})["job_id"]
+                for i in range(300):
+                    status,result=db.execute("SELECT status,result FROM jobs WHERE id=?",(job,)).fetchone()
+                    if status=="done" and not db.execute("SELECT 1 FROM parts WHERE extract_status IN ('pending','running')").fetchone(): break
+                    time.sleep(.1)
+                assert status=="done" and json.loads(result)["parts"]==101
+                assert db.execute("SELECT count(*) FROM parts WHERE filename LIKE 'doc%.docx' AND text_content LIKE '%WordMarker%'").fetchone()==(101,)
+                assert untouched==other_parts()
+                assert not get("empty?"+query)["items"]
+                print("101 DOCX parts retried, PNG and other MIME types untouched")
                 print("Empty count, types and filtered pagination OK")
                 print("Selective retry OK: 4 queued, 2 recovered, DOCX and body unchanged")
     finally:
