@@ -76,7 +76,7 @@ function showTab(name) {
 }
 
 // ---------------------------------------------------------------- ricerca
-const ADV_FIELDS = [["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["sender", "Mittente esatto"], ["recipient", "Destinatario esatto"], ["sender_domain", "Dominio mittente"], ["recipient_domain", "Dominio destinatario"]];
+const ADV_FIELDS = [["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["all", "Email esatta"], ["all_domain", "Dominio esatto"], ["sender", "Mittente esatto"], ["recipient", "Destinatario esatto"], ["sender_domain", "Dominio mittente"], ["recipient_domain", "Dominio destinatario"]];
 const state = { sort: "date", dir: "desc", page: 1, size: 50, total: 0, items: [], selected: new Set(), trash: false };
 
 function buildAdv() {
@@ -1264,7 +1264,12 @@ const addressCards=$$(".address-card").map(card=>{
       const nav=number>1 || data.more ?
         '<div class="domain-pager"><button data-member-step="-1" '+(number===1?"disabled":"")+'>Precedente</button>'+
         '<span>'+number+'</span><button data-member-step="1" '+(!data.more?"disabled":"")+'>Successiva</button></div>' : "";
-      cell.innerHTML=(items || '<span class="hint">Nessun indirizzo trovato</span>')+nav;
+      const csv=document.createElement("a");
+      csv.className="btn domain-export";
+      csv.download="";
+      csv.href="/api/addresses?"+new URLSearchParams({role,domain,sort,dir,format:"csv"});
+      csv.textContent="Esporta CSV del dominio";
+      cell.innerHTML=csv.outerHTML+(items || '<span class="hint">Nessun indirizzo trovato</span>')+nav;
     } catch(e) {
       if(panel.isConnected && expanded.get(domain)===run){
         cell.textContent=e.message;
@@ -1369,7 +1374,7 @@ const addressCards=$$(".address-card").map(card=>{
 function loadAddresses(poll=false) { addressCards.forEach(c=>c.load(poll)); }
 $$(".address-views button").forEach(button=>button.onclick=()=>{
   $$(".address-views button").forEach(b=>b.setAttribute("aria-pressed",String(b===button)));
-  for(const c of addressCards) c.card.hidden=button.dataset.view!=="both" && c.role!==button.dataset.view;
+  for(const c of addressCards) c.card.hidden=c.role!==button.dataset.view;
   loadAddresses();
 });
 

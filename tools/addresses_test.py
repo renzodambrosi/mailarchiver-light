@@ -129,6 +129,17 @@ with tempfile.TemporaryDirectory() as tmp:
             ["sub.mail.test","2"],["mail.test","2"]]
         assert download("role=recipient&group=domain&q=mail.test&sort=count&dir=asc")==[
             ["mail.test","2"],["sub.mail.test","2"]]
+        assert len(download("role=all&domain=example.org"))==min(50000,count)+1
+        assert download("role=recipient&domain=mail.test&sort=address&dir=asc")==[[a+"@mail.test","1"] for a in ["a","b","bob","c","d"]]
+        (extra/"self.eml").write_text("From: Bob@mail.test\nTo: bob@mail.test\nCc: a@mail.test\nBcc: BOB@mail.test\nMessage-ID: <self@mail.test>\n\nbody")
+        assert job("import/path",dict(root="i",path="domain"))["new"]==1
+        assert search("all","BOB@mail.test")["total"]==2
+        assert search("all_domain","mail.test")["total"]==3
+        assert download("role=all&domain=mail.test&sort=address&dir=asc")==[[a+"@mail.test",str(n)] for a,n in zip(["a","b","bob","c","d","malice"],[2,1,2,1,1,1])]
+        assert download("role=sender&domain=MAIL.TEST&sort=address&dir=asc")==[["bob@mail.test","1"],["malice@mail.test","1"]]
+        assert addresses("all","bob")["items"]==[dict(address="bob@mail.test",n=2)]
+        assert download("role=all&group=domain&q=mail.test&sort=count&dir=desc")==[["mail.test","3"],["sub.mail.test","2"]]
+        print("Combined counts, self-addressed mail and domain CSV OK")
         print("Exact domains, To/CC/BCC distinct count, subdomains and CSV OK")
         print("Address counts, restart, exact match, duplicate, purge and delete OK",flush=True)
         with tarfile.open(folder/"rates.tgz","w:gz",compresslevel=1) as tar:

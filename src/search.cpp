@@ -77,9 +77,9 @@ std::string free_text(Q& q, const std::string& text) {
 std::string field(Q& q, const std::string& f, std::string value) {
     value = util::trim(value);
     if (value.empty()) return "";
-    const bool domain=f=="sender_domain" || f=="recipient_domain";
-    if (domain || f=="sender" || f=="recipient") {
-        int role=addresses::role_id(f=="recipient" || f=="recipient_domain",domain);
+    const bool domain=f=="sender_domain" || f=="recipient_domain" || f=="all_domain";
+    if (domain || f=="all" || f=="sender" || f=="recipient") {
+        int role=(f=="all" || f=="all_domain") ? addresses::combined_role(domain) : addresses::role_id(f=="recipient" || f=="recipient_domain",domain);
         return "e.id IN (SELECT email_id FROM email_addresses WHERE role="+std::to_string(role)+
                " AND address=ulower("+q.p(value)+"))";
     }

@@ -22,7 +22,14 @@ class Indexer {
             // The same domain may occur in multiple To, Cc and Bcc addresses.
             // The primary key guarantees a single increment per message and role.
             insert.reset();
-            insert.args(id,role_id(role==1,true),addr.substr(at+1));
+            auto domain=addr.substr(at+1);
+            insert.args(id,role_id(role==1,true),domain);
+            insert.exec();
+            insert.reset();
+            insert.args(id,combined_role(false),addr);
+            insert.exec();
+            insert.reset();
+            insert.args(id,combined_role(true),domain);
             insert.exec();
         }
     }
@@ -75,10 +82,11 @@ CREATE TABLE IF NOT EXISTS address_counts(
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS by_frequency ON address_counts(role,n DESC,address);
 -- Use the closing quote for quoted local parts that themselves contain @.
-CREATE INDEX IF NOT EXISTS address_domain_members ON address_counts(
+DROP INDEX IF EXISTS address_domain_members;
+CREATE INDEX IF NOT EXISTS address_domain_members_all ON address_counts(
   role,substr(address,CASE WHEN instr(address,'"@')>0 THEN instr(address,'"@')+2
                          ELSE instr(address,'@')+1 END),n DESC,address
-) WHERE role IN (0,1);
+) WHERE role IN (0,1,4);
 CREATE TRIGGER IF NOT EXISTS address_increment AFTER INSERT ON email_addresses BEGIN
   INSERT INTO address_counts VALUES(new.role,new.address,1)
   ON CONFLICT(role,address) DO UPDATE SET n=n+1;
@@ -92,12 +100,12 @@ WHEN new.purged_at IS NOT NULL BEGIN
   DELETE FROM email_addresses WHERE email_id=new.id;
 END;
 )SQL");
-    if (db::meta_get("address_domains").empty()) {
+    if (db::meta_get("address_combined").empty()) {
         // Also covers a partially built pre-domain archive. Existing mailbox
         // links are idempotent and remain searchable throughout the upgrade.
         db::Tx tx;
         db::exec("UPDATE address_build SET cursor=0,target=(SELECT coalesce(max(id),0) FROM emails),processed=0");
-        db::meta_set("address_domains","1");
+        db::meta_set("address_combined","1");
         tx.commit();
     }
     if (!db::scalar("SELECT cursor<target FROM address_build")) return;
@@ -124,14 +132,14 @@ db::Stmt Directory::rows(int limit,int64_t offset) const {
                                    : (descending ? "n DESC,address ASC" : "n ASC,address ASC");
     if (!domain.empty()) {
         return db::q(std::string(R"SQL(
-            SELECT address,n FROM address_counts WHERE role IN (0,1) AND role=? AND
+            SELECT address,n FROM address_counts WHERE role IN (0,1,4) AND role=? AND
             substr(address,CASE WHEN instr(address,'"@')>0 THEN instr(address,'"@')+2
                                 ELSE instr(address,'@')+1 END)=ulower(?) ORDER BY )SQL")
-            +order+" LIMIT ? OFFSET ?",role_id(recipients,false),domain,limit,offset);
+            +order+" LIMIT ? OFFSET ?",role,domain,limit,offset);
     }
     return db::q(std::string("SELECT address,n FROM address_counts WHERE role=? AND "
                              "(?='' OR instr(address,ulower(?))>0) ORDER BY ")+order+" LIMIT ? OFFSET ?",
-                 role_id(recipients,domains),query,query,limit,offset);
+                 role,query,query,limit,offset);
 }
 
 json Directory::list(int page) const {

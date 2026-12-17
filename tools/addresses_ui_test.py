@@ -22,7 +22,7 @@ window.confirm=()=>true;
   };
   showTab("addresses");
   await Promise.resolve();
-  check($$(".address-link").length===2 && !$("#address-index").hidden,"contacts");
+  check($$(".address-link").length===1 && !$("#address-index").hidden,"contacts");
   const cards=$$(".address-card");
   cards[0].querySelector("input").value="sender";
   cards[0].querySelector('[data-step="1"]').click();
@@ -41,8 +41,8 @@ window.confirm=()=>true;
   check(await sortBy("address")==="desc","reverse address order");
   check(await sortBy("count")==="desc","count order");
   check(await sortBy("count")==="asc","reverse count order");
-  check(params(cards[1]).get("dir")==="desc" && params(cards[1]).get("role")==="recipient","independent sort");
-  for(const role of ["sender","recipient"]){
+  check(params(cards[1]).get("dir")==="desc" && params(cards[1]).get("role")==="sender","independent sort");
+  for(const role of ["all","sender","recipient"]){
     showTab("addresses");
     document.querySelector('[data-view="'+role+'"]').click();
     await Promise.resolve();
@@ -64,6 +64,8 @@ window.confirm=()=>true;
     const arrow=card.querySelector(".domain-expand");
     arrow.click(); await Promise.resolve();
     check(arrow.getAttribute("aria-expanded")==="true" && card.querySelector(".domain-member .address-link").textContent===role+"@example.org","members");
+    const csv=new URL(card.querySelector(".domain-export").href).searchParams;
+    check(csv.get("role")===role && csv.get("format")==="csv" && csv.get("domain")==="example.org" && !csv.has("page"),"domain export");
     check(card.querySelector(".domain-member span").textContent==="42","member count");
     card.querySelector('[data-member-step="1"]').click(); await Promise.resolve();
     check(card.querySelector(".domain-pager span").textContent==="2","member pagination");

@@ -553,7 +553,7 @@ void setup(httplib::Server& svr) {
     svr.Get("/api/addresses",wrap([](const httplib::Request& req,httplib::Response& res) {
         auto role=qparam(req,"role"), sort=qparam(req,"sort","count"), dir=qparam(req,"dir","desc");
         int page=std::stoi(qparam(req,"page","1"));
-        if ((role!="sender" && role!="recipient") || page<1 ||
+        if ((role!="all" && role!="sender" && role!="recipient") || page<1 ||
             (sort!="address" && sort!="count") || (dir!="asc" && dir!="desc"))
             throw HttpError(400,"valore non valido");
         res.set_header("Cache-Control","no-store");
@@ -562,13 +562,16 @@ void setup(httplib::Server& svr) {
         auto domain=util::trim(qparam(req,"domain"));
         if (!domain.empty() && (group!="address" || domain.find('@')!=std::string::npos))
             throw HttpError(400,"valore non valido");
-        addresses::Directory directory{role=="recipient",util::trim(qparam(req,"q")),sort=="address",dir=="desc",group=="domain",domain};
+        int key=role=="all" ? addresses::combined_role(group=="domain") :
+                              addresses::role_id(role=="recipient",group=="domain");
+        addresses::Directory directory{key,util::trim(qparam(req,"q")),sort=="address",dir=="desc",group=="domain",domain};
         if (qparam(req,"format")!="csv") {
             send_json(res,directory.list(page));
             return;
         }
         bool it=italian(req);
-        std::string file=directory.recipients ? (it?"destinatari.csv":"recipients.csv") : (it?"mittenti.csv":"senders.csv");
+        std::string file=role=="all" ? (it?"indirizzi.csv":"addresses.csv") : role=="recipient" ? (it?"destinatari.csv":"recipients.csv") : (it?"mittenti.csv":"senders.csv");
+        if (!domain.empty()) file=util::safe_filename(domain)+"-"+file;
         if (directory.domains) file=(it?"domini-":"domains-")+file;
         res.set_header("Content-Disposition",content_disposition("attachment",file));
         res.set_chunked_content_provider("text/csv; charset=utf-8",
