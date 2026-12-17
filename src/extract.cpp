@@ -544,39 +544,70 @@ Result ps_extract(const std::string& data, bool eps) {
 }
 
 // ---------------------------------------------------------------- LibreOffice (doc, xls, ppt ...)
-Result libreoffice(const std::string& data, const std::string& fn, const std::string& type) {
-    Result r;
-    if (settings.libreoffice.empty()) {
-        r.status = "skipped";
-        r.error = "formato non supportato senza LibreOffice (" + (fn.empty() ? type : ext_of(fn)) + ")";
-        return r;
+// Only pass known document types to the external converter. Never use an
+// untrusted attachment filename as a path or a command-line option.
+struct OfficeFormat { std::string ext, target; };
+OfficeFormat office_format(const std::string& fn, const std::string& t) {
+    static const std::map<std::string,std::string> formats=[] {
+        std::map<std::string,std::string> m;
+        for(auto e:{"doc","dot","docx","docm","dotx","dotm","rtf","odt","ott","fodt","odm","wpd","wps","sxw","pages","abw","hwp","lwp","zabw"}) m[e]="odt";
+        for(auto e:{"xls","xlt","xlsx","xlsm","xlsb","xltx","xltm","ods","ots","fods","sxc","numbers","wk1","wk3","wk4","wks","dbf","slk","dif"}) m[e]="ods";
+        for(auto e:{"ppt","pptx","pptm","pps","ppsx","ppsm","pot","potx","potm","odp","otp","fodp","sxi","key"}) m[e]="odp";
+        for(auto e:{"odg","otg","fodg","sxd","pub","vsd","vsdx","vsdm","vdx","cdr","cmx","wpg","emf","wmf","svg","dxf","eps","ps","svgz"}) m[e]="odg";
+        return m;
+    }();
+    auto ext=ext_of(fn);
+    auto it=formats.find(ext.empty()?"":ext.substr(1));
+    if(it!=formats.end()) return {ext,it->second};
+    static const std::map<std::string,std::string> aliases={
+        {"application/x-rtf",".rtf"},{"text/rtf",".rtf"},{"application/vnd.visio",".vsd"},
+        {"application/vnd.ms-publisher",".pub"},{"application/vnd.wordperfect",".wpd"},
+        {"application/vnd.oasis.opendocument.graphics",".odg"},
+        {"application/vnd.ms-word.document.macroenabled.12",".docm"},
+        {"application/vnd.ms-excel.sheet.binary.macroenabled.12",".xlsb"},
+        {"application/vnd.ms-excel.sheet.macroenabled.12",".xlsm"},
+        {"application/vnd.ms-powerpoint.presentation.macroenabled.12",".pptm"}
+    };
+    auto alias=aliases.find(t);
+    if(alias!=aliases.end()) return {alias->second,formats.at(alias->second.substr(1))};
+    for(const auto& item:EXT_MIME) if(item.second==t){
+        auto match=formats.find(item.first.substr(1));
+        if(match!=formats.end()) return {item.first,match->second};
     }
+    return {};
+}
+
+Result libreoffice(const std::string& data, const OfficeFormat& fmt) {
     util::TempDir td(settings.work_dir);
-    std::string ext = ext_of(fn);
-    if (ext.empty()) ext = type == "application/msword" ? ".doc" : type == "application/vnd.ms-excel" ? ".xls" : ".ppt";
-    fs::path in = td.path / util::u8path("documento" + ext);
-    util::write_file(in, data);
-    bool sheet = ext == ".xls" || ext == ".xlsb" || type == "application/vnd.ms-excel";
-    bool slides = ext == ".ppt" || ext == ".pps" || type == "application/vnd.ms-powerpoint";
-    std::string target = sheet ? "csv:Text - txt - csv (StarCalc):44,34,76" : slides ? "pdf" : "txt:Text (encoded):UTF8";
-    fs::path profile = td.path / L"profilo";
-    std::string profile_url = "file:///" + util::replace_all(util::path_u8(profile), "\\", "/");
+    auto in=td.path / util::u8path("documento"+fmt.ext);
+    auto dest=td.path / "out";
+    fs::create_directory(dest);
+    util::write_file(in,data);
+    auto profile=util::replace_all(util::path_u8(fs::absolute(td.path/"profilo")),"\\","/");
+    auto uri=util::replace_all(util::url_encode(profile),"%2F","/");
+    if(profile.size()>1 && profile[1]==':') uri="/"+util::replace_all(uri,"%3A",":");
     std::string out;
-    int rc = util::run_process({util::path_u8(settings.libreoffice), "-env:UserInstallation=" + profile_url, "--headless",
-                                "--norestore", "--convert-to", target, "--outdir", util::path_u8(td.path), util::path_u8(in)},
-                               out, settings.extract_timeout);
-    if (rc == -2) throw std::runtime_error("timeout (LibreOffice)");
-    fs::path res = td.path / util::u8path(std::string("documento") + (sheet ? ".csv" : slides ? ".pdf" : ".txt"));
+    int rc=util::run_process({util::path_u8(settings.libreoffice),"-env:UserInstallation=file://"+uri,
+        "--headless","--norestore","--convert-to",fmt.target,"--outdir",util::path_u8(dest),util::path_u8(in)},
+        out,settings.extract_timeout);
+    if(rc==-2) throw std::runtime_error("timeout (LibreOffice)");
+    auto file=dest/util::u8path("documento."+fmt.target);
+    if(rc || !fs::is_regular_file(file)) throw std::runtime_error("LibreOffice non ha convertito il file: "+util::truncate_utf8(out,300));
+    if(fs::file_size(file)>settings.max_extract_bytes) throw std::runtime_error("LibreOffice: file convertito troppo grande");
+    // ODF content.xml includes all sheets and slides. Read just that entry,
+    // without recursively invoking any converters on the generated document.
     std::string conv;
-    if (!util::read_file(res, conv)) throw std::runtime_error("LibreOffice non ha convertito il file: " + util::truncate_utf8(out, 300));
-    if (slides) {
-        Result pr = pdf_extract(conv);
-        pr.method = "libreoffice+" + pr.method;
-        return pr;
-    }
-    if (conv.size() >= 3 && conv.compare(0, 3, "\xEF\xBB\xBF") == 0) conv = conv.substr(3);
-    r.text = util::sanitize_utf8(conv);
-    r.method = "libreoffice";
+    mz_zip_archive za{};
+    if(!util::read_file(file,conv) || !mz_zip_reader_init_mem(&za,conv.data(),conv.size(),0))
+        throw std::runtime_error("LibreOffice: documento convertito non leggibile");
+    int idx=mz_zip_reader_locate_file(&za,"content.xml",nullptr,0);
+    auto xml=idx<0 ? std::string() : zip_read(za,idx,settings.max_extract_bytes);
+    mz_zip_reader_end(&za);
+    if(xml.empty()) throw std::runtime_error("LibreOffice: content.xml non leggibile");
+    Result r;
+    r.method="libreoffice";
+    r.text=xml_text(xml,{"text:p","text:h","table:table-row","text:list-item"});
+    if(util::trim(r.text).empty()) throw std::runtime_error("LibreOffice: nessun testo estratto");
     return r;
 }
 
@@ -594,7 +625,7 @@ std::string email_text(const std::string& raw) {
     return out;
 }
 
-Result extract_inner(const std::string& ct, const std::string& fn, const std::string& charset, const std::string& data, int depth) {
+Result native_extract(const std::string& ct, const std::string& fn, const std::string& charset, const std::string& data, int depth) {
     Result r;
     if (data.empty()) { r.status = "skipped"; return r; }
     if (data.size() > settings.max_extract_bytes) {
@@ -623,10 +654,37 @@ Result extract_inner(const std::string& ct, const std::string& fn, const std::st
     else if (std::string k = oldoffice::detect(data); !k.empty()) { r.text = oldoffice::extract(data, k); r.method = k; }
     else if (t == "application/msword" || t == "application/vnd.ms-excel" || t == "application/vnd.ms-powerpoint" ||
              ext == ".wpd" || ext == ".pub" || ext == ".vsd")
-        return libreoffice(data, fn, t);
+        { r.status="skipped"; r.error="formato non supportato senza LibreOffice ("+t+")"; }
     else if (t.find("signature") != std::string::npos || t.find("pkcs7") != std::string::npos || ext == ".p7s") { r.status = "skipped"; r.error = "firma digitale"; return r; }
     else { r.status = "skipped"; r.error = "formato non supportato (" + t + ")"; return r; }
     return r;
+}
+
+Result extract_inner(const std::string& ct, const std::string& fn, const std::string& charset,
+                     const std::string& data, int depth) {
+    if(settings.libreoffice.empty() || data.empty() || data.size()>settings.max_extract_bytes)
+        return native_extract(ct,fn,charset,data,depth);
+    Result r;
+    try {
+        r=native_extract(ct,fn,charset,data,depth);
+        if(r.status=="done" && r.method!="zip" && r.text.find_first_not_of(" \t\n\r\f\v")!=std::string::npos) return r;
+    } catch(const std::exception& e) {
+        r.status="error";
+        r.error=e.what();
+    }
+    auto fmt=office_format(fn,sniff_type(ct,fn,data));
+    if(fmt.ext.empty()){
+        auto detected=oldoffice::detect(data);
+        if(!detected.empty()) fmt=office_format("."+detected,"");
+        else if(r.method=="rtf") fmt={".rtf","odt"};
+    }
+    if(fmt.ext.empty()) return r;
+    try { return libreoffice(data,fmt); }
+    catch(const std::exception& e) {
+        if(r.method=="zip" && !r.text.empty()) return r;
+        auto reason=r.status=="error" ? util::truncate_utf8(r.error,400)+" / " : "";
+        throw std::runtime_error(reason+e.what());
+    }
 }
 
 // ---------------------------------------------------------------- lavoratori
@@ -709,7 +767,7 @@ std::string error_category(const std::string& msg) {
     if (has({"password", "encrypt", "protected", "cifrat", "protetto"})) return "Protetto da password o cifrato";
     if (has({"timeout", "timed out", "tempo"})) return "Tempo scaduto (file troppo grande o complesso)";
     if (has({"non supportato", "unsupported", "not supported"})) return "Formato non supportato";
-    if (has({"non configurato", "impossibile avviare", "libreoffice", "tesseract senza"})) return "Programma esterno mancante (vedi manuale)";
+    if (has({"non configurato", "impossibile avviare", "tesseract senza"})) return "Programma esterno mancante (vedi manuale)";
     if (has({"memory", "memoria"})) return "Memoria insufficiente";
     return "File danneggiato o non leggibile";
 }

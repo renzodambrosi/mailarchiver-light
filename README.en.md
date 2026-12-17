@@ -212,7 +212,7 @@ C:\MailArchiver\
 | **Ghostscript** | EPS and PostScript text and OCR | [Ghostscript AGPL Release](https://ghostscript.com/releases/gsdnld.html), Windows 64-bit | Install under `C:\Program Files\gs\gs<version>\bin\gswin64c.exe` or copy the `gs<version>` folder to `strumenti\gs`. |
 | **readpst** (libpst) | Outlook .pst and .ost archives | Look for libpst/readpst in [Cygwin](https://cygwin.com) or search MSYS2 with `pacman -Ss libpst`. | Copy `readpst.exe` and its DLLs (including `cygwin1.dll` and required `cyg*.dll` for Cygwin) to `strumenti\readpst`. Alternatively, drag messages from Outlook into a folder as .msg files and import it. |
 
-Built-in readers handle **Office 97–2003** .doc, .xls and .ppt files, even with incorrect extensions. LibreOffice is optional and used only for uncommon formats such as WordPerfect .wpd, Publisher .pub and Visio .vsd.
+Built-in readers handle **Office 97–2003** .doc, .xls and .ppt files, even with incorrect extensions. LibreOffice is optional. When available, it automatically retries compatible documents if the built-in reader fails or finds no text. It also handles WPD, PUB and VSD. Leave libreoffice blank for automatic detection and restart the application.
 
 **Restart Mail Archiver** after installing or changing tools. To process skipped attachments, use **Export / Maintenance → Indexing → Reindex everything**.
 

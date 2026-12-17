@@ -99,7 +99,7 @@ pdftotext =
 pdftoppm =
 ; ghostscript = C:\Program Files\gs\gs10.05.1\bin\gswin64c.exe
 ghostscript =
-; facoltativo, solo per formati rari (.wpd .pub .vsd): doc/xls/ppt sono letti direttamente
+; facoltativo, riprova i documenti compatibili in caso di errore o testo assente
 ; libreoffice = C:\Program Files\LibreOffice\program\soffice.exe
 libreoffice =
 ; readpst = C:\MailArchiver\strumenti\readpst\readpst.exe
@@ -369,7 +369,7 @@ void Settings::load() {
         pdftoppm = pdftotext.parent_path() / L"pdftoppm.exe";
     ghostscript = find_tool(get("strumenti", "ghostscript"), tools_dir, {L"gswin64c.exe", L"gswin32c.exe"},
                             program_files_glob(L"gs", L"bin\\gswin64c.exe"));
-    libreoffice = find_tool(get("strumenti", "libreoffice"), tools_dir, {L"soffice.com", L"soffice.exe"},
+    libreoffice = find_tool(get("strumenti", "libreoffice"), tools_dir, {L"soffice.com", L"soffice.exe", L"libreoffice"},
                             program_files(L"LibreOffice\\program\\soffice.com"));
     auto pst_path = get("strumenti", "readpst");
 #ifdef MAILARCHIVER_RPM

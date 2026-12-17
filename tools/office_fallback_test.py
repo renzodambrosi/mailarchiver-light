@@ -1,0 +1,70 @@
+"""Linux end-to-end test. Requires LibreOffice Writer and Calc."""
+import json, shutil, socket, sqlite3, subprocess, sys, tempfile, time
+from pathlib import Path
+from email.message import EmailMessage
+from urllib.request import Request, urlopen
+
+def run(root, installed):
+    root.mkdir()
+    exe=shutil.copy2(sys.argv[1],root)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1",0))
+        port=sock.getsockname()[1]
+    tool="" if installed else "/nonexistent/test/soffice"
+    (root/"MailArchiver.ini").write_text(f"[generale]\nporta={port}\n[strumenti]\nlibreoffice={tool}\n")
+    folder=root/"importa"
+    folder.mkdir()
+    msg=EmailMessage()
+    msg["From"]="demo@example.org"
+    msg["Subject"]="Office test"
+    msg.set_content("Test")
+    for name in ["test.fodt","test.docx","empty.rtf","billing.fods","broken.docx"]:
+        msg.add_attachment((root.parent/name).read_bytes(),maintype="application",subtype="octet-stream",filename=name)
+    (folder/"demo.eml").write_bytes(msg.as_bytes())
+    def post(path,body):
+        req=Request(f"http://127.0.0.1:{port}/api/"+path,json.dumps(body).encode(),{"Content-Type":"application/json"})
+        with urlopen(req,timeout=10) as response:
+            return json.load(response)
+    proc=subprocess.Popen([exe,"--no-browser"],cwd=root,stdout=subprocess.DEVNULL)
+    try:
+        for i in range(100):
+            try:
+                post("import/path",dict(root="i",path=""))
+                break
+            except OSError:
+                if i==99: raise
+                time.sleep(.1)
+        with sqlite3.connect(root/"dati"/"archivio.sqlite") as db:
+            for i in range(450):
+                rows={n:(s,m,e,t) for n,s,m,e,t in db.execute("SELECT filename,extract_status,extract_method,extract_error,text_content FROM parts WHERE filename IS NOT NULL AND filename<>''")}
+                if len(rows)==5 and all(r[0] not in ("pending","running") for r in rows.values()): break
+                time.sleep(.2)
+            print(installed,{k:v[:3] for k,v in rows.items()},flush=True)
+            assert rows["test.docx"][1]=="office"
+            assert rows["broken.docx"][0]=="error"
+            assert "zip/Office" in rows["broken.docx"][2]
+            assert ("LibreOffice" in rows["broken.docx"][2])==installed
+            if installed:
+                assert "LibreOffice" in (rows["empty.rtf"][2] or "")
+                assert rows["test.fodt"][1]=="libreoffice" and "WordMarker" in rows["test.fodt"][3]
+                assert rows["billing.fods"][1]=="libreoffice"
+                assert all(x in rows["billing.fods"][3] for x in ["NorthMarker","SouthMarker"])
+                assert post("search",{"q":"SouthMarker"})["total"]==1
+            else:
+                assert rows["test.fodt"][0]=="skipped" and rows["empty.rtf"][1]=="rtf"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+with tempfile.TemporaryDirectory(prefix="ma office ") as d:
+    p=Path(d)
+    (p/"test.txt").write_text("WordMarker")
+    for fmt in ["fodt","docx"]:
+        subprocess.run(["soffice","-env:UserInstallation="+(p/"profile").as_uri(),"--headless","--convert-to",fmt,"test.txt"],cwd=p,check=True,timeout=40)
+    (p/"empty.rtf").write_bytes(br"{\rtf1\ansi \par }")
+    (p/"broken.docx").write_bytes(b"PK\x03\x04bad")
+    sheets="".join(f'<table:table table:name="{n}"><table:table-row><table:table-cell office:value-type="string"><text:p>{n}Marker</text:p></table:table-cell></table:table-row></table:table>' for n in ("North","South"))
+    (p/"billing.fods").write_text(f'''<?xml version="1.0"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:mimetype="application/vnd.oasis.opendocument.spreadsheet" office:version="1.2"><office:body><office:spreadsheet>{sheets}</office:spreadsheet></office:body></office:document>''')
+    run(p/"installed",True)
+    run(p/"missing",False)

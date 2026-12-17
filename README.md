@@ -272,8 +272,7 @@ C:\MailArchiver\
 | **readpst** (libpst) | importazione di archivi Outlook `.pst/.ost` | non ha un sito Windows ufficiale: cerca il pacchetto *libpst/readpst* in **Cygwin** (https://cygwin.com, installer → pacchetto `readpst`) o in **MSYS2** (`pacman -Ss libpst`); copia `readpst.exe` con le DLL che usa (per Cygwin: `cygwin1.dll` e le altre `cyg*.dll` indicate) | `strumenti\readpst\readpst.exe` con le sue DLL; in alternativa apri il PST con Outlook ed esporta/trascina le email in una cartella (`.msg`), poi importa quella cartella |
 
 I vecchi formati Office **`.doc .xls .ppt`** (97-2003) non richiedono nessun programma: il testo viene estratto
-direttamente dall'exe (anche se il file ha l'estensione sbagliata). LibreOffice **non serve**; se è già installato
-viene usato solo per formati rari come WordPerfect `.wpd`, Publisher `.pub` e Visio `.vsd`.
+direttamente dall'exe (anche se il file ha l'estensione sbagliata). LibreOffice è facoltativo. Se disponibile, riprova automaticamente i documenti compatibili quando il lettore interno fallisce o non trova testo. Gestisce anche WPD, PUB e VSD. Lascia vuota la voce libreoffice per il rilevamento automatico e riavvia il programma.
 
 Dopo aver aggiunto o cambiato un programma **riavvia MailArchiver** e, se vuoi riprocessare gli allegati già
 saltati, usa *Esporta / Manutenzione → Indicizzazione → Reindicizza*.

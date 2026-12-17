@@ -38,6 +38,7 @@ Lines starting with a semicolon are comments. Write each comment on a separate l
 *[microsoft] client_id@Application ID for Microsoft 365 and Outlook.com. See chapter 7.
 =5. Optional tools
 Without extra software you can import files, sync accounts and search messages and attachments in plain text, HTML, RTF, Word, Excel, PowerPoint (both modern and legacy formats), OpenDocument, SVG, DXF and ZIP. Attached email is also supported. Use these tools for other formats.
+*LibreOffice@LibreOffice is optional. When available, it automatically retries compatible documents if the built-in reader fails or finds no text. It also handles WPD, PUB and VSD. Leave libreoffice blank for automatic detection and restart the application.
 *Poppler (PDF)@Download Release-<version>.zip from https://github.com/oschwartz10612/poppler-windows/releases and extract it to C:\MailArchiver\strumenti\poppler. Poppler extracts PDF text and prepares scanned pages for OCR.
 *Tesseract (OCR)@Download tesseract-ocr-w64-setup-<version>.exe from https://github.com/UB-Mannheim/tesseract/wiki. In “Additional language data”, select Italian and any other languages you need. Alternatively, copy the installed folder to strumenti\tesseract. Download extra .traineddata files from https://github.com/tesseract-ocr/tessdata_fast and put them in the Tesseract tessdata folder.
 *Ghostscript (EPS/PS)@Install the 64-bit Windows AGPL release from https://ghostscript.com/releases/gsdnld.html.
