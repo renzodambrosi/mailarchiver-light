@@ -1,4 +1,4 @@
-"""From the repository root, run python3 tools/jobs_ui_test.py with Chromium installed."""
+"""From the repository root, run python3 tools/addresses_ui_test.py with Chromium installed."""
 from pathlib import Path
 import runpy
 import subprocess
@@ -28,6 +28,20 @@ window.confirm=()=>true;
   cards[0].querySelector('[data-step="1"]').click();
   await Promise.resolve();
   check(cards[0].querySelector("span").textContent==="2" && cards[1].querySelector("span").textContent==="1","independent pages");
+  const params=card=>new URL(card.querySelector("a.address-export").href).searchParams;
+  const sortBy=async name=>{
+    cards[0].querySelector('[data-order="'+name+'"]').click();
+    await Promise.resolve();
+    const q=params(cards[0]);
+    check(q.get("sort")===name && q.get("q")==="sender" && q.get("format")==="csv" && !q.has("page"),"CSV params");
+    check(cards[0].querySelector("span").textContent==="1","reset page");
+    return q.get("dir");
+  };
+  check(await sortBy("address")==="asc","alphabetical order");
+  check(await sortBy("address")==="desc","reverse address order");
+  check(await sortBy("count")==="desc","count order");
+  check(await sortBy("count")==="asc","reverse count order");
+  check(params(cards[1]).get("dir")==="desc" && params(cards[1]).get("role")==="recipient","independent sort");
   for(const role of ["sender","recipient"]){
     showTab("addresses");
     document.querySelector('[data-view="'+role+'"]').click();

@@ -268,3 +268,9 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .address-link:hover { text-decoration:underline }
 .address-card[aria-busy=true] tbody { opacity:.65 }
 #address-index { color:var(--accent) }
+
+.address-nav .address-export { margin-left:auto; color:var(--accent); text-decoration:none }
+.address-card th button { background:transparent; color:inherit; border:0; font-weight:600; padding:4px 0; width:100%; text-align:inherit }
+.address-card th button:hover,.address-card th[aria-sort] button { color:var(--accent) }
+.address-card th[aria-sort=ascending] button::after { content:" ▲" }
+.address-card th[aria-sort=descending] button::after { content:" ▼" }

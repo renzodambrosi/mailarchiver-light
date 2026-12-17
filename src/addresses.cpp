@@ -100,11 +100,21 @@ void add(int64_t id,const std::string& from,const std::string& to,const std::str
     Indexer().add(id,from,to,cc,bcc);
 }
 
-json list(bool recipients,const std::string& query,int page) {
+db::Stmt Directory::rows(int limit,int64_t offset) const {
+    // All four ordering combinations use fixed SQL, including the tie breaker.
+    const char* order=alphabetical ? (descending ? "address DESC" : "address ASC")
+                                   : (descending ? "n DESC,address ASC" : "n ASC,address ASC");
+    return db::q(std::string("SELECT address,n FROM address_counts WHERE role=? AND "
+                             "(?='' OR instr(address,ulower(?))>0) ORDER BY ")+order+" LIMIT ? OFFSET ?",
+                 int(recipients),query,query,limit,offset);
+}
+
+json Directory::list(int page) const {
     constexpr int size=50;
     auto status=db::row("SELECT cursor,target,processed FROM address_build");
-    auto rows=db::rows("SELECT address,n FROM address_counts WHERE role=? AND (?='' OR instr(address,ulower(?))>0) "
-                       "ORDER BY n DESC,address LIMIT ? OFFSET ?",int(recipients),query,query,size+1,int64_t(page-1)*size);
+    auto cursor=rows(size+1,int64_t(page-1)*size);
+    json rows=json::array();
+    while (cursor.step()) rows.push_back(cursor.row_json());
     bool more=rows.size()>size;
     if (more) rows.erase(size_t(size));
     return {{"items",rows},{"more",more},{"page",page},{"index",status}};

@@ -1229,14 +1229,32 @@ async function previewBatch(job) {
 const addressCards=$$(".address-card").map(card=>{
   const role=card.dataset.role, input=card.querySelector("input");
   const tbody=card.querySelector("tbody"), buttons=card.querySelectorAll("button[data-step]");
-  let page=1, sequence=0, timer, loading=false;
+  let page=1, sequence=0, timer, loading=false, sort="count", dir="desc";
+  const download=card.querySelector(".address-export");
+  const orderButtons=card.querySelectorAll("button[data-order]");
+  const params=()=>({role,q:input.value,sort,dir});
+  function syncHeaders(){
+    download.href="/api/addresses?"+new URLSearchParams({...params(),format:"csv"});
+    for(const button of orderButtons){
+      const th=button.closest("th");
+      if(button.dataset.order===sort) th.setAttribute("aria-sort",dir==="asc"?"ascending":"descending");
+      else th.removeAttribute("aria-sort");
+    }
+  }
+  syncHeaders();
+  orderButtons.forEach(b=>b.onclick=()=>{
+    clearTimeout(timer);
+    const next=b.dataset.order;
+    dir=next===sort ? (dir==="asc"?"desc":"asc") : (next==="address"?"asc":"desc");
+    sort=next; page=1; syncHeaders(); load();
+  });
   async function load(poll=false){
     if(card.hidden || (poll && loading)) return;
     const run=++sequence;
     loading=true;
     card.setAttribute("aria-busy","true");
     try {
-      const data=await api("/api/addresses?"+new URLSearchParams({role,page,q:input.value}),{cache:"no-store"});
+      const data=await api("/api/addresses?"+new URLSearchParams({...params(),page}),{cache:"no-store"});
       if(run!==sequence) return;
       if(!data.items.length && page>1){ page=1; return load(); }
       tbody.innerHTML=data.items.map(({address,n})=>
@@ -1252,7 +1270,7 @@ const addressCards=$$(".address-card").map(card=>{
     finally { if(run===sequence){loading=false;card.removeAttribute("aria-busy");} }
   }
   input.oninput=()=>{
-    ++sequence; page=1; clearTimeout(timer);
+    ++sequence; page=1; clearTimeout(timer); syncHeaders();
     timer=setTimeout(()=>load(),220);
   };
   buttons.forEach(b=>b.onclick=()=>{page=Math.max(1,page+Number(b.dataset.step));load();});

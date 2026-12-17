@@ -5,5 +5,11 @@ namespace addresses {
 void start();
 void add(int64_t id,const std::string& from,const std::string& to,
          const std::string& cc,const std::string& bcc);
-json list(bool recipients,const std::string& query,int page);
+struct Directory {
+    bool recipients;
+    std::string query;
+    bool alphabetical, descending;
+    json list(int page) const;
+    db::Stmt rows(int limit,int64_t offset) const;
+};
 }

@@ -317,5 +317,7 @@
   "Precedente": "Previous",
   "Successiva": "Next",
   "Ogni email conta una volta per indirizzo. I destinatari includono A, CC e CCN. Il cestino locale è escluso.": "Each message counts once per address. Recipients include To, CC and BCC. Local trash is excluded.",
-  "Visualizzazione indirizzi": "Address view"
+  "Visualizzazione indirizzi": "Address view",
+  "Esporta CSV": "Export CSV",
+  "Esporta tutte le pagine della ricerca corrente": "Export all pages of the current search"
 }

@@ -551,11 +551,42 @@ void setup(httplib::Server& svr) {
 
     // ricerca
     svr.Get("/api/addresses",wrap([](const httplib::Request& req,httplib::Response& res) {
-        auto role=qparam(req,"role");
+        auto role=qparam(req,"role"), sort=qparam(req,"sort","count"), dir=qparam(req,"dir","desc");
         int page=std::stoi(qparam(req,"page","1"));
-        if ((role!="sender" && role!="recipient") || page<1) throw HttpError(400,"valore non valido");
+        if ((role!="sender" && role!="recipient") || page<1 ||
+            (sort!="address" && sort!="count") || (dir!="asc" && dir!="desc"))
+            throw HttpError(400,"valore non valido");
         res.set_header("Cache-Control","no-store");
-        send_json(res,addresses::list(role=="recipient",util::trim(qparam(req,"q")),page));
+        addresses::Directory directory{role=="recipient",util::trim(qparam(req,"q")),sort=="address",dir=="desc"};
+        if (qparam(req,"format")!="csv") {
+            send_json(res,directory.list(page));
+            return;
+        }
+        bool it=italian(req);
+        auto file=directory.recipients ? (it?"destinatari.csv":"recipients.csv") : (it?"mittenti.csv":"senders.csv");
+        res.set_header("Content-Disposition",content_disposition("attachment",file));
+        res.set_chunked_content_provider("text/csv; charset=utf-8",
+            [directory,it](size_t,httplib::DataSink& sink) {
+                try {
+                    // One read snapshot, streamed in bounded chunks even for large archives.
+                    auto rows=directory.rows(-1,0);
+                    std::string buf="\xEF\xBB\xBF";
+                    buf+=it?"Indirizzo,Email\r\n":"Address,Emails\r\n";
+                    while (rows.step()) {
+                        auto email=rows.str(0);
+                        // Avoid spreadsheet formulas in untrusted message headers.
+                        if (email.find_first_of("=+-@\t\r\n")==0) email.insert(0,"'");
+                        buf+="\""+util::replace_all(email,"\"","\"\"")+"\","+std::to_string(rows.i64(1))+"\r\n";
+                        if (buf.size()>=65536) {
+                            if (!sink.write(buf.data(),buf.size())) return false;
+                            buf.clear();
+                        }
+                    }
+                    if (!buf.empty() && !sink.write(buf.data(),buf.size())) return false;
+                    sink.done();
+                    return true;
+                } catch (const std::exception& e) { LOG("CSV: "<<e.what()); return false; }
+            });
     }));
     svr.Post("/api/search", wrap([](const httplib::Request& req, httplib::Response& res) {
         json b = body(req);

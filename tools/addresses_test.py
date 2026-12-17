@@ -1,5 +1,5 @@
 """Integration test against a temporary archive, optionally seeded with N synthetic header rows."""
-import io,json,shutil,socket,sqlite3,subprocess,sys,tarfile,tempfile,time
+import csv,io,json,shutil,socket,sqlite3,subprocess,sys,tarfile,tempfile,time
 from pathlib import Path
 from urllib.request import Request,urlopen
 
@@ -75,6 +75,29 @@ with tempfile.TemporaryDirectory() as tmp:
         assert job("import/path",dict(root="i",path=""))["duplicates"]==3
         assert addresses("recipient","bob")["items"][0]["n"]==3
         assert search("recipient","bob@mail.test")["total"]==3
+        def download(params,language="it"):
+            req=Request(f"http://127.0.0.1:{port}/api/addresses?format=csv&"+params,
+                        headers={"Accept-Language":language})
+            with urlopen(req,timeout=20) as response:
+                assert response.headers.get_content_type()=="text/csv"
+                assert "attachment" in response.headers["Content-Disposition"]
+                records=list(csv.reader(io.StringIO(response.read().decode("utf-8-sig"))))
+            assert records[0]==(["Indirizzo","Email"] if language=="it" else ["Address","Emails"])
+            return records[1:]
+        for sort in ["address","count"]:
+            for direction in ["asc","desc"]:
+                params=f"role=sender&sort={sort}&dir={direction}"
+                records=download(params)
+                assert len(records)==min(50000,count)+2
+                values=[int(r[1]) if sort=="count" else r[0] for r in records]
+                assert values==sorted(values,reverse=direction=="desc")
+                for page in [1,2]:
+                    view=api("addresses?"+params+"&page="+str(page))
+                    assert records[50*(page-1):50*page]==[[i["address"],str(i["n"])] for i in view["items"]]
+        assert download("role=recipient&q=BOB","en")==[["bob@mail.test","3"]]
+        assert download("role=sender&q=absent")==[]
+        assert download("role=sender&q=mail.test&sort=count&dir=asc")==[["malice@mail.test","1"],["alice@mail.test","2"]]
+        print("CSV, all pages, both roles, sort order and filters OK",flush=True)
         exact=search("sender","ALICE@mail.test")
         assert exact["total"]==2,exact
         for mode,item in zip(["purge","full"],exact["items"]):
