@@ -275,3 +275,11 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .address-card th button:hover,.address-card th[aria-sort] button { color:var(--accent) }
 .address-card th[aria-sort=ascending] button::after { content:" ▲" }
 .address-card th[aria-sort=descending] button::after { content:" ▼" }
+.domain-line,.domain-member,.domain-pager { display:flex; align-items:center; gap:6px; }
+.domain-expand { background:transparent; color:inherit; border:0; padding:2px; min-width:26px; font-size:18px; }
+.domain-expand::before { content:"▸"; }
+.domain-expand[aria-expanded=true]::before { content:"▾"; }
+.address-card .grid .domain-panel>td:last-child { width:auto; text-align:left; background:var(--bg); padding-left:38px; }
+.domain-member { justify-content:space-between; padding:5px 0; }
+.domain-member .address-link,.domain-line .address-link { min-width:0; overflow-wrap:anywhere; }
+.domain-pager { justify-content:center; flex-wrap:wrap; margin-top:6px; }

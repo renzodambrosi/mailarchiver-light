@@ -13,6 +13,7 @@ struct Directory {
     bool recipients;
     std::string query;
     bool alphabetical, descending, domains;
+    std::string domain;
     json list(int page) const;
     db::Stmt rows(int limit,int64_t offset) const;
 };

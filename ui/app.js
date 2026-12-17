@@ -1234,11 +1234,53 @@ const addressCards=$$(".address-card").map(card=>{
   const orderButtons=card.querySelectorAll("button[data-order]");
   const toggle=card.querySelector(".by-domain"), placeholder=input.placeholder;
   const searches={address:"",domain:""};
+  const expanded=new Map();
+  function link(address){
+    return '<button class="address-link">'+esc(address)+'</button>';
+  }
+  function domainButton(domain){
+    const button=document.createElement("button");
+    button.type="button";
+    button.className="domain-expand";
+    button.setAttribute("aria-expanded",String(expanded.has(domain)));
+    button.setAttribute("aria-label","Indirizzi di "+domain);
+    button.title=button.getAttribute("aria-label");
+    return button.outerHTML;
+  }
+  async function loadMembers(row,domain,number){
+    const panel=row.nextElementSibling;
+    if(!panel?.classList.contains("domain-panel")) return;
+    const run={number};
+    expanded.set(domain,run);
+    const cell=panel.cells[0];
+    cell.setAttribute("aria-busy","true");
+    if(!cell.children.length) cell.textContent="Caricamento…";
+    try {
+      const data=await api("/api/addresses?"+new URLSearchParams({role,domain,page:number,sort,dir}),{cache:"no-store"});
+      if(!panel.isConnected || expanded.get(domain)!==run) return;
+      if(!data.items.length && number>1) return loadMembers(row,domain,1);
+      const items=data.items.map(({address,n})=>
+        '<div class="domain-member">'+link(address)+'<span>'+nf(n)+'</span></div>').join("");
+      const nav=number>1 || data.more ?
+        '<div class="domain-pager"><button data-member-step="-1" '+(number===1?"disabled":"")+'>Precedente</button>'+
+        '<span>'+number+'</span><button data-member-step="1" '+(!data.more?"disabled":"")+'>Successiva</button></div>' : "";
+      cell.innerHTML=(items || '<span class="hint">Nessun indirizzo trovato</span>')+nav;
+    } catch(e) {
+      if(panel.isConnected && expanded.get(domain)===run){
+        cell.textContent=e.message;
+        expanded.delete(domain);
+        row.querySelector(".domain-expand").setAttribute("aria-expanded","false");
+        panel.hidden=true;
+        toast(e.message);
+      }
+    } finally { cell.removeAttribute("aria-busy"); }
+  }
   let group="address";
   const params=()=>({role,q:input.value,sort,dir,group});
   toggle.checked=false;
   toggle.onchange=()=>{
     clearTimeout(timer);
+    expanded.clear();
     searches[group]=input.value;
     group=toggle.checked?"domain":"address";
     input.value=searches[group];
@@ -1274,10 +1316,18 @@ const addressCards=$$(".address-card").map(card=>{
       const data=await api("/api/addresses?"+new URLSearchParams({...params(),page}),{cache:"no-store"});
       if(run!==sequence) return;
       if(!data.items.length && page>1){ page=1; return load(); }
-      tbody.innerHTML=data.items.map(({address,n})=>
-        `<tr><td><button class="address-link">${esc(address)}</button></td><td>${nf(n)}</td></tr>`).join("") ||
+      tbody.innerHTML=data.items.map(({address,n})=>{
+        const head=toggle.checked ? '<div class="domain-line">'+domainButton(address)+link(address)+'</div>' : link(address);
+        const panel=toggle.checked ? '<tr class="domain-panel" hidden><td colspan="2"></td></tr>' : "";
+        return '<tr><td>'+head+'</td><td>'+nf(n)+'</td></tr>'+panel;
+      }).join("") ||
         (toggle.checked ? '<tr><td colspan="2" class="hint">Nessun dominio trovato</td></tr>' :
                           '<tr><td colspan="2" class="hint">Nessun indirizzo trovato</td></tr>');
+      for(const b of tbody.querySelectorAll(".domain-expand")){
+        const row=b.closest("tr"), domain=row.querySelector(".address-link").textContent;
+        const open=expanded.get(domain);
+        if(open){row.nextElementSibling.hidden=false;loadMembers(row,domain,open.number);}
+      }
       buttons[0].disabled=page===1;
       buttons[1].disabled=!data.more;
       card.querySelector(".address-nav span").textContent=page;
@@ -1293,8 +1343,26 @@ const addressCards=$$(".address-card").map(card=>{
   };
   buttons.forEach(b=>b.onclick=()=>{page=Math.max(1,page+Number(b.dataset.step));load();});
   tbody.onclick=e=>{
+    const arrow=e.target.closest(".domain-expand");
+    if(arrow){
+      const row=arrow.closest("tr"),domain=row.querySelector(".address-link").textContent;
+      const open=arrow.getAttribute("aria-expanded")!=="true";
+      arrow.setAttribute("aria-expanded",String(open));
+      row.nextElementSibling.hidden=!open;
+      if(open) loadMembers(row,domain,1);
+      else {expanded.delete(domain);row.nextElementSibling.cells[0].replaceChildren();}
+      return;
+    }
+    const step=e.target.closest("[data-member-step]");
+    if(step){
+      const row=step.closest("tr").previousElementSibling;
+      const domain=row.querySelector(".address-link").textContent;
+      const entry=expanded.get(domain);
+      if(entry) loadMembers(row,domain,entry.number+Number(step.dataset.memberStep));
+      return;
+    }
     const a=e.target.closest(".address-link");
-    if(a) applyCriteria({adv:[{field:toggle.checked?role+"_domain":role,value:a.textContent,op:"AND"}]});
+    if(a) applyCriteria({adv:[{field:a.closest(".domain-line")?role+"_domain":role,value:a.textContent,op:"AND"}]});
   };
   return {card,role,load};
 });

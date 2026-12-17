@@ -117,6 +117,12 @@ with tempfile.TemporaryDirectory() as tmp:
         assert job("import/path",dict(root="i",path="domain"))["new"]==2
         assert job("import/path",dict(root="i",path="domain"))["duplicates"]==2
         assert search("recipient_domain","mail.test")["total"]==2
+        members=api("addresses?role=recipient&domain=MAIL.TEST")["items"]
+        assert {r["address"]:r["n"] for r in members}=={a+"@mail.test":1 for a in ["bob","a","b","c","d"]},members
+        assert api("addresses?role=sender&domain=mail.test")["items"]==[dict(address="malice@mail.test",n=1)]
+        pages=[api("addresses?role=sender&domain=example.org&sort=address&dir=asc&page="+str(n)) for n in (1,2)]
+        assert len(pages[0]["items"])==50 and pages[0]["more"]
+        assert pages[0]["items"][-1]["address"]<pages[1]["items"][0]["address"]
         assert search("recipient_domain","sub.mail.test")["total"]==2
         assert search("sender_domain","mail.test")["total"]==1
         assert download("role=recipient&group=domain&q=MAIL.TEST&sort=address&dir=desc","en")==[

@@ -74,6 +74,11 @@ CREATE TABLE IF NOT EXISTS address_counts(
   role INTEGER NOT NULL,address TEXT NOT NULL,n INTEGER NOT NULL,PRIMARY KEY(role,address)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS by_frequency ON address_counts(role,n DESC,address);
+-- Use the closing quote for quoted local parts that themselves contain @.
+CREATE INDEX IF NOT EXISTS address_domain_members ON address_counts(
+  role,substr(address,CASE WHEN instr(address,'"@')>0 THEN instr(address,'"@')+2
+                         ELSE instr(address,'@')+1 END),n DESC,address
+) WHERE role IN (0,1);
 CREATE TRIGGER IF NOT EXISTS address_increment AFTER INSERT ON email_addresses BEGIN
   INSERT INTO address_counts VALUES(new.role,new.address,1)
   ON CONFLICT(role,address) DO UPDATE SET n=n+1;
@@ -117,6 +122,13 @@ db::Stmt Directory::rows(int limit,int64_t offset) const {
     // All four ordering combinations use fixed SQL, including the tie breaker.
     const char* order=alphabetical ? (descending ? "address DESC" : "address ASC")
                                    : (descending ? "n DESC,address ASC" : "n ASC,address ASC");
+    if (!domain.empty()) {
+        return db::q(std::string(R"SQL(
+            SELECT address,n FROM address_counts WHERE role IN (0,1) AND role=? AND
+            substr(address,CASE WHEN instr(address,'"@')>0 THEN instr(address,'"@')+2
+                                ELSE instr(address,'@')+1 END)=ulower(?) ORDER BY )SQL")
+            +order+" LIMIT ? OFFSET ?",role_id(recipients,false),domain,limit,offset);
+    }
     return db::q(std::string("SELECT address,n FROM address_counts WHERE role=? AND "
                              "(?='' OR instr(address,ulower(?))>0) ORDER BY ")+order+" LIMIT ? OFFSET ?",
                  role_id(recipients,domains),query,query,limit,offset);

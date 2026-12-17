@@ -314,5 +314,9 @@
   "Cerca dominio": "Search domains",
   "Nessun dominio trovato": "No domains found",
   "\"Dominio\"": "\"Domain\"",
-  "\"Indirizzo\"": "\"Address\""
+  "\"Indirizzo\"": "\"Address\"",
+  "Indirizzi di ": "Addresses for ",
+  "Caricamento…": "Loading…",
+  ">Precedente</button>": ">Previous</button>",
+  ">Successiva</button>": ">Next</button>"
 }

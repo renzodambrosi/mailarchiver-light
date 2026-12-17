@@ -559,7 +559,10 @@ void setup(httplib::Server& svr) {
         res.set_header("Cache-Control","no-store");
         auto group=qparam(req,"group","address");
         if (group!="address" && group!="domain") throw HttpError(400,"valore non valido");
-        addresses::Directory directory{role=="recipient",util::trim(qparam(req,"q")),sort=="address",dir=="desc",group=="domain"};
+        auto domain=util::trim(qparam(req,"domain"));
+        if (!domain.empty() && (group!="address" || domain.find('@')!=std::string::npos))
+            throw HttpError(400,"valore non valido");
+        addresses::Directory directory{role=="recipient",util::trim(qparam(req,"q")),sort=="address",dir=="desc",group=="domain",domain};
         if (qparam(req,"format")!="csv") {
             send_json(res,directory.list(page));
             return;
