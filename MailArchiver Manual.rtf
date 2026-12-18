@@ -1,6 +1,6 @@
 {\rtf1\ansi\ansicpg1252\deff0\deflang1033{\fonttbl{\f0\fswiss\fcharset0 Calibri;}{\f1\fmodern\fcharset0 Consolas;}}{\colortbl;\red138\green74\blue31;\red90\green90\blue90;}\paperw11906\paperh16838\margl1418\margr1418\margt1418\margb1418\f0\fs22
 \pard\sa120\qc\b\fs40\cf1 Mail Archiver Light \u8211? User manual\b0\fs22\cf0\par
-\pard\sa360\qc\i\cf2 Local email archive \u183? version 1.2.22\i0\cf0\par
+\pard\sa360\qc\i\cf2 Local email archive \u183? version 1.2.23\i0\cf0\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 1. Overview\b0\fs22\cf0\par
 \pard\sa120 Mail Archiver stores messages from your accounts and mail files in a local archive. It supports EML, MSG, MBOX, PST, Google Takeout and ZIP. You can retrieve original messages and search inside attachments, including PDFs, Word documents, Excel workbooks and images processed with OCR.\par
 \pard\sa120 SQLite is built in. The executable is MailArchiver.exe on Windows and MailArchiver on Linux and macOS. Open http://127.0.0.1:8765 in a browser. By default, only this computer can access the archive.\par
@@ -39,6 +39,7 @@
 \pard\fi-360\li720\sa80 \u8226?\tab \b [microsoft] client_id\b0 : Application ID for Microsoft 365 and Outlook.com. See chapter 7.\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 5. Optional tools\b0\fs22\cf0\par
 \pard\sa120 Without extra software you can import files, sync accounts and search messages and attachments in plain text, HTML, RTF, Word, Excel, PowerPoint (both modern and legacy formats), OpenDocument, SVG, DXF and ZIP. Attached email is also supported. Use these tools for other formats.\par
+\pard\fi-360\li720\sa80 \u8226?\tab \b OCR Office\b0 : Supported image attachments appear below the message body. Images already displayed via CID are not duplicated. Tesseract indexes embedded images in DOCX, XLSX, PPTX and OpenDocument. DOC, XLS and PPT also require LibreOffice. The ocr_min_byte threshold and ocr_max_immagini_office limit in [indicizzazione] apply.\par
 \pard\fi-360\li720\sa80 \u8226?\tab \b LibreOffice\b0 : LibreOffice is optional. When available, it automatically retries compatible documents if the built-in reader fails or finds no text. It also handles WPD, PUB and VSD. Leave libreoffice blank for automatic detection and restart the application.\par
 \pard\fi-360\li720\sa80 \u8226?\tab \b Poppler (PDF)\b0 : Download Release-<version>.zip from https://github.com/oschwartz10612/poppler-windows/releases and extract it to C:\\MailArchiver\\strumenti\\poppler. Poppler extracts PDF text and prepares scanned pages for OCR.\par
 \pard\fi-360\li720\sa80 \u8226?\tab \b Tesseract (OCR)\b0 : Download tesseract-ocr-w64-setup-<version>.exe from https://github.com/UB-Mannheim/tesseract/wiki. In \u8220?Additional language data\u8221?, select Italian and any other languages you need. Alternatively, copy the installed folder to strumenti\\tesseract. Download extra .traineddata files from https://github.com/tesseract-ocr/tessdata_fast and put them in the Tesseract tessdata folder.\par

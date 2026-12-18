@@ -295,16 +295,31 @@ static std::string inline_url(int64_t id, const mime::Part& part) {
            (part.path.empty() ? "1" : part.path) + "?inline=1";
 }
 
+static std::string preview_type(const mime::Part& part) {
+    auto type=util::lower(part.content_type);
+    if(type=="image/jpg" || type=="image/pjpeg") return "image/jpeg";
+    if(type=="image/x-ms-bmp") return "image/bmp";
+    if(type.rfind("image/",0)==0 && type.size()>6 &&
+       type.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.+-",6)==std::string::npos) return type;
+    static const std::map<std::string,std::string> extensions={
+        {"jpg","jpeg"},{"jpeg","jpeg"},{"jpe","jpeg"},{"jfif","jpeg"},{"pjpeg","jpeg"},
+        {"png","png"},{"apng","apng"},{"gif","gif"},{"webp","webp"},{"bmp","bmp"},
+        {"ico","x-icon"},{"avif","avif"},{"svg","svg+xml"},{"svgz","svg+xml"},
+        {"tif","tiff"},{"tiff","tiff"},{"jxl","jxl"},{"heic","heic"},{"heif","heif"},
+        {"jp2","jp2"},{"cur","x-icon"},{"xbm","x-xbitmap"}};
+    auto dot=part.filename.rfind('.');
+    if(dot==std::string::npos) return {};
+    auto it=extensions.find(util::lower(part.filename.substr(dot+1)));
+    return it==extensions.end() ? "" : "image/"+it->second;
+}
+
 static void append_image_preview(std::string& out, int64_t id, const mime::Part& part, bool it) {
     if (part.kind == mime::Part::Message) return; // escludi le email allegate
     if (part.kind != mime::Part::Leaf) {
         for (const auto& child : part.children) append_image_preview(out, id, child, it);
         return;
     }
-    const auto& type = part.content_type;
-    if (type != "image/bmp" && type != "image/x-ms-bmp" && type != "image/jpeg" &&
-        type != "image/png" && type != "image/gif" && type != "image/webp" &&
-        type != "image/avif") return;
+    if(preview_type(part).empty() || out.find(inline_url(id,part))!=std::string::npos) return;
     const auto name = util::html_escape(part.filename.empty() ? (it ? "Immagine" : "Image") : part.filename);
     out += "<figure style='margin:0 auto 1em;text-align:center'>"
            "<img loading='lazy' style='max-width:100%;height:auto' src='" + inline_url(id, part) +
@@ -369,11 +384,9 @@ void email_html(int64_t id, bool remote, bool it, httplib::Response& res) {
     } else if (auto text = plain ? mime::part_text(raw, *plain) : std::string{}; text.find_first_not_of(" \t\r\n") != std::string::npos) {
         out = "<meta charset=\"utf-8\"><pre style=\"white-space:pre-wrap;font-family:system-ui,sans-serif;font-size:14px\">" +
               linkify(util::html_escape(util::sanitize_utf8(text))) + "</pre>";
-    } else {
-        append_image_preview(out, id, root, it);
-        if (out.empty()) out = !it ? "<p>(no text body)</p>" : "<p style='font-family:sans-serif;color:#888'>(nessun corpo testuale)</p>";
-        out = "<meta charset='utf-8'>" + out;
     }
+    append_image_preview(out,id,root,it);
+    if(out.empty()) out=it ? "<p>(nessun corpo testuale)</p>" : "<p>(no text body)</p>";
     std::string img = remote ? "* data: blob:" : "'self' data:";
     res.set_header("Content-Security-Policy", "default-src 'none'; img-src " + img + "; style-src 'unsafe-inline' " +
                                                   (remote ? "*" : "") + "; font-src data:; base-uri 'none'; form-action 'none'");
@@ -392,11 +405,14 @@ void email_part(int64_t id, const std::string& path, bool inline_, httplib::Resp
     std::string data = mime::part_bytes(raw, *found);
     std::string ct = found->content_type.empty() ? "application/octet-stream" : found->content_type;
     std::string fn = found->filename.empty() ? "parte-" + path : found->filename;
-    bool safe = inline_ && ((ct.rfind("image/", 0) == 0 && ct != "image/svg+xml") || ct == "application/pdf" || ct == "text/plain");
+    const auto image=preview_type(*found);
+    if(inline_ && !image.empty()) ct=image;
+    bool safe=inline_ && (!image.empty() || ct=="application/pdf" || ct=="text/plain");
     if (ct.rfind("text/", 0) == 0 && !found->charset.empty()) ct += "; charset=" + found->charset;
     res.set_header("Content-Disposition", content_disposition(safe ? "inline" : "attachment", fn));
     res.set_header("X-Content-Type-Options", "nosniff");
-    res.set_header("Content-Security-Policy", "default-src 'none'; img-src 'self'");
+    res.set_header("Content-Security-Policy", image.empty() ? "default-src 'none'; img-src 'self'" :
+                   "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'");
     res.set_content(data, safe ? ct : "application/octet-stream");
 }
 

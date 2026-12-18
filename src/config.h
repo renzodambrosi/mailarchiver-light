@@ -30,6 +30,7 @@ struct Settings {
     // [indicizzazione]
     std::vector<std::string> lang_priority = {"it", "en", "fr", "de"};
     bool ocr_enabled = true;
+    int ocr_office_limit = 100;
     int extract_workers = 2;
     int extract_timeout = 600;
     int ocr_min_image_bytes = 15000;

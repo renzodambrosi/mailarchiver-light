@@ -29,6 +29,8 @@ The local packages are unsigned. Check them against the release's `SHA256SUMS`. 
 
 APT installs `pst-utils` for Outlook archives. Since 1.0.3 the RPM includes `/usr/libexec/mailarchiver-light/readpst` (libpst 0.6.76), which works without EPEL. An explicit `readpst` path in MailArchiver.ini takes precedence. Leave it blank to use the bundled copy. This command is not added to the system PATH. See `/usr/share/licenses/mailarchiver-light/COPYING.libpst` for the license and `libpst_0.6.76.orig.tar.gz` in the same release for the complete unmodified source. LibreOffice is optional.
 
+Supported image attachments appear below the message body. Images already displayed via CID are not duplicated. Tesseract indexes embedded images in DOCX, XLSX, PPTX and OpenDocument. DOC, XLS and PPT also require LibreOffice. The ocr_min_byte threshold and ocr_max_immagini_office limit in [indicizzazione] apply.
+
 ### Startup, data and updates
 
 Open **Applications → Mail Archiver Light** under Network/Internet. The launcher opens the default terminal to show the log and starts your browser. Keep the terminal open while using the app and press Ctrl+C to exit. You can also run `mailarchiver-light` without sudo. With `mailarchiver-light --no-browser`, open http://127.0.0.1:8765 manually.

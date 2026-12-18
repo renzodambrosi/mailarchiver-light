@@ -67,6 +67,8 @@ timeout = 600
 ; immagini più piccole di così (byte) non passano dall'OCR (loghi, icone)
 ocr_min_byte = 15000
 ocr_max_pagine_pdf = 100
+; Immagini incorporate per documento Office, 0 disattiva
+ocr_max_immagini_office = 100
 ocr_dpi = 300
 ; se un PDF ha meno caratteri per pagina di così viene considerato scansionato (OCR)
 pdf_min_caratteri_pagina = 40
@@ -343,6 +345,7 @@ void Settings::load() {
     extract_workers = std::max(1, std::min(16, geti("indicizzazione", "processi", 2)));
     extract_timeout = std::max(30, geti("indicizzazione", "timeout", 600));
     ocr_min_image_bytes = geti("indicizzazione", "ocr_min_byte", 15000);
+    ocr_office_limit = std::max(0,geti("indicizzazione","ocr_max_immagini_office",100));
     ocr_max_pdf_pages = geti("indicizzazione", "ocr_max_pagine_pdf", 100);
     ocr_dpi = geti("indicizzazione", "ocr_dpi", 300);
     pdf_min_chars_per_page = geti("indicizzazione", "pdf_min_caratteri_pagina", 40);

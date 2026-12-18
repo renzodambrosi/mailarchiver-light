@@ -116,6 +116,7 @@ std::string tesseract(const fs::path& img, const std::vector<std::string>& langs
     int rc = util::run_process(args, out, settings.extract_timeout);
     if (rc == -2) throw std::runtime_error("timeout (OCR)");
     if (rc == -1) throw std::runtime_error("impossibile avviare tesseract");
+    if (rc != 0) throw std::runtime_error("Tesseract: OCR fallito");
     return util::sanitize_utf8(out);
 }
 
@@ -283,6 +284,39 @@ std::string zip_read(mz_zip_archive& za, mz_uint idx, size_t limit) {
 
 Result extract_inner(const std::string& ct, const std::string& fn, const std::string& charset, const std::string& data, int depth);
 
+// OCR only the media directories, not thumbnails or external references.
+void office_images(mz_zip_archive& za,Result& r) {
+    if(!settings.ocr_enabled || settings.tesseract.empty()) return;
+    std::set<std::string> seen;
+    size_t remaining=settings.max_extract_bytes;
+    int count=0;
+    for(mz_uint i=0;i<mz_zip_reader_get_num_files(&za) && count<settings.ocr_office_limit;i++){
+        mz_zip_archive_file_stat st{};
+        if(!mz_zip_reader_file_stat(&za,i,&st) || st.m_uncomp_size>remaining ||
+           st.m_uncomp_size<size_t(std::max(0,settings.ocr_min_image_bytes))) continue;
+        auto name=util::lower(st.m_filename);
+        if(name.rfind("word/media/",0) && name.rfind("xl/media/",0) &&
+           name.rfind("ppt/media/",0) && name.rfind("pictures/",0)) continue;
+        auto bytes=zip_read(za,i,remaining);
+        if(bytes.empty()) continue;
+        remaining-=bytes.size();
+        if(!seen.insert(util::sha256_hex(bytes)).second) continue;
+        auto type=sniff_type("application/octet-stream",name,bytes);
+        if(type.rfind("image/",0)!=0) continue;
+        ++count;
+        try {
+            auto result=image_extract(bytes,type);
+            if(!result.ocr) continue;
+            if(!r.ocr) r.method+="+ocr";
+            r.ocr=true;
+            if(!result.text.empty() && r.text.size()<settings.max_index_chars)
+                r.text+="\n"+result.text;
+        } catch(const std::exception& e) {
+            LOG("OCR Office: "<<e.what());
+        }
+    }
+}
+
 Result office_zip(const std::string& data, const std::string& fn, int depth) {
     Result r;
     mz_zip_archive za{};
@@ -326,9 +360,10 @@ Result office_zip(const std::string& data, const std::string& fn, int depth) {
             } catch (...) {}
         }
     }
+    r.text=std::move(out);
+    if(!targets.empty()) office_images(za,r);
     mz_zip_reader_end(&za);
     (void)fn;
-    r.text = out;
     return r;
 }
 
@@ -577,7 +612,7 @@ OfficeFormat office_format(const std::string& fn, const std::string& t) {
     return {};
 }
 
-Result libreoffice(const std::string& data, const OfficeFormat& fmt) {
+Result libreoffice(const std::string& data, const OfficeFormat& fmt, Result* original=nullptr) {
     util::TempDir td(settings.work_dir);
     auto in=td.path / util::u8path("documento"+fmt.ext);
     auto dest=td.path / "out";
@@ -602,11 +637,13 @@ Result libreoffice(const std::string& data, const OfficeFormat& fmt) {
         throw std::runtime_error("LibreOffice: documento convertito non leggibile");
     int idx=mz_zip_reader_locate_file(&za,"content.xml",nullptr,0);
     auto xml=idx<0 ? std::string() : zip_read(za,idx,settings.max_extract_bytes);
-    mz_zip_reader_end(&za);
-    if(xml.empty()) throw std::runtime_error("LibreOffice: content.xml non leggibile");
     Result r;
     r.method="libreoffice";
     r.text=xml_text(xml,{"text:p","text:h","table:table-row","text:list-item"});
+    office_images(za,original ? *original : r);
+    mz_zip_reader_end(&za);
+    if(original) return {};
+    if(xml.empty()) throw std::runtime_error("LibreOffice: content.xml non leggibile");
     if(util::trim(r.text).empty()) throw std::runtime_error("LibreOffice: nessun testo estratto");
     return r;
 }
@@ -667,7 +704,14 @@ Result extract_inner(const std::string& ct, const std::string& fn, const std::st
     Result r;
     try {
         r=native_extract(ct,fn,charset,data,depth);
-        if(r.status=="done" && r.method!="zip" && r.text.find_first_not_of(" \t\n\r\f\v")!=std::string::npos) return r;
+        if(r.status=="done" && r.method!="zip" && r.text.find_first_not_of(" \t\n\r\f\v")!=std::string::npos) {
+            if(settings.ocr_enabled && settings.ocr_office_limit>0 && !settings.tesseract.empty() &&
+               (r.method=="doc" || r.method=="xls" || r.method=="ppt")) {
+                try { libreoffice(data,office_format("."+r.method,""),&r); }
+                catch(const std::exception& e) { LOG("OCR Office: "<<e.what()); }
+            }
+            return r;
+        }
     } catch(const std::exception& e) {
         r.status="error";
         r.error=e.what();

@@ -274,6 +274,8 @@ C:\MailArchiver\
 I vecchi formati Office **`.doc .xls .ppt`** (97-2003) non richiedono nessun programma: il testo viene estratto
 direttamente dall'exe (anche se il file ha l'estensione sbagliata). LibreOffice è facoltativo. Se disponibile, riprova automaticamente i documenti compatibili quando il lettore interno fallisce o non trova testo. Gestisce anche WPD, PUB e VSD. Lascia vuota la voce libreoffice per il rilevamento automatico e riavvia il programma.
 
+Le immagini allegate vengono mostrate anche sotto il testo delle email se il browser le supporta. Le immagini già inserite nel corpo tramite CID non sono duplicate. Tesseract indicizza anche le immagini incorporate in DOCX, XLSX, PPTX e OpenDocument. Per DOC, XLS e PPT serve anche LibreOffice. Valgono la soglia ocr_min_byte e il limite ocr_max_immagini_office nella sezione [indicizzazione].
+
 Dopo aver aggiunto o cambiato un programma **riavvia MailArchiver** e, se vuoi riprocessare gli allegati già
 saltati, usa *Esporta / Manutenzione → Indicizzazione → Riprova le parti senza testo*. Clicca sul conteggio «senza testo» per vedere gli allegati, filtrarli per tipo MIME e aprire le email. Seleziona un tipo e premi «Riprova solo questo tipo MIME» per rielaborare tutte le pagine del filtro senza coinvolgere altri formati. Sono inclusi anche gli allegati saltati o in errore senza testo. Anche «In errore» mostra 100 parti per pagina. Il filtro MIME e il pulsante dedicato agiscono su tutte le pagine degli errori del tipo scelto. Restano esclusi i corpi dei messaggi, le firme digitali, i file vuoti o fuori dai limiti di dimensione e le parti già in coda o in lavorazione.
 
