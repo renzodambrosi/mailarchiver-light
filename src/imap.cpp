@@ -23,6 +23,8 @@
 #include "mime.h"
 #include "search.h"
 
+std::string lower_unicode(const char*, int);
+
 namespace imap {
 
 void global_init() { curl_global_init(CURL_GLOBAL_ALL); }
@@ -638,6 +640,33 @@ private:
     std::string access_token();
 };
 
+// LIST has no standard Calendar special-use role. Match whole root components only.
+bool calendar_folder(const Account& a, const Folder& f) {
+    if (a.provider!="office365" && !util::iequals(a.host,"outlook.office365.com")
+        && !util::iequals(a.host,"outlook.office.com")) return false;
+    bool force_mail=false;
+    for (const auto& opt : util::split(a.folders_exclude, ',')) {
+        auto key=util::trim(opt);
+        if (key=="+Calendar") force_mail=true;
+        if (key.size()>2 && util::iends(key,"/*")) {
+            auto path=key.substr(0,key.size()-2);
+            if (util::iequals(f.name,path) || util::istarts(f.name,path+f.delim)) return true;
+        }
+    }
+    if (force_mail) return false;
+    if (f.flags.count("\\calendar")) return true;
+    static const std::set<std::string> roots={
+        "calendar", "calendario", "calendrier", "kalender", "calendário", "kalendarz",
+        "kalendář", "kalendár", "naptár", "takvim", "kalenteri", "ημερολόγιο",
+        "календарь", "календар", "календарът", "koledar", "kalendar", "kalendorius",
+        "kalendārs", "dagatal", "לוח שנה", "التقويم", "تقویم", "日历",
+        "日曆", "カレンダー", "予定表", "일정", "캘린더", "ปฏิทิน",
+        "lịch", "lịch biểu"
+    };
+    auto root=f.name.substr(0,f.name.find(f.delim));
+    return roots.count(lower_unicode(root.data(),int(root.size())))!=0;
+}
+
 bool excluded(const Account& a, const Folder& f) {
     if (f.flags.count("\\noselect") || f.flags.count("\\nonexistent")) return true;
     std::vector<std::string> ex;
@@ -827,7 +856,7 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
             }
         }
         if (targets.empty())
-            for (auto& f : folders) if (!excluded(acc, f)) targets.push_back(f);
+            for (auto& f : folders) if (!calendar_folder(acc, f) && !excluded(acc, f)) targets.push_back(f);
 
         std::string crit = "ALL";
         if (ranged) {
@@ -1176,7 +1205,7 @@ std::pair<json, std::string> delete_job(jobs::Ctx& ctx) {
         if (am) scan.push_back(*am);
         else
             for (auto& f : folders)
-                if (!f.flags.count("\\noselect") && !f.flags.count("\\nonexistent") && !(mode == "trash" && trash && f.raw == trash->raw))
+                if (!calendar_folder(acc, f) && !f.flags.count("\\noselect") && !f.flags.count("\\nonexistent") && !(mode == "trash" && trash && f.raw == trash->raw))
                     scan.push_back(f);
         if (!dry && (mode == "trash" || cl.is_gmail()) && !trash)
             throw std::runtime_error("cartella Cestino non trovata sul server: usa la modalità 'definitiva'");

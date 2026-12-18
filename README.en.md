@@ -427,3 +427,7 @@ In Jobs click Apply filters. Wait for indexing if necessary. The preview counts 
 ### Filters without confirmation
 
 In IMAP accounts enable automatic sync and select Automatically apply filters in bulk after each scheduled sync. This option defaults to off. Enabled rules apply only to new messages from that scheduled sync. Processing waits for indexing when necessary. Each export action creates one file per matching filter. Local and server deletions also run without preview or confirmation. Existing waiting jobs, manual syncs and file imports still require confirmation.
+
+### Exchange calendars
+
+As of 1.2.26, sync and IMAP deletion searches skip recognized Microsoft 365 calendar roots and their descendants before opening them. Inbox invitations remain regular messages. Add a custom root such as `Company calendar/*` to **Excluded folders**. If the name matches a real mail folder, add `+Calendar` there to turn off calendar detection for this account.

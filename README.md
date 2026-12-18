@@ -514,3 +514,7 @@ In Attività premi Applica filtri. Se serve, attendi l’indicizzazione. L’ant
 ### Filtri senza conferma
 
 In Account IMAP abilita la sincronizzazione automatica e seleziona Applica automaticamente i filtri in blocco a fine sincronizzazione. La casella è disattivata per impostazione predefinita. Il programma applica le regole attive solo alle nuove email della singola sincronizzazione programmata. Se necessario attende l’indicizzazione. Ogni azione di esportazione produce un file per filtro. Anche le eliminazioni locali e sul server vengono eseguite senza anteprima o conferma. Le attività già in attesa, le sincronizzazioni manuali e le importazioni da file mantengono la conferma.
+
+### Calendari Exchange
+
+Dalla 1.2.26 la sincronizzazione e la ricerca per la cancellazione IMAP saltano le radici calendario Microsoft 365 conosciute e i relativi rami, prima di aprirli. Gli inviti in Posta in arrivo restano email. Per una radice personalizzata aggiungi ad esempio `Agenda aziendale/*` a **Cartelle escluse**. Se una cartella di posta omonima viene ignorata, inserisci `+Calendar` nello stesso campo per disattivare il riconoscimento su quell'account.
