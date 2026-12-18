@@ -13,8 +13,11 @@ window.confirm=()=>true;
   let url;
   api=async path=>{
     url=path;
-    if(path.endsWith("progress")) return {empty:102,errors:1,current:[],percent:100};
-    if(path.endsWith("errors")) return [];
+    if(path.endsWith("progress")) return {empty:102,errors:1,ocr:203,current:[],percent:100};
+    if(path.startsWith("/api/index/ocr?")) return {
+      items:[{filename:"demo.docx",email_id:5,subject:"Demo",content_type:"application/msword",extract_method:"office+ocr",extracted_at:"2026-01-02T03:04:05Z",size:500}],
+      types:[{content_type:"application/msword",n:102}],more:!path.includes("page=2")
+    };
     return {items:[{filename:"demo.pdf",email_id:5,subject:"Demo",content_type:"application/pdf",category:"Failed",size:500}],types:[{content_type:"application/pdf",n:102}],more:!path.includes("page=2")};
   };
   await loadIndexProgress();
@@ -45,6 +48,16 @@ window.confirm=()=>true;
   window.confirm=()=>true;
   retry.click();await Promise.resolve();
   check(url==="/api/reindex?only_errors=true&type=application%2Fpdf","selective error retry");
+  $("#idx-ocr-link").click(); await Promise.resolve();
+  check($("#idx-ocr-link b").textContent==="203" && !$("#idx-office-filter").classList.contains("hidden"),"OCR link");
+  check($("#idx-err-table tbody").textContent.includes("office+ocr") && $("#idx-err-table tbody").textContent.includes("demo.docx"),"OCR details");
+  $("#idx-office-only").click(); await Promise.resolve();
+  check(url.includes("office=true"),"OCR office checkbox");
+  $("#idx-type").selectedIndex=1; await $("#idx-type").onchange({target:$("#idx-type")});
+  $("#idx-next").click(); await Promise.resolve();
+  check(url.includes("/ocr?page=2&type=application%2Fmsword&office=true") && retry.hidden && $("#idx-next").disabled,"OCR filters and paging");
+  $("#idx-err-link").click(); await Promise.resolve();
+  check($("#idx-office-filter").classList.contains("hidden") && !url.includes("office="),"OCR reset");
   const office=$("#reindex-office"), calls=[];
   api=async(path,options)=>{calls.push([path,options.method]);return {parts:47,ocr:true,libreoffice:true};};
   window.confirm=q=>{question=q;return false;};

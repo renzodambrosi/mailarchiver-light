@@ -138,8 +138,8 @@ json index_progress() {
     std::lock_guard<std::mutex> g(mu);
     if (cache.is_null() || util::now() - cache_at > 10) {
         cache = json::object();
-        auto s = db::q("SELECT extract_status, count(*), sum(ocr) FROM parts WHERE extract_status <> 'none' GROUP BY 1");
-        while (s.step()) cache[s.str(0)] = {{"n", s.i64(1)}, {"ocr", s.null(2) ? 0 : s.i64(2)}};
+        auto s = db::q("SELECT extract_status, count(*) FROM parts WHERE extract_status <> 'none' GROUP BY 1");
+        while (s.step()) cache[s.str(0)] = {{"n",s.i64(1)}};
         cache_at = util::now();
     }
     auto g2 = [&](const char* k) { return cache.contains(k) ? cache[k]["n"].get<int64_t>() : int64_t(0); };
@@ -150,8 +150,7 @@ json index_progress() {
                             "WHERE p.extract_status='running' ORDER BY p.id LIMIT 10");
     int64_t done = g2("done"), skipped = g2("skipped"), errors = g2("error");
     int64_t finished = done + skipped + errors, total = finished + pending + running;
-    int64_t ocr = 0;
-    for (auto& [k, v] : cache.items()) ocr += v["ocr"].get<int64_t>();
+    int64_t ocr=db::scalar("SELECT count(*) FROM parts WHERE ocr=1");
     double rate = last5 / 5.0;
     json eta = nullptr;
     if (rate > 0 && pending + running) eta = int64_t((pending + running) / rate + 0.5);
@@ -648,6 +647,16 @@ void setup(httplib::Server& svr) {
                         {"db_bytes", dbb}});
     }));
     svr.Get("/api/index/progress", wrap([](const httplib::Request&, httplib::Response& res) { send_json(res, index_progress()); }));
+    svr.Get("/api/index/ocr", wrap([](const httplib::Request& req, httplib::Response& res) {
+        int page=std::stoi(qparam(req,"page","1"));
+        if(page<1) throw HttpError(400,"pagina non valida");
+        auto data=archive::ocr_parts(page,qparam(req,"type"),qparam(req,"office")=="true");
+        for(auto& row:data["items"])
+            for(auto key:{"date","extracted_at"})
+                if(row[key].is_number()) row[key]=util::fmt_iso_utc(row[key].get<int64_t>());
+        res.set_header("Cache-Control","no-store");
+        send_json(res,data);
+    }));
     svr.Get("/api/index/empty", wrap([](const httplib::Request& req, httplib::Response& res) {
         int page=std::stoi(qparam(req,"page","1"));
         if(page<1) throw HttpError(400,"pagina non valida");

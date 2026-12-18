@@ -376,8 +376,7 @@
         <li><b>In errore</b>: non è stato possibile estrarre il testo (file protetto da password, danneggiato, formato non
           supportato, tempo scaduto). <b>L'email resta archiviata integralmente</b> e l'allegato si può aprire e scaricare:
           solo il suo contenuto non è cercabile. Clicca il numero per vedere quali sono e perché.</li>
-        <li><b>Con OCR</b>: immagini o PDF scansionati il cui testo è stato letto con il riconoscimento ottico dei caratteri.
-          È la parte più lenta dell'indicizzazione.</li>
+        <li><b>Con OCR</b>: parti elaborate con il riconoscimento ottico, inclusi i documenti con immagini. Ogni allegato conta una volta. Clicca sul numero per vedere i file.</li>
       </ul>
     </details>
   </div>
@@ -388,6 +387,7 @@
   <div id="idx-errors" class="hidden">
     <h3 id="idx-list-title">Parti in errore</h3>
     <div id="idx-list-nav" class="address-nav">
+      <label id="idx-office-filter" class="chk hidden"><input id="idx-office-only" type="checkbox"> Solo Office e OpenDocument</label>
       <label>Tipo MIME <select id="idx-type"></select></label>
       <button id="reindex-type" hidden>Riprova solo questo tipo MIME</button>
       <button id="idx-prev">Precedente</button>

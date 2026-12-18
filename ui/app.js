@@ -1518,34 +1518,42 @@ async function loadIndexProgress() {
     <span>saltate <b>${nf(p.skipped)}</b></span>
     <span>${p.empty ? `<a href="#" id="idx-empty-link" class="empty-link">senza testo <b>${nf(p.empty)}</b></a>` : "senza testo <b>0</b>"}</span>
     <span>${p.errors ? `<a href="#" id="idx-err-link" class="err-link">in errore <b>${nf(p.errors)}</b></a>` : "in errore <b>0</b>"}</span>
-    <span>con OCR <b>${nf(p.ocr)}</b></span>
+    <span><a href="#" id="idx-ocr-link" class="empty-link">con OCR <b>${nf(p.ocr)}</b></a></span>
     ${active ? `<span>velocità <b>${nf(p.rate_per_min)}</b> parti/min</span>` : ""}`;
   $("#idx-current").innerHTML = p.current.length
     ? "Adesso: " + p.current.map((c) => esc(c.filename || c.content_type) + (c.size ? ` (${fmtBytes(c.size)})` : "")).join(", ")
     : "";
-  const empty=$("#idx-empty-link");
-  if(empty) empty.onclick=e=>{ e.preventDefault(); loadIndexErrors(true); };
-  const link = $("#idx-err-link");
-  if (link) link.onclick = (e) => { e.preventDefault(); loadIndexErrors(); };
+  for(const kind of ["empty","errors","ocr"]){
+    const link=$(kind==="errors" ? "#idx-err-link" : "#idx-"+kind+"-link");
+    if(link) link.onclick=e=>{ e.preventDefault(); loadIndexList(kind); };
+  }
 }
-let listRequest=0, indexPage=1, showingEmpty=false;
-$("#idx-prev").onclick=()=>loadIndexErrors(showingEmpty,indexPage-1,$("#idx-type").value);
-$("#idx-next").onclick=()=>loadIndexErrors(showingEmpty,indexPage+1,$("#idx-type").value);
-$("#idx-type").onchange=e=>loadIndexErrors(showingEmpty,1,e.target.value);
-async function loadIndexErrors(empty=false,page=1,type="") {
+let listRequest=0, indexPage=1, indexKind="errors", officeOnly=false;
+$("#idx-prev").onclick=()=>loadIndexList(indexKind,indexPage-1,$("#idx-type").value,officeOnly);
+$("#idx-next").onclick=()=>loadIndexList(indexKind,indexPage+1,$("#idx-type").value,officeOnly);
+$("#idx-type").onchange=e=>loadIndexList(indexKind,1,e.target.value,officeOnly);
+$("#idx-office-only").onchange=e=>loadIndexList("ocr",1,"",e.target.checked);
+async function loadIndexList(kind,page=1,type="",office=false) {
+  const empty=kind==="empty", ocr=kind==="ocr";
   const retry=$("#reindex-type");
   retry.hidden=true;
   const request=++listRequest;
   let data;
   try {
-    data=await api((empty ? "/api/index/empty?" : "/api/index/errors?")+new URLSearchParams({page,type}),{cache:"no-store"});
+    const params=new URLSearchParams({page,type});
+    if(ocr && office) params.set("office","true");
+    data=await api("/api/index/"+kind+"?"+params,{cache:"no-store"});
   } catch(err) { if(request===listRequest) toast(err.message); return; }
   if(request!==listRequest) return;
   const rows=data.items;
-  $("#idx-list-title").textContent=empty ? "Parti senza testo" : "Parti in errore";
-  if(!rows.length && page>1) return loadIndexErrors(empty,1,type);
-  if(!rows.length && type) return loadIndexErrors(empty);
-  showingEmpty=empty;
+  if(!rows.length && page>1) return loadIndexList(kind,1,type,office);
+  if(!rows.length && type) return loadIndexList(kind,1,"",office);
+  $("#idx-list-title").textContent=ocr ? "Parti con OCR" : empty ? "Parti senza testo" : "Parti in errore";
+  $("#idx-err-table th:last-child").textContent=ocr ? "Metodo e data" : "Motivo";
+  $("#idx-office-filter").classList.toggle("hidden",!ocr);
+  $("#idx-office-only").checked=office;
+  officeOnly=office;
+  indexKind=kind;
   indexPage=page;
   const total=data.types.reduce((n,r)=>n+r.n,0);
   const select=$("#idx-type");
@@ -1553,7 +1561,7 @@ async function loadIndexErrors(empty=false,page=1,type="") {
   for(const r of data.types) select.add(new Option(r.content_type+" ("+nf(r.n)+")",r.content_type));
   select.value=type;
   const count=type ? (data.types.find(r=>r.content_type===type)?.n || 0) : total;
-  if(type && count){
+  if(!ocr && type && count){
     retry.onclick=()=>{
       if(select.value!==type || request!==listRequest) return;
       const question=(empty ? "Riprovare solo le parti senza testo di tipo " : "Riprovare solo le parti in errore di tipo ")+type+"?\n"+
@@ -1565,6 +1573,10 @@ async function loadIndexErrors(empty=false,page=1,type="") {
   $("#idx-page").textContent=page+" / "+Math.max(1,Math.ceil(count/100));
   $("#idx-prev").disabled=page===1;
   $("#idx-next").disabled=!data.more;
+  if(ocr) for(const row of rows){
+    row.category=row.extract_method || "OCR";
+    row.extract_error=row.extracted_at ? fmtTs(row.extracted_at) : "";
+  }
   const cats=data.categories || {};
   $("#idx-err-summary").innerHTML = Object.entries(cats).sort((a, b) => b[1] - a[1])
     .map(([k, n]) => `<span class="chip">${esc(k)}: <b>${n}</b></span>`).join("");
@@ -1572,6 +1584,7 @@ async function loadIndexErrors(empty=false,page=1,type="") {
     <tr><td><a href="#" data-open="${r.email_id}">${esc(r.subject) || "(senza oggetto)"}</a><br><small class="hint">${esc(r.from_addr)} · ${esc(fmtTs(r.date))}</small></td>
       <td>${esc(r.filename) || "—"}</td><td>${esc(r.content_type)}</td><td>${fmtBytes(r.size || 0)}</td>
       <td><b>${esc(r.category)}</b><br><small class="hint" title="${esc(r.extract_error)}">${esc((r.extract_error || "").slice(0, 160))}</small></td></tr>`).join("");
+  if(!rows.length) $("#idx-err-table tbody").innerHTML='<tr><td colspan="5" class="hint">'+ "Nessuna parte trovata" +'</td></tr>';
   $$("#idx-err-table [data-open]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openEmail(+a.dataset.open); }));
   $("#idx-errors").classList.remove("hidden");
   $("#idx-errors").scrollIntoView({ behavior: "smooth", block: "start" });

@@ -538,8 +538,7 @@ json empty_parts(int page, const std::string& type) {
 }
 
 // Shared by preview and queue. Some imports label documents as octet-stream.
-static const std::string office_where=R"SQL(
- WHERE is_body=0 AND size BETWEEN 1 AND ? AND extract_status IN ('done','skipped','error')
+static const std::string office_filter=R"SQL(
  AND (extract_method IN ('office','office+ocr','doc','xls','ppt','doc+ocr','xls+ocr','ppt+ocr')
    OR lower(content_type) IN ('application/msword','application/vnd.ms-word','application/vnd.ms-excel',
         'application/vnd.ms-powerpoint','application/vnd.ms-publisher','application/vnd.visio')
@@ -553,6 +552,26 @@ static const std::string office_where=R"SQL(
    OR lower(substr(filename,-5)) IN ('.docx','.docm','.dotx','.dotm','.xlsx','.xlsm','.xlsb','.xltx','.xltm',
         '.pptx','.pptm','.ppsx','.ppsm','.potx','.potm','.vsdx','.vsdm','.fodt','.fods','.fodp','.fodg'))
 )SQL";
+
+static const std::string office_where=
+    " WHERE is_body=0 AND size BETWEEN 1 AND ? AND extract_status IN ('done','skipped','error')"+office_filter;
+
+json ocr_parts(int page,const std::string& type,bool office) {
+    constexpr int limit=100;
+    const std::string source=" FROM parts WHERE ocr=1"+(office ? office_filter : std::string());
+    auto types=db::rows("SELECT coalesce(nullif(content_type,''),'application/octet-stream') AS mime,count(*) AS n"+
+                        source+" GROUP BY mime ORDER BY n DESC,mime");
+    for(auto& row:types) { row["content_type"]=row["mime"]; row.erase("mime"); }
+    auto rows=db::rows("SELECT p.*,e.subject,e.from_addr,e.date FROM ("
+        "SELECT id,email_id,path,filename,coalesce(nullif(content_type,''),'application/octet-stream') AS content_type,"
+        "size,extract_method,extracted_at"+source+
+        " AND (?='' OR coalesce(nullif(content_type,''),'application/octet-stream')=?) "
+        "ORDER BY id DESC LIMIT ? OFFSET ?) p JOIN emails e ON e.id=p.email_id ORDER BY p.id DESC",
+        type,type,limit+1,int64_t(page-1)*limit);
+    bool more=rows.size()>limit;
+    if(more) rows.erase(size_t(limit));
+    return {{"items",rows},{"types",types},{"more",more},{"page",page}};
+}
 
 int64_t office_count() {
     return db::scalar("SELECT count(*) FROM parts"+office_where,int64_t(settings.max_extract_bytes));

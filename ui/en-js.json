@@ -335,5 +335,9 @@
   "Documenti: ": "Documents: ",
   "OCR delle immagini non disponibile. Controlla Tesseract e le impostazioni OCR.": "Image OCR unavailable. Check Tesseract and OCR settings.",
   "LibreOffice assente. Le immagini nei vecchi DOC, XLS e PPT non saranno lette.": "LibreOffice unavailable. Images in legacy DOC, XLS and PPT files will be skipped.",
-  "Verrà eseguito anche l’OCR delle immagini idonee.": "OCR will also run on eligible images."
+  "Verrà eseguito anche l’OCR delle immagini idonee.": "OCR will also run on eligible images.",
+  "Parti con OCR": "Parts with OCR",
+  "Metodo e data": "Method and date",
+  "Motivo": "Reason",
+  "Nessuna parte trovata": "No parts found"
 }

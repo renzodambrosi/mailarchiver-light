@@ -325,5 +325,7 @@
   "Riprova le parti senza testo": "Retry parts without text",
   ": allegati che puoi riprovare, anche se saltati o in errore. Clicca per vedere i tipi di file e le email.": ": attachments eligible for retry, including skipped and failed parts. Click to see file types and messages.",
   "Riprova solo questo tipo MIME": "Retry only this MIME type",
-  "Reindicizza solo Office e OpenDocument": "Reindex Office and OpenDocument only"
+  "Reindicizza solo Office e OpenDocument": "Reindex Office and OpenDocument only",
+  ": parti elaborate con il riconoscimento ottico, inclusi i documenti con immagini. Ogni allegato conta una volta. Clicca sul numero per vedere i file.": ": parts processed with optical character recognition, including documents with embedded images. Each attachment counts once. Click the number to see the files.",
+  "Solo Office e OpenDocument": "Office and OpenDocument only"
 }

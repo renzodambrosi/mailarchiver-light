@@ -236,6 +236,7 @@ CREATE TABLE IF NOT EXISTS parts (
   extracted_at   INTEGER,
   UNIQUE (email_id, path)
 );
+CREATE INDEX IF NOT EXISTS parts_ocr_idx ON parts(id DESC,content_type) WHERE ocr=1;
 CREATE INDEX IF NOT EXISTS parts_pending_idx ON parts (id) WHERE extract_status = 'pending';
 CREATE INDEX IF NOT EXISTS parts_running_idx ON parts (id) WHERE extract_status = 'running';
 CREATE INDEX IF NOT EXISTS parts_error_idx ON parts (id) WHERE extract_status = 'error';

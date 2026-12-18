@@ -115,6 +115,28 @@ with tempfile.TemporaryDirectory() as d:
             for name,status,text,used in rows:
                 assert used==ocr and "NativeMarker" in text and text.upper().count("MOUNTAIN")==int(ocr),(name,status,text,used)
             if ocr: assert post("search",{"q":"MOUNTAIN"})["total"]>=1
+            def index(path):
+                with urlopen(base+"/api/index/"+path,timeout=10) as r:
+                    return json.load(r)
+            actual=index("ocr?office=true")
+            assert len(actual["items"])==4*int(ocr),actual
+            assert all(row["extract_method"]=="office+ocr" and row["extracted_at"] for row in actual["items"])
+            assert {row["filename"] for row in actual["items"]}=={n for n,_,_,used in rows if used}
+            baseline=index("progress")["ocr"]
+            db.executemany("INSERT INTO parts(email_id,path,filename,content_type,size,extract_status,ocr) VALUES(?,?,?,?,500,'done',1)",
+                           [(email_id,"ocr"+str(i),"file"+str(i)+".DOCX","application/msword",) for i in range(201)]+
+                           [(email_id,"scan","scan.pdf","application/pdf")])
+            db.commit()
+            assert index("progress")["ocr"]==baseline+202
+            docs=index("ocr?office=true")
+            counts={x["content_type"]:x["n"] for x in docs["types"]}
+            assert counts["application/msword"]==201 and "application/pdf" not in counts
+            pages=[index("ocr?office=true&type=application%2Fmsword&page="+str(n)) for n in range(1,4)]
+            assert [len(x["items"]) for x in pages]==[100,100,1]
+            assert [x["more"] for x in pages]==[True,True,False]
+            assert len({r["id"] for page in pages for r in page["items"]})==201
+            assert index("ocr?type=application%2Fpdf")["items"][0]["filename"]=="scan.pdf"
+            print("OCR counts, Office filter, MIME types and pagination OK")
             for id,subject in db.execute("SELECT id,subject FROM emails WHERE subject!='docs'"):
                 html=urlopen(base+f"/api/emails/{id}/html").read().decode()
                 links=re.findall(r"""<img[^>]+src=['"]([^'"]+)""",html)
