@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as d:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
         port=sock.getsockname()[1]
-    (p/"MailArchiver.ini").write_text(f"[generale]\nporta={port}\n[indicizzazione]\nocr=si\nlang_priority=en\nocr_max_immagini_office={100 if ocr else 0}\n")
+    (p/"MailArchiver.ini").write_text(f"[generale]\nporta={port}\n[indicizzazione]\nocr=no\nlang_priority=en\nocr_max_immagini_office={100 if ocr else 0}\n")
     folder=p/"importa"
     folder.mkdir()
     for kind in ["html","plain","docs"]:
@@ -72,6 +72,46 @@ with tempfile.TemporaryDirectory() as d:
                 if len(rows)==4 and all(s=="done" for _,s,_,_ in rows): break
                 time.sleep(.1)
             assert len(rows)==4
+            assert all(not used and "NativeMarker" in text for _,_,text,used in rows)
+            for i in range(300):
+                if not db.execute("SELECT id FROM parts WHERE extract_status IN ('running','pending')").fetchone(): break
+                time.sleep(.1)
+            proc.terminate()
+            proc.wait(timeout=10)
+            # Exercise filename-only and MIME-only selection, including an old
+            # failed extraction whose previous searchable text must survive.
+            email_id=db.execute("SELECT id FROM emails WHERE subject='docs'").fetchone()[0]
+            db.execute("UPDATE parts SET extract_method=NULL WHERE filename LIKE 'report.%'")
+            db.execute("INSERT INTO parts(email_id,path,content_type,size,extract_status,text_content) VALUES(?, 'missing','application/msword',500,'done','Preserved')",(email_id,))
+            db.execute("INSERT INTO parts(email_id,path,content_type,size,extract_status,text_content) VALUES(?, 'pdf','application/pdf',500,'done','Other')",(email_id,))
+            db.commit()
+            def unrelated():
+                return db.execute("SELECT * FROM parts WHERE coalesce(filename,'') NOT LIKE 'report.%' AND path!='missing' ORDER BY id").fetchall()
+            before=unrelated()
+            if ocr:
+                ini=p/"MailArchiver.ini"
+                ini.write_text(ini.read_text().replace("ocr=no","ocr=si"))
+            proc=subprocess.Popen([exe,"--no-browser"],cwd=p,stdout=subprocess.DEVNULL)
+            for i in range(100):
+                try:
+                    with urlopen(base+"/api/reindex/office",timeout=10) as r:
+                        info=json.load(r)
+                    break
+                except OSError:
+                    if i==99: raise
+                    time.sleep(.1)
+            assert info["parts"]==5 and info["ocr"]==ocr,info
+            jid=post("reindex/office",{})["job_id"]
+            for i in range(900):
+                state,result=db.execute("SELECT status,result FROM jobs WHERE id=?",(jid,)).fetchone()
+                if state=="done" and not db.execute("SELECT id FROM parts WHERE extract_status IN ('running','pending')").fetchone(): break
+                time.sleep(.1)
+            assert state=="done" and json.loads(result)["parts"]==5
+            assert unrelated()==before
+            assert db.execute("SELECT extract_status,text_content FROM parts WHERE path='missing'").fetchone()==("error","Preserved")
+            rows=db.execute("SELECT filename,extract_status,text_content,ocr FROM parts WHERE filename LIKE 'report.%'").fetchall()
+            assert len(rows)==4 and post("search",{"q":"NativeMarker"})["total"]==1
+            print("Office-only retry preserved PDF, images, bodies and previous text on failure")
             for name,status,text,used in rows:
                 assert used==ocr and "NativeMarker" in text and text.upper().count("MOUNTAIN")==int(ocr),(name,status,text,used)
             if ocr: assert post("search",{"q":"MOUNTAIN"})["total"]>=1

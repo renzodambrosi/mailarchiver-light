@@ -1620,6 +1620,24 @@ async function retryParts(button,empty,type="") {
   } catch(err) { toast(err.message); }
   finally { button.disabled=false; }
 }
+$("#reindex-office").onclick=async e=>{
+  const button=e.currentTarget;
+  button.disabled=true;
+  try {
+    const info=await api("/api/reindex/office",{cache:"no-store"});
+    if(!info.parts) return toast("Nessun documento Office o OpenDocument da reindicizzare.");
+    let question="Reindicizzare solo i documenti Office e OpenDocument, anche se hanno già testo?"+
+      "\nDocumenti: "+nf(info.parts);
+    if(!info.ocr) question+="\nOCR delle immagini non disponibile. Controlla Tesseract e le impostazioni OCR.";
+    else if(!info.libreoffice) question+="\nLibreOffice assente. Le immagini nei vecchi DOC, XLS e PPT non saranno lette.";
+    else question+="\nVerrà eseguito anche l’OCR delle immagini idonee.";
+    if(!confirm(question)) return;
+    await api("/api/reindex/office",{method:"POST"});
+    toast("Richiesta inviata. Trovi il numero di parti rimesse in coda in Attività.");
+    setTimeout(loadIndexProgress,1500);
+  } catch(err) { toast(err.message); }
+  finally { button.disabled=false; }
+};
 $("#reindex-all").addEventListener("click", async () => { if (confirm("Reindicizzare tutti gli allegati (OCR incluso)? Può richiedere molto tempo.")) { await api("/api/reindex", { method: "POST" }); toast("Reindicizzazione avviata"); } });
 
 async function refreshStats() {

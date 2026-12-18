@@ -329,5 +329,11 @@
   "Tutti i tipi": "All types",
   "Riprovare solo le parti senza testo di tipo ": "Retry only parts without text of type ",
   "Parti su tutte le pagine: ": "Parts across all pages: ",
-  "Riprovare solo le parti in errore di tipo ": "Retry only failed parts of type "
+  "Riprovare solo le parti in errore di tipo ": "Retry only failed parts of type ",
+  "Nessun documento Office o OpenDocument da reindicizzare.": "No Office or OpenDocument files to reindex.",
+  "Reindicizzare solo i documenti Office e OpenDocument, anche se hanno già testo?": "Reindex only Office and OpenDocument files, including those with existing text?",
+  "Documenti: ": "Documents: ",
+  "OCR delle immagini non disponibile. Controlla Tesseract e le impostazioni OCR.": "Image OCR unavailable. Check Tesseract and OCR settings.",
+  "LibreOffice assente. Le immagini nei vecchi DOC, XLS e PPT non saranno lette.": "LibreOffice unavailable. Images in legacy DOC, XLS and PPT files will be skipped.",
+  "Verrà eseguito anche l’OCR delle immagini idonee.": "OCR will also run on eligible images."
 }

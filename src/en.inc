@@ -178,3 +178,4 @@
     {"nuove ", "new "},
     {" nuovi", " new"},
     {"avvio", "starting"},
+    {"Nessun nuovo testo estratto", "No new text extracted"},

@@ -1172,6 +1172,15 @@ void setup(httplib::Server& svr) {
     svr.Post("/api/exports/import", wrap([](const httplib::Request&, httplib::Response&) {
         throw HttpError(400, "per ripristinare una copia completa chiudi il programma e sostituisci dati\\archivio.sqlite (vedi manuale)");
     }));
+    svr.Get("/api/reindex/office", wrap([](const httplib::Request&, httplib::Response& res) {
+        res.set_header("Cache-Control","no-store");
+        send_json(res,{{"parts",archive::office_count()},
+                       {"ocr",settings.ocr_enabled && settings.ocr_office_limit>0 && !settings.tesseract.empty()},
+                       {"libreoffice",!settings.libreoffice.empty()}});
+    }));
+    svr.Post("/api/reindex/office", wrap([](const httplib::Request&, httplib::Response& res) {
+        send_json(res,{{"job_id",jobs::enqueue("reindex",{{"only_office",true}})}});
+    }));
     svr.Post("/api/reindex", wrap([](const httplib::Request& req, httplib::Response& res) {
         bool errors=qparam(req,"only_errors")=="true", empty=qparam(req,"only_empty")=="true";
         if(errors && empty) throw HttpError(400,"modalità incompatibili");

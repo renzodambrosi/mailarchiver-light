@@ -764,6 +764,14 @@ void worker() {
                 if (r.lang.empty()) r.lang = lang::detect(util::truncate_utf8(r.text, 5000), settings.lang_priority);
             }
             db::Tx tx;
+            // A failed refresh must not erase a previously searchable document.
+            if((r.status!="done" || util::trim(r.text).empty()) &&
+               db::scalar("SELECT count(*) FROM parts WHERE id=? AND trim(text_content,char(9,10,11,12,13,32,160))<>''",part_id)) {
+                db::run("UPDATE parts SET extract_status='error',extract_error=?,extracted_at=? WHERE id=?",
+                        r.error.empty() ? std::string("Nessun nuovo testo estratto") : r.error,util::now(),part_id);
+                tx.commit();
+                continue;
+            }
             db::run("UPDATE parts SET extract_status=?, extract_method=?, extract_error=?, text_content=?, text_lang=?, ocr=?, "
                     "extracted_at=? WHERE id=?", r.status, r.method.empty() ? std::optional<std::string>() : r.method,
                     r.error.empty() ? std::optional<std::string>() : r.error, r.text.empty() ? std::optional<std::string>() : r.text,

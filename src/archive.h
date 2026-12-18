@@ -8,6 +8,7 @@ namespace archive {
 
 void init_empty_index();
 int64_t empty_count();
+int64_t office_count();
 json empty_parts(int page, const std::string& type);
 
 bool normalize_format(std::string& fmt);

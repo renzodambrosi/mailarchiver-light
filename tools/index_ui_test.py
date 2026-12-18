@@ -45,6 +45,14 @@ window.confirm=()=>true;
   window.confirm=()=>true;
   retry.click();await Promise.resolve();
   check(url==="/api/reindex?only_errors=true&type=application%2Fpdf","selective error retry");
+  const office=$("#reindex-office"), calls=[];
+  api=async(path,options)=>{calls.push([path,options.method]);return {parts:47,ocr:true,libreoffice:true};};
+  window.confirm=q=>{question=q;return false;};
+  await office.onclick({currentTarget:office});
+  check(question.includes("47") && calls.length===1 && !office.disabled,"office cancel");
+  window.confirm=()=>true;
+  await office.onclick({currentTarget:office});
+  check(calls.length===3 && calls[2][0]==="/api/reindex/office" && calls[2][1]==="POST","office only");
   document.body.dataset.tested='pass';
 })().catch(err=>document.body.dataset.tested=err.message);
 </script>

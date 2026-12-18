@@ -537,10 +537,35 @@ json empty_parts(int page, const std::string& type) {
     return {{"items",rows},{"types",types},{"more",more},{"page",page}};
 }
 
+// Shared by preview and queue. Some imports label documents as octet-stream.
+static const std::string office_where=R"SQL(
+ WHERE is_body=0 AND size BETWEEN 1 AND ? AND extract_status IN ('done','skipped','error')
+ AND (extract_method IN ('office','office+ocr','doc','xls','ppt','doc+ocr','xls+ocr','ppt+ocr')
+   OR lower(content_type) IN ('application/msword','application/vnd.ms-word','application/vnd.ms-excel',
+        'application/vnd.ms-powerpoint','application/vnd.ms-publisher','application/vnd.visio')
+   OR content_type LIKE 'application/vnd.openxmlformats-officedocument.%'
+   OR content_type LIKE 'application/vnd.oasis.opendocument.%'
+   OR content_type LIKE 'application/vnd.ms-word.%'
+   OR content_type LIKE 'application/vnd.ms-excel.%'
+   OR content_type LIKE 'application/vnd.ms-powerpoint.%'
+   OR lower(substr(filename,-4)) IN ('.doc','.dot','.xls','.xlt','.ppt','.pot','.pps','.pub','.vsd',
+        '.odt','.ods','.odp','.odg','.odm','.ott','.ots','.otp','.otg','.odf','.odc')
+   OR lower(substr(filename,-5)) IN ('.docx','.docm','.dotx','.dotm','.xlsx','.xlsm','.xlsb','.xltx','.xltm',
+        '.pptx','.pptm','.ppsx','.ppsm','.potx','.potm','.vsdx','.vsdm','.fodt','.fods','.fodp','.fodg'))
+)SQL";
+
+int64_t office_count() {
+    return db::scalar("SELECT count(*) FROM parts"+office_where,int64_t(settings.max_extract_bytes));
+}
+
 std::pair<json, std::string> reindex_job(jobs::Ctx& ctx) {
     bool only_errors = ctx.params.value("only_errors", false);
     db::Tx tx;
-    if (ctx.params.value("only_empty",false)) {
+    if(ctx.params.value("only_office",false)) {
+        // Keep existing text and FTS entries available until each replacement is ready.
+        db::run("UPDATE parts SET extract_status='pending', extract_error=NULL"+office_where,
+                int64_t(settings.max_extract_bytes));
+    } else if (ctx.params.value("only_empty",false)) {
         const auto type=ctx.params.value("mime_type",std::string{});
         // Bodies live in body_fts and normally have NULL text_content. Never
         // queue them or interfere with a part already claimed by a worker.

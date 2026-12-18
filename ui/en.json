@@ -324,5 +324,6 @@
   "Raggruppa per dominio": "Group by domain",
   "Riprova le parti senza testo": "Retry parts without text",
   ": allegati che puoi riprovare, anche se saltati o in errore. Clicca per vedere i tipi di file e le email.": ": attachments eligible for retry, including skipped and failed parts. Click to see file types and messages.",
-  "Riprova solo questo tipo MIME": "Retry only this MIME type"
+  "Riprova solo questo tipo MIME": "Retry only this MIME type",
+  "Reindicizza solo Office e OpenDocument": "Reindex Office and OpenDocument only"
 }
