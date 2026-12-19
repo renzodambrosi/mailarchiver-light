@@ -887,6 +887,7 @@ void setup(httplib::Server& svr) {
             if (!util::parse_iso(v, t)) throw HttpError(400, "data non valida: " + v);
             params[k] = v;
         }
+        if(b.value("reconcile",false)) params["reconcile"]=true;
         if (b.value("full",false))params["full"]=true;
         auto job=jobs::queue_sync(params,false);
         if (!job) throw HttpError(409,"sincronizzazione già in corso");

@@ -8,6 +8,10 @@ Select **IT** or **EN** next to the circular theme icon. **Auto** uses Italian w
 
 Open **Import** and click **Active configuration file** to select the full path to `MailArchiver.ini` for copying. If a message has no text body, the viewer previews BMP, PNG, JPEG, GIF, WebP and AVIF images supported by your browser, including those in previously archived mail.
 
+## 1.3.0
+
+In IMAP accounts choose Reconcile Gmail. It checks All Mail via Message-ID and X-GM-MSGID and links UIDs only after byte-exact SHA-256 and local verification, without deleting or changing the sync date. UID + shows verified links versus candidates. Even minor Takeout differences prevent linking. Takeout checks numbered volume sequences, read errors and skipped files before advancing the checkpoint. Without a manifest it cannot detect a missing final volume. Always confirm completeness.
+
 ## Install on Linux with a package manager
 
 Download the x86_64 package for your distribution from [Releases](https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light/releases). Open a terminal in your download directory. Use only the commands for your system. These filenames refer to version 1.2.2.

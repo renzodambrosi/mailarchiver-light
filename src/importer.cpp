@@ -11,6 +11,7 @@
 #include <charconv>
 #include <limits>
 #include <regex>
+#include <map>
 
 #include "config.h"
 #include "log.h"
@@ -33,6 +34,30 @@ struct Importer {
     std::chrono::steady_clock::time_point last_commit=std::chrono::steady_clock::now();
     int archive_depth=0;
     std::string tar_entry;
+    void volumes(const fs::path& path){
+        std::regex part(R"((.*takeout.*)-([0-9]{3,5})\.(zip|tgz|tar\.gz))",std::regex::icase);
+        std::string group;
+        std::vector<int> seq;
+        auto inspect=[&](const fs::path& f){
+            auto name=util::lower(util::path_u8(f.filename()));
+            std::smatch m;
+            if(!std::regex_match(name,m,part))return;
+            if((!group.empty() && group!=m[1].str()) || !fs::file_size(f))throw std::runtime_error("Takeout: "+name);
+            group=m[1].str();seq.push_back(std::stoi(m[2]));
+        };
+        if(fs::is_regular_file(path))inspect(path);
+        else for(auto& f:fs::recursive_directory_iterator(path)){
+            if(ctx)ctx->check_cancel();
+            if(!f.is_symlink() && f.is_regular_file())inspect(f.path());
+        }
+        std::sort(seq.begin(),seq.end());
+        for(size_t i=0;i<seq.size();i++)if(seq[i]!=int(i+1))throw std::runtime_error("Takeout: incomplete or duplicate volumes");
+    }
+    void unknown(const std::string& name){
+        if(!gmail_id || util::iends(name,"archive_browser.html"))return;
+        ++n_err;
+        if(ctx && n_err<=20)ctx->log("Takeout: "+name);
+    }
     int64_t gmail_id=0,latest=0;
     bool gmail_labels=false;
 
@@ -103,7 +128,10 @@ struct Importer {
                 bool seen = false, bool flagged = false) {
         if (ctx) ctx->check_cancel();
         if (raw.empty()) return;
-        if(gmail_id)inspect_takeout(raw);
+        if(gmail_id){
+            if(raw.find("\n\n")==raw.npos && raw.find("\r\n\r\n")==raw.npos)unknown(source_path);
+            inspect_takeout(raw);
+        }
         std::vector<store::Location> locs;
         for (auto& v : (keep_folder ? std::vector<std::string>{vfolder} : vfolders(raw, vfolder))) {
             store::Location l;
@@ -386,16 +414,17 @@ void extract_zip(const fs::path& zip, const fs::path& dest, jobs::Ctx* ctx) {
     for (mz_uint i = 0; i < n; i++) {
         if (ctx) ctx->update(_ftelli64(f),{}, "1/2 · Estrazione ZIP");
         mz_zip_archive_file_stat st;
-        if (!mz_zip_reader_file_stat(&za, i, &st) || st.m_is_directory) continue;
+        if(!mz_zip_reader_file_stat(&za,i,&st))throw std::runtime_error("ZIP metadata");
+        if(st.m_is_directory)continue;
         std::string name = st.m_filename;
         // i nomi senza flag UTF-8 sono spesso in CP437/1252
         if (!(st.m_bit_flag & (1 << 11)) && !util::valid_utf8(name)) name = util::to_utf8(name, "cp850");
         fs::path target = (dest / util::u8path(util::replace_all(name, "\\", "/"))).lexically_normal();
-        if (!inside(dest, target)) continue;
+        if (!inside(dest, target))throw std::runtime_error("ZIP path");
         std::error_code ec;
         fs::create_directories(target.parent_path(), ec);
         FILE* out = open_path(target, "wb");
-        if (!out) continue;
+        if (!out)throw std::runtime_error("ZIP output");
         struct Sink { FILE* file; jobs::Ctx* ctx; } sink{out,ctx};
         bool ok=mz_zip_reader_extract_to_callback(&za,i,[](void* arg,mz_uint64,const void* bytes,size_t n)->size_t{
             auto& target=*static_cast<Sink*>(arg);
@@ -404,7 +433,7 @@ void extract_zip(const fs::path& zip, const fs::path& dest, jobs::Ctx* ctx) {
         },&sink,0);
         if (fclose(out)) ok=false;
         if (ctx) ctx->check_cancel();
-        if (!ok && ctx) ctx->log("zip: impossibile estrarre " + name);
+        if(!ok)throw std::runtime_error("ZIP CRC: "+name);
     }
 
 }
@@ -638,7 +667,7 @@ void read_tar_entry(Importer& imp,TarInput& input,const fs::path& relative,const
         imp.bytes_done=base;
         return;
     }
-    if (ext!=".msg" && ext!=".emlx" && !has_ext(low,EML_EXT) && !email_header(head)) return;
+    if (ext!=".msg" && ext!=".emlx" && !has_ext(low,EML_EXT) && !email_header(head)) {imp.unknown(name);return;}
     std::string data((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
     if (ext==".msg") {
         try { imp.ingest(msg::to_eml(data),folder,src); }
@@ -843,6 +872,7 @@ void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) 
             util::read_file(fp, data);
             imp.ingest(data, vfolder, src);
         } else {
+            imp.unknown(src);
             if (imp.ctx) imp.ctx->log("ignorato (formato non riconosciuto): " + src);
         }
     } catch (const jobs::Cancelled&) {
@@ -937,6 +967,7 @@ std::pair<json, std::string> run_import_job(jobs::Ctx& ctx) {
     ctx.update(0, walk_size(path,&ctx), "avvio", true);
     Importer imp{&ctx, ctx.params.value("explicit_vfolder", false) ? vfolder : "Gmail"};
     imp.gmail_id=ctx.params.value("gmail_account_id",int64_t(0));
+    if(imp.gmail_id)imp.volumes(path);
     try {
         if (direct_bucket && single) maildir_message(imp,path,vfolder);
         else if (direct_bucket) read_bucket(imp,path,vfolder);
@@ -950,7 +981,7 @@ std::pair<json, std::string> run_import_job(jobs::Ctx& ctx) {
     if(imp.gmail_id){
         int64_t start=ctx.params.value("takeout_start",int64_t(0));
         if(!start && imp.gmail_labels && imp.latest>172800)start=imp.latest-172800;
-        if(start && !imp.n_err && !imp.missing_stores && imp.n_new+imp.n_dup>0){
+        if(start && !imp.skipped_deleted && !imp.n_err && !imp.missing_stores && imp.n_new+imp.n_dup>0){
             auto identity=ctx.params.at("gmail_identity");
             db::run("UPDATE accounts SET sync_cursor=?,takeout_at=? WHERE id=? AND provider='gmail' AND host=? AND username=?",
                     start,start,imp.gmail_id,identity.at("host").get<std::string>(),identity.at("username").get<std::string>());

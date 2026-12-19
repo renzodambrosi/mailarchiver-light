@@ -843,6 +843,53 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
             if (!folder.empty() && (!uv || (writable ? cl->select_rw(folder) : cl->select(folder))!=uv))
                 throw std::runtime_error("UIDVALIDITY changed");
         };
+        if(ctx.params.value("reconcile",false)){
+            if(acc.provider!="gmail") throw std::runtime_error("Gmail only");
+            auto boxes=cl->folders();
+            auto box=all_mail(boxes);
+            if(!box) throw std::runtime_error("Gmail All Mail unavailable");
+            auto folder=box->raw;
+            auto uv=cl->select(folder);
+            if(!uv) throw std::runtime_error("UIDVALIDITY");
+            auto ids=cl->uid_search("ALL");
+            int64_t linked=0,candidates=0,known=0;
+            for(size_t i=0;i<ids.size();i+=200){
+                checkpoint(folder,uv);
+                std::vector<int64_t> batch;
+                for(size_t j=i;j<std::min(i+200,ids.size());j++){
+                    if(db::scalar("SELECT count(*) FROM email_locations WHERE account_id=? AND folder=? AND uidvalidity=? AND uid=?",acc.id,folder,uv,ids[j]))known++;
+                    else batch.push_back(ids[j]);
+                }
+                std::map<int64_t,int64_t> gm;
+                std::vector<int64_t> matches;
+                if(!batch.empty()) for(auto& h:cl->fetch(batch,"(UID X-GM-MSGID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])")){
+                    std::string mid;
+                    for(auto& header:mime::parse_headers(h.body))if(util::iequals(header.name,"Message-ID"))mid=mime::normalize_msgid(&header.value);
+                    if(!mid.empty() && h.gm_msgid && db::scalar("SELECT EXISTS(SELECT 1 FROM emails WHERE msgid_norm=? AND purged_at IS NULL)",mid)){
+                        gm[h.uid]=h.gm_msgid;matches.push_back(h.uid);
+                    }
+                }
+                candidates+=matches.size();
+                for(size_t j=0;j<matches.size();j+=8){
+                    checkpoint(folder,uv);
+                    std::vector<int64_t> chunk(matches.begin()+j,matches.begin()+std::min(j+8,matches.size()));
+                    for(auto& m:cl->fetch(chunk,"(UID X-GM-MSGID INTERNALDATE BODY.PEEK[])")){
+                        if(!m.has_body || !m.internal_date || !gm.count(m.uid) || gm[m.uid]!=m.gm_msgid)continue;
+                        db::Tx tx;
+                        auto id=db::scalar("SELECT coalesce(max(id),0) FROM emails WHERE raw_sha256=? AND purged_at IS NULL",util::sha256_hex(m.body));
+                        if(id && store::verify_email(id)){
+                            store::Location l;l.vfolder=acc.name+"/Gmail";l.hidden=true;l.source_type="imap";
+                            l.account_id=acc.id;l.folder=folder;l.uid=m.uid;l.uidvalidity=uv;l.internal_date=m.internal_date;
+                            store::add_locations(id,{l});linked++;
+                        }
+                        tx.commit();
+                    }
+                }
+                ctx.update(std::min(ids.size(),i+200),ids.size(),"Gmail · SHA-256 "+std::to_string(linked),true);
+            }
+            return {json{{"linked",linked},{"known",known},{"candidates",candidates},{"scanned",ids.size()}},
+                "Gmail · UID +"+std::to_string(linked)+" / "+std::to_string(candidates)+" · "+std::to_string(ids.size())};
+        }
         if (!cl->is_gmail()) {
             int64_t n = remove_exchange_placeholders(acc.id);
             if (n) ctx.log("tolti dall'archivio " + std::to_string(n) + " messaggi sostitutivi di Exchange (\"Retrieval using the IMAP4 protocol failed\"): verranno riscaricati");
