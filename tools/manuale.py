@@ -64,6 +64,7 @@ Disposizione consigliata:
 -Facoltativo: indica la cartella di destinazione nell'archivio (per esempio Clienti/Rossi); le sottocartelle del file vengono create al suo interno.
 -L'avanzamento si segue nella pagina «Attività». Le email già presenti vengono riconosciute e non duplicate.
 Formati: .eml .emlx .msg .mbox (anche Google Takeout, con le etichette Gmail come cartelle), .zip .tar .tgz, .pst/.ost (con readpst), cartelle intere.
+*Google Takeout e Gmail@Per un export completo seleziona in Importa il relativo account Gmail e conferma la completezza. Importa tutti i volumi insieme da una cartella. Specifica quando hai avviato l’esportazione. Senza data, il programma cerca la ricezione Google più recente e arretra di 48 ore. Verifica il log. La sincronizzazione incrementale include un’altra ora di margine. Per recuperare messaggi più vecchi usa Tutto. Non associare export parziali.
 +Thunderbird (mbox e Maildir)
 Il formato viene riconosciuto automaticamente per ogni casella. Se Inbox è un file viene letto come mbox. Se è una cartella Maildir vengono letti i singoli messaggi in cur e new, senza importare tmp né creare cartelle tecniche. Puoi scegliere anche Inbox.msf in entrambi i casi.
 In Attività trovi il numero di indici senza posta locale e di messaggi saltati perché già contrassegnati come eliminati.
