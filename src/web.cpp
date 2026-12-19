@@ -458,6 +458,8 @@ json public_account(json a) {
                    "retention_mode","retention_days","retention_scope","last_error", "created_at","sync_minutes","sync_range","cert_path"})
         d[k] = a[k];
     for (auto k : {"use_ssl", "tls_verify", "enabled","auto_filters"}) d[k] = a[k].get<int64_t>() != 0;
+    if (a["takeout_at"].is_number() && a["sync_cursor"].is_number())
+        d["takeout_cursor_at"]=a["sync_cursor"];
     d["security"]=a["starttls"]==1?"starttls":(a["use_ssl"]==1?"tls":"none");
     d["has_password"] = !a["secret_enc"].is_null();
     d["authorized"] = !a["oauth_enc"].is_null();
@@ -788,8 +790,26 @@ void setup(httplib::Server& svr) {
         std::string vf = jstr(b, "vfolder");
         bool explicit_ = !util::trim(vf).empty();
         vf = explicit_ ? store::norm_folder(vf) : "Import/" + (base.empty() ? std::string("file") : base);
-        int64_t jid = jobs::enqueue("import_path", {{"path", util::path_u8(p)}, {"vfolder", vf}, {"explicit_vfolder", explicit_},
-                                                     {"display", label + "/" + clean}});
+        json params={{"path",util::path_u8(p)},{"vfolder",vf},{"explicit_vfolder",explicit_},{"display",label+"/"+clean}};
+        db::Tx tx;
+        if (b.contains("gmail_account_id") && !b["gmail_account_id"].is_null()) {
+            auto aid=b.at("gmail_account_id").get<int64_t>();
+            auto account=db::row("SELECT username,host FROM accounts WHERE id=? AND provider='gmail'",aid);
+            if(account.is_null() || !b.value("takeout_complete",false)) throw HttpError(400,"Gmail / Takeout");
+            if(db::scalar("SELECT count(*) FROM jobs WHERE status IN ('queued','running','paused','pausing') AND "
+                "((type='imap_sync' AND json_extract(params,'$.account_id')=?) OR json_extract(params,'$.gmail_account_id')=?)",aid,aid))
+                throw HttpError(409,"Gmail: account busy");
+            params["gmail_account_id"]=aid;
+            params["gmail_identity"]=account;
+            auto since=jstr(b,"takeout_date");
+            if(!since.empty()){
+                int64_t t;
+                if(!util::parse_iso(since,t)||t<=0||t>util::now()) throw HttpError(400,"Takeout: invalid date");
+                params["takeout_start"]=t;
+            }
+        }
+        auto jid=jobs::enqueue("import_path",params);
+        tx.commit();
         send_json(res, {{"job_id", jid}});
     }));
 
@@ -831,6 +851,10 @@ void setup(httplib::Server& svr) {
         json b = body(req);
         int64_t id = id_param(req);
         auto v = acc_values(b);
+        db::Tx tx;
+        db::run("UPDATE accounts SET takeout_at=NULL,sync_cursor=NULL,last_sync_at=NULL WHERE id=? AND "
+                "(host<>? OR username<>? OR provider<>?)",id,v.host,util::trim(jstr(b,"username")),b.value("provider","generic"));
+        if(db::scalar("SELECT changes()"))db::run("DELETE FROM account_folders WHERE account_id=?",id);
         db::run("UPDATE accounts SET name=?, provider=?, host=?, port=?, use_ssl=?, tls_verify=?, username=?, auth_type=?, "
                 "folders_exclude=?, enabled=?,starttls=?,cert_path=?,sync_minutes=?,next_check=?,sync_range=?,auto_filters=?,retention_days=?,retention_scope=?,retention_mode=? WHERE id=?",
                 util::trim(jstr(b, "name")), b.value("provider", "generic"), v.host, v.port, v.security=="tls",
@@ -839,6 +863,7 @@ void setup(httplib::Server& svr) {
                 v.minutes>0 && b.value("enabled",true) && b.contains("auto_filters") && b["auto_filters"]==true,
                 b.value("retention_days",0), b.value("retention_scope","automatic"), b.value("retention_mode","trash"),id);
         if (!jstr(b, "password").empty()) db::run("UPDATE accounts SET secret_enc=? WHERE id=?", util::dpapi_protect(jstr(b, "password")), id);
+        tx.commit();
         send_json(res, {{"ok", true}});
     }));
     svr.Delete(R"(/api/accounts/(\d+))", wrap([](const httplib::Request& req, httplib::Response& res) {
@@ -862,6 +887,7 @@ void setup(httplib::Server& svr) {
             if (!util::parse_iso(v, t)) throw HttpError(400, "data non valida: " + v);
             params[k] = v;
         }
+        if (b.value("full",false))params["full"]=true;
         auto job=jobs::queue_sync(params,false);
         if (!job) throw HttpError(409,"sincronizzazione già in corso");
         send_json(res, {{"job_id", job}});

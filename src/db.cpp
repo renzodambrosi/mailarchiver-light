@@ -355,7 +355,7 @@ void init_schema() {
                               "sync_minutes INTEGER NOT NULL DEFAULT 0","sync_range TEXT NOT NULL DEFAULT 'last'",
                               "retention_mode TEXT NOT NULL DEFAULT 'trash'",
                               "retention_days INTEGER NOT NULL DEFAULT 0","retention_scope TEXT NOT NULL DEFAULT 'automatic'",
-                              "sync_cursor INTEGER","auto_filters INTEGER NOT NULL DEFAULT 0","next_check INTEGER NOT NULL DEFAULT 0"}) {
+                              "takeout_at INTEGER","sync_cursor INTEGER","auto_filters INTEGER NOT NULL DEFAULT 0","next_check INTEGER NOT NULL DEFAULT 0"}) {
         std::string definition(column);
         if (!scalar("SELECT count(*) FROM pragma_table_info('accounts') WHERE name=?",definition.substr(0,definition.find(' '))))
             exec("ALTER TABLE accounts ADD COLUMN "+definition);

@@ -39,6 +39,15 @@ The package stores `MailArchiver.ini`, `dati/`, `esportazioni/`, `importa/` and 
 
 To update, close the app and repeat the install command with the new file. Removing the package with `sudo apt remove mailarchiver-light` or `sudo dnf remove mailarchiver-light` preserves personal data.
 
+## Resume Gmail sync after Google Takeout
+
+1. Create a **Gmail** account. Leave scheduled sync off for the first import.
+2. Under **Import**, select the account in **Google Takeout** and confirm only if the export covers the entire mailbox. Put all volumes in one dedicated folder and import the folder in a single job. For partial exports, leave the account unlinked.
+3. If known, enter the export start time in the browser’s local time zone. Avoid using the download date. Otherwise the app uses the most recent Google delivery timestamp on messages with X-Gmail-Labels and goes back 48 hours. The sender’s Date header is ignored. The checkpoint stays unchanged if no usable date is available, no messages were imported or recognized as duplicates, or the importer reported errors.
+4. Check the job log. Use the suggested sync date or select **Since last sync** for scheduled checks. An extra hour is included for overlap. Explicit scheduled ranges take precedence.
+
+Linking applies to this import only. It cannot certify completeness or infer IMAP UIDs. Incremental sync can miss older gaps or backdated additions. Choose **All** to check the entire mailbox, especially before enabling remote cleanup.
+
 ## Download and update the portable version
 
 Choose a version in [dist](dist). Each directory includes SHA-256 checksums, RTF documentation, example settings and binaries for that version.

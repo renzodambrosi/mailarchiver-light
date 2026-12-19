@@ -61,6 +61,15 @@ La documentazione installata si trova in /usr/share/doc/mailarchiver-light/.
 Per aggiornare chiudi l’app e ripeti il comando di installazione con il nuovo file. La rimozione
 con `sudo apt remove mailarchiver-light` o `sudo dnf remove mailarchiver-light` lascia intatti i dati personali.
 
+## Riprendere la sincronizzazione Gmail dopo Google Takeout
+
+1. Crea l’account scegliendo **Gmail**. Per la prima importazione lascia disattivata la sincronizzazione automatica.
+2. In **Importa**, scegli l’account sotto **Google Takeout** e conferma solo se l’esportazione contiene tutta la posta di quell’account. Per più volumi metti tutti i file in una cartella dedicata e importa la cartella in una sola attività. Per esportazioni parziali lascia **Nessuna associazione**.
+3. Se conosci l’inizio dell’esportazione, indica quella data e ora nel fuso del browser. Evita la data del download. Altrimenti il programma stima il punto di ripresa dalla ricezione Google più recente nei messaggi con X-Gmail-Labels e torna indietro di 48 ore. Non usa la data dichiarata dal mittente. Senza una data attendibile, se non ci sono messaggi importati o riconosciuti come duplicati, oppure in caso di errori di importazione rilevati, il punto resta invariato.
+4. Al termine verifica il log dell’attività. Avvia la sincronizzazione con la data proposta oppure scegli **Dall’ultima sincronizzazione** per i controlli automatici. Si ricontrolla un’ora in più per sicurezza. Un intervallo automatico esplicito ha la precedenza.
+
+Il collegamento vale per questa importazione. Non dimostra la completezza dell’archivio e non assegna UID IMAP ipotetici. La verifica incrementale può saltare messaggi più vecchi mancanti o aggiunti in seguito con data arretrata. Scegli **Tutto** per ricontrollare l’intera casella, soprattutto prima di attivare la pulizia del server remoto.
+
 ## Scaricare e aggiornare la versione portatile
 
 Apri [dist](dist) e scegli la versione desiderata. Ogni cartella contiene le impronte SHA-256, il manuale RTF,

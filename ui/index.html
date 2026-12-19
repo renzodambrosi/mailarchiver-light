@@ -203,6 +203,14 @@
     (anche Google Takeout, con le etichette come cartelle), <b>.pst .ost</b> (richiedono readpst) e archivi <b>.zip .tar.gz .tgz</b>.</p>
   <p class="hint">Thunderbird: riconoscimento automatico mbox e Maildir. Importa la cartella dell’account per mantenere la gerarchia .sbd oppure scegli la singola casella o il suo indice .msf. Servono i messaggi locali. In Maildir vengono lette cur e new, esclusa tmp.</p>
   <p class="hint">Se ci sono email nuove e filtri con azioni attive, al termine vai in Attività e scegli Applica filtri oppure Concludi senza filtri. I duplicati sono esclusi.</p>
+  <div class="card" id="takeout">
+    <label>Google Takeout · associa a Gmail <select id="gmail-target"><option value="">Nessuna associazione</option></select></label>
+    <div id="gmail-options" hidden>
+      <label>Inizio esportazione Google (facoltativo) <input id="gmail-date" type="datetime-local"></label>
+      <p class="hint">Se hai più parti, importale insieme in una cartella. Senza data si usa la ricezione Google più recente meno 48 ore. I messaggi precedenti non saranno controllati nella sincronizzazione incrementale. Usa Tutto per verificarli.</p>
+      <label class="chk"><input type="checkbox" id="gmail-complete"> Confermo che il Takeout è completo e appartiene a questo account.</label>
+    </div>
+  </div>
   <div class="import-roots" id="import-roots"></div>
   <div id="browser" class="browser hidden">
     <div class="crumbs" id="crumbs"></div>

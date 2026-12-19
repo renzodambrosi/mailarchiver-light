@@ -33,6 +33,29 @@ struct Importer {
     std::chrono::steady_clock::time_point last_commit=std::chrono::steady_clock::now();
     int archive_depth=0;
     std::string tar_entry;
+    int64_t gmail_id=0,latest=0;
+    bool gmail_labels=false;
+
+    void inspect_takeout(const std::string& raw){
+        auto head=util::lower(raw.substr(0,65536));
+        auto end=head.find("\r\n\r\n");
+        if(end==std::string::npos)end=head.find("\n\n");
+        if(end!=std::string::npos)head.resize(end);
+        head="\n"+util::replace_all(head,"\r","");
+        if(head.find("\nx-gmail-labels:")==std::string::npos)return;
+        gmail_labels=true;
+        head=util::replace_all(util::replace_all(head,"\n "," "),"\n\t"," ");
+        for(auto& line:util::split(head,'\n')){
+            if(!util::istarts(line,"x-received: by ") &&
+               !(util::istarts(line,"received:") && line.find("by mx.google.com ")!=std::string::npos)) continue;
+            auto pos=line.rfind(';');
+            int64_t t;
+            if(pos!=std::string::npos && util::parse_rfc2822_date(line.substr(pos+1),t) && t<=util::now() && t>0){
+                latest=std::max(latest,t);
+                return;
+            }
+        }
+    }
 
     std::string summary() const {
         std::string counts = "nuove " + std::to_string(n_new) + ", già presenti " + std::to_string(n_dup) + ", errori " + std::to_string(n_err);
@@ -80,11 +103,13 @@ struct Importer {
                 bool seen = false, bool flagged = false) {
         if (ctx) ctx->check_cancel();
         if (raw.empty()) return;
+        if(gmail_id)inspect_takeout(raw);
         std::vector<store::Location> locs;
         for (auto& v : (keep_folder ? std::vector<std::string>{vfolder} : vfolders(raw, vfolder))) {
             store::Location l;
             l.vfolder = v;
             l.source_type = "file";
+            if(gmail_id){l.source_type="takeout";l.account_id=gmail_id;}
             l.source_path = source_path;
             locs.push_back(l);
         }
@@ -911,6 +936,7 @@ std::pair<json, std::string> run_import_job(jobs::Ctx& ctx) {
     }
     ctx.update(0, walk_size(path,&ctx), "avvio", true);
     Importer imp{&ctx, ctx.params.value("explicit_vfolder", false) ? vfolder : "Gmail"};
+    imp.gmail_id=ctx.params.value("gmail_account_id",int64_t(0));
     try {
         if (direct_bucket && single) maildir_message(imp,path,vfolder);
         else if (direct_bucket) read_bucket(imp,path,vfolder);
@@ -921,6 +947,17 @@ std::pair<json, std::string> run_import_job(jobs::Ctx& ctx) {
         throw;
     }
     ctx.update(ctx.total ? *ctx.total : 0, {}, {}, true);
+    if(imp.gmail_id){
+        int64_t start=ctx.params.value("takeout_start",int64_t(0));
+        if(!start && imp.gmail_labels && imp.latest>172800)start=imp.latest-172800;
+        if(start && !imp.n_err && !imp.missing_stores && imp.n_new+imp.n_dup>0){
+            auto identity=ctx.params.at("gmail_identity");
+            db::run("UPDATE accounts SET sync_cursor=?,takeout_at=? WHERE id=? AND provider='gmail' AND host=? AND username=?",
+                    start,start,imp.gmail_id,identity.at("host").get<std::string>(),identity.at("username").get<std::string>());
+            if(!db::scalar("SELECT changes()"))throw std::runtime_error("Gmail: account changed");
+            ctx.log("Takeout · Gmail → "+util::fmt_iso_utc(start));
+        }else ctx.log("Takeout: no checkpoint");
+    }
     return {{{"new", imp.n_new}, {"duplicates", imp.n_dup}, {"errors", imp.n_err}, {"missing_stores", imp.missing_stores}, {"skipped_deleted", imp.skipped_deleted}}, imp.summary()};
 }
 

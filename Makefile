@@ -48,7 +48,9 @@ $(B)/re2/%.o: $(TP)/re2/%.cc
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(B)/%.o: src/%.cpp VERSION $(wildcard src/*.h src/*.inc) $(B)/ui_data.h
+$(B)/web.o: $(B)/ui_data.h
+
+$(B)/%.o: src/%.cpp VERSION $(wildcard src/*.h src/*.inc)
 	@mkdir -p $(B)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 

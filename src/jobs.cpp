@@ -233,7 +233,7 @@ static void loop() {
 int64_t queue_sync(json params, bool automatic) {
     auto id=params.at("account_id").get<int64_t>();
     db::Tx tx;
-    auto row=db::row("SELECT name,sync_minutes,enabled,next_check,sync_range,auto_filters,retention_mode,retention_days,retention_scope,coalesce(sync_cursor,last_sync_at) AS cursor, "
+    auto row=db::row("SELECT name,takeout_at,sync_minutes,enabled,next_check,sync_range,auto_filters,retention_mode,retention_days,retention_scope,coalesce(sync_cursor,last_sync_at) AS cursor, "
         "CASE WHEN auth_type='oauth2_ms' THEN oauth_enc IS NOT NULL WHEN auth_type='external' THEN cert_path<>'' "
         "ELSE secret_enc IS NOT NULL END AS ready FROM accounts WHERE id=?",id);
     if (row.is_null()) throw std::runtime_error("account IMAP non valido");
@@ -242,6 +242,10 @@ int64_t queue_sync(json params, bool automatic) {
     if (automatic && (!interval || row["enabled"]==0 || row["ready"]==0 || row["next_check"].get<int64_t>()>now)) return 0;
     if (db::scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE type='imap_sync' AND status IN ('queued','running','pausing','paused','indexing') "
                    "AND json_extract(params,'$.account_id')=?)",id)) return 0;
+    if(db::scalar("SELECT count(*) FROM jobs WHERE type='import_path' AND status IN ('queued','running','pausing','paused') AND json_extract(params,'$.gmail_account_id')=?",id))return 0;
+    if(!automatic && !row["takeout_at"].is_null() && row["cursor"].is_number() &&
+       !params.value("full",false) && !params.contains("date_from") && !params.contains("date_to"))
+        params["date_from"]=util::fmt_iso_utc(row["cursor"].get<int64_t>()-3600);
     params["account_name"]=row["name"];
     params["automatic"]=automatic;
     if (row["retention_days"]>0 && (row["retention_scope"]=="all" || row["retention_scope"]==(automatic?"automatic":"manual")))
