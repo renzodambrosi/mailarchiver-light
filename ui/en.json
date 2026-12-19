@@ -1,4 +1,7 @@
 {
+  "Verifica integrità archivio": "Verify archive integrity",
+  "Password portabile facoltativa (minimo 12 caratteri, solo credenziali)": "Optional portable password (12 characters minimum, credentials only)",
+  "Sblocca credenziali importate": "Unlock imported credentials",
   "Archivio": "Archive",
   "Importa": "Import",
   "Se ci sono email nuove e filtri con azioni attive, al termine vai in Attività e scegli Applica filtri oppure Concludi senza filtri. I duplicati sono esclusi.": "If there are new messages and enabled filters with actions, open Jobs after the import and choose Apply filters or Finish without filters. Duplicates are excluded.",

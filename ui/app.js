@@ -1631,15 +1631,22 @@ function updateExportOptions() {
   $("#credentials-info").classList.toggle("hidden", !credentials);
 }
 $("#full-format").addEventListener("change", updateExportOptions);
+$("#verify-all").onclick=async()=>{
+  try {const r=await api("/api/integrity",{method:"POST"});toast("SHA-256 #"+r.job_id);refreshBadge()}catch(e){toast(e.message)}
+};
+$("#unlock-vault").onclick=async()=>{
+  try {await api("/api/vault/unlock",{method:"POST",body:{password:$("#portable").value}});toast("OK")}catch(e){toast(e.message)}
+  finally{$("#portable").value=""}
+};
 $("#include-credentials").addEventListener("change", updateExportOptions);
 updateExportOptions();
 $("#do-export").addEventListener("click", async () => {
   const format = $("#full-format").value;
   const include_credentials = format === "sqlite" && $("#include-credentials").checked;
   try {
-    const r = await api("/api/export", { method: "POST", body: {format, include_credentials} });
+    const r = await api("/api/export", { method: "POST", body: {format, include_credentials,password:include_credentials?$("#portable").value:""} });
     toast(`Esportazione avviata (#${r.job_id})`); refreshBadge();
-    $("#include-credentials").checked = false;
+    $("#portable").value=""; $("#include-credentials").checked = false;
     updateExportOptions();
   } catch (e) { toast(e.message,8000); }
 });

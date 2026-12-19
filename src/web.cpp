@@ -1118,7 +1118,7 @@ void setup(httplib::Server& svr) {
                                 "(SELECT id FROM jobs ORDER BY id DESC LIMIT ?) ORDER BY id DESC", limit);
         for (auto& row : rows) {
             if (jobs::stopping(row["id"].get<int64_t>())) row["cancel_requested"]=1;
-            row["pausable"]=(row["type"]=="imap_sync" || row["type"]=="import_path") &&
+            row["pausable"]=(row["type"]=="imap_sync" || row["type"]=="import_path" || row["type"]=="integrity") &&
                               !row["params"].contains("sync_filters");
             row["params"].erase("sync_filters");
             localize(req,row,"message");
@@ -1155,7 +1155,7 @@ void setup(httplib::Server& svr) {
         std::string sql=pause ?
             "UPDATE jobs SET status='pausing' WHERE status='running'" :
             "UPDATE jobs SET status='running' WHERE status IN ('paused','pausing')";
-        db::run(sql+" AND id=? AND cancel_requested=0 AND type IN ('import_path','imap_sync') "
+        db::run(sql+" AND id=? AND cancel_requested=0 AND type IN ('import_path','imap_sync','integrity') "
                     "AND json_type(params,'$.sync_filters') IS NULL",id_param(req));
         if (!db::changes()) throw HttpError(409,"Stato attività cambiato");
         send_json(res,{{"ok",true}});
@@ -1173,13 +1173,20 @@ void setup(httplib::Server& svr) {
     }));
 
     // esportazioni
+    svr.Post("/api/integrity",wrap([](const httplib::Request&,httplib::Response& res){
+        send_json(res,{{"job_id",jobs::enqueue("integrity",json::object())}});
+    }));
+    svr.Post("/api/vault/unlock",wrap([](const httplib::Request& req,httplib::Response& res){
+        archive::unlock(body(req).at("password").get<std::string>());
+        send_json(res,{{"ok",true}});
+    }));
     svr.Post("/api/export", wrap([](const httplib::Request& req, httplib::Response& res) {
         auto options = req.body.empty() ? json::object() : body(req);
         auto fmt = options.value("format", "sqlite");
         bool include = fmt=="sqlite" && options.contains("include_credentials") && options["include_credentials"]==true;
         if (fmt!="sqlite" && fmt!="eml-folders" && fmt!="mbox-folders" && fmt!="mbox" && fmt!="mbox.gz")
             throw HttpError(400, "formato non valido");
-        send_json(res, {{"job_id", jobs::enqueue("export", {{"format",fmt},{"include_credentials",include}})}});
+        send_json(res, {{"job_id", archive::backup_request(include,fmt,options.value("password",""))}});
     }));
     svr.Get("/api/exports", wrap([](const httplib::Request&, httplib::Response& res) {
         std::vector<json> out;

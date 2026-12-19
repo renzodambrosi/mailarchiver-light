@@ -356,7 +356,10 @@
   <p id="sqlite-info" class="hint">Crea una copia completa e coerente del database (<code>.sqlite</code>): email originali, cartelle, flag, filtri, account e testo
     già estratto/OCR. Si può fare mentre usi il programma. Il file va nella cartella <code>esportazioni</code>; per ripristinarlo
     chiudi il programma e mettilo al posto di <code>dati\archivio.sqlite</code> (vedi manuale).</p>
+  <p><button id="verify-all">Verifica integrità archivio</button></p>
   <div id="sqlite-options">
+    <label><span>Password portabile facoltativa (minimo 12 caratteri, solo credenziali)</span> <input type="password" id="portable" autocomplete="new-password"></label>
+    <button id="unlock-vault">Sblocca credenziali importate</button>
     <label class="chk"><input type="checkbox" autocomplete="off" id="include-credentials" aria-describedby="credentials-note"> Includi credenziali degli account</label>
     <div id="credentials-note" aria-live="polite">
       <p class="warn" id="credentials-warning">Attenzione! Le password e i token OAuth saranno esclusi. Dopo il ripristino dovrai reinserire le password degli account e autorizzare di nuovo gli account OAuth.</p>

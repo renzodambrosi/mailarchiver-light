@@ -124,6 +124,22 @@ struct Importer {
         return out.empty() ? std::vector<std::string>{vfolder} : out;
     }
 
+    int64_t consumed=0,skip=0,offset=0;
+    std::string chain,expected,stamp;
+    void restore(const fs::path& path) {
+        if(fs::is_regular_file(path))
+            stamp=std::to_string(fs::file_size(path))+":"+std::to_string(fs::last_write_time(path).time_since_epoch().count());
+        if(!ctx->params.contains("resume"))return;
+        auto r=ctx->params.at("resume");
+        if(stamp!=r.at("stamp"))throw std::runtime_error("Import source changed");
+        offset=r.at("offset"); skip=r.at("count"); expected=r.at("chain");
+        n_new=r.at("new"); n_dup=r.at("dup");
+        if(offset){
+            consumed=skip; skip=0; chain=expected;
+            latest=r.at("latest");gmail_labels=r.at("labels");skipped_deleted=r.at("deleted");
+        }
+    }
+
     void ingest(const std::string& raw, const std::string& vfolder, const std::string& source_path, bool keep_folder = false,
                 bool seen = false, bool flagged = false) {
         if (ctx) ctx->check_cancel();
@@ -131,6 +147,12 @@ struct Importer {
         if(gmail_id){
             if(raw.find("\n\n")==raw.npos && raw.find("\r\n\r\n")==raw.npos)unknown(source_path);
             inspect_takeout(raw);
+        }
+        chain=util::sha256_hex(chain+util::sha256_hex(raw));
+        ++consumed;
+        if(skip){
+            if(!--skip && chain!=expected)throw std::runtime_error("Import prefix changed");
+            return;
         }
         std::vector<store::Location> locs;
         for (auto& v : (keep_folder ? std::vector<std::string>{vfolder} : vfolders(raw, vfolder))) {
@@ -159,7 +181,13 @@ struct Importer {
     }
 
     void commit() {
-        if (tx) { tx->commit(); tx.reset(); }
+        if (tx) {
+            if(ctx && !n_err && !missing_stores && !skip){
+                nlohmann::json point={{"stamp",stamp},{"count",consumed},{"chain",chain},{"offset",offset},
+                    {"new",n_new},{"dup",n_dup},{"latest",latest},{"labels",gmail_labels},{"deleted",skipped_deleted}};
+                db::run("UPDATE jobs SET params=json_set(params,'$.resume',json(?)) WHERE id=?",point.dump(),ctx->id);
+            }
+            tx->commit(); tx.reset(); }
         pending = 0;
         last_commit=std::chrono::steady_clock::now();
         if (ctx) ctx->checkpoint();
@@ -350,7 +378,7 @@ bool next_is_header(std::istream& in) {
 
 // mbox (mboxrd): i messaggi iniziano con "From " dopo una riga vuota
 template <class Emit>
-void iter_mbox(std::istream& in, Emit&& emit, const std::function<void(int64_t)>& progress, bool thunderbird = false) {
+void iter_mbox(std::istream& in, Emit&& emit, const std::function<void(int64_t)>& progress, bool thunderbird = false, int64_t* next=nullptr) {
     std::string buf, line;
     bool started = false, prev_blank = true;
     auto finish = [&] {
@@ -365,7 +393,7 @@ void iter_mbox(std::istream& in, Emit&& emit, const std::function<void(int64_t)>
         if (line.rfind("From ", 0) == 0 &&
             (!started || (thunderbird ? ((prev_blank || line.rfind("From - ",0)==0 ||
                 line.find(':')!=std::string::npos) && next_is_header(in)) : prev_blank))) {
-            if (started) { finish(); progress((int64_t)in.tellg()); }
+            if (started) { if(next)*next=int64_t(in.tellg())-int64_t(line.size()); finish(); progress((int64_t)in.tellg()); }
             started = true;
             prev_blank = false;
             continue;
@@ -379,7 +407,7 @@ void iter_mbox(std::istream& in, Emit&& emit, const std::function<void(int64_t)>
         }
         prev_blank = line == "\n" || line == "\r\n";
     }
-    if (started && !buf.empty()) finish();
+    if (started && !buf.empty()) { if(next)*next=0; finish(); }
 }
 
 std::string emlx_body(const std::string& data) {
@@ -819,11 +847,13 @@ void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) 
             if (!in) throw std::runtime_error("impossibile aprire " + src);
             if (tb && size && head_of(fp,5) != "From ")
                 throw std::runtime_error("Casella Thunderbird non in formato mbox");
+            bool direct=imp.ctx && src==imp.ctx->params.value("path","");
+            if(direct && imp.offset && !in.seekg(imp.offset))throw std::runtime_error("Invalid mbox offset");
             iter_mbox(in,[&](const std::string& raw) {
                 if (imp.ctx) imp.ctx->check_cancel();
                 if (tb && expunged(raw)) { ++imp.skipped_deleted; return; }
                 imp.ingest(raw,vf,src,tb);
-            },[&](int64_t pos) { if (pos>0) imp.bytes_done = base+pos; },tb);
+            },[&](int64_t pos) { if (pos>0) imp.bytes_done = base+pos; },tb,direct?&imp.offset:nullptr);
             if (in.bad()) throw std::runtime_error("Errore di lettura mbox");
             imp.bytes_done = base;
         } else if (util::iends(low,".tgz") || util::iends(low,".tar.gz") || util::iends(low,".tar")) {
@@ -966,12 +996,14 @@ std::pair<json, std::string> run_import_job(jobs::Ctx& ctx) {
     }
     ctx.update(0, walk_size(path,&ctx), "avvio", true);
     Importer imp{&ctx, ctx.params.value("explicit_vfolder", false) ? vfolder : "Gmail"};
+    imp.restore(path);
     imp.gmail_id=ctx.params.value("gmail_account_id",int64_t(0));
     if(imp.gmail_id)imp.volumes(path);
     try {
         if (direct_bucket && single) maildir_message(imp,path,vfolder);
         else if (direct_bucket) read_bucket(imp,path,vfolder);
         else import_path(imp, path, vfolder);
+        if(imp.skip)throw std::runtime_error("Incomplete import prefix");
         imp.commit();
     } catch (...) {
         try { imp.commit(); } catch (...) {}

@@ -2,6 +2,9 @@
 #include "archive.h"
 
 #include <cstdio>
+#include <sodium.h>
+#include <mutex>
+#include <fstream>
 #include <set>
 
 #include "config.h"
@@ -427,16 +430,141 @@ std::pair<json,std::string> export_selection_job(jobs::Ctx& ctx) {
 
 // Open only the private snapshot. Never clear secrets on the live connection.
 // Secure deletion also clears the original cells and overflow pages of long tokens.
-static void strip_credentials(const fs::path& file) {
+static std::mutex vault_mutex;
+static std::map<int64_t,std::string> tickets;
+
+int64_t backup_request(bool include,const std::string& fmt,const std::string& password){
+    bool portable=include && !password.empty();
+    if(portable && password.size()<12)throw std::runtime_error("Password too short");
+    std::lock_guard<std::mutex> lock(vault_mutex);
+    auto id=jobs::enqueue("export",{{"format",fmt},{"include_credentials",include},{"portable",portable}});
+    if(portable)tickets[id]=password;
+    return id;
+}
+
+static std::string vault_cipher(std::string data,const std::string& password,bool open){
+    if(sodium_init()<0)throw std::runtime_error("libsodium");
+    constexpr size_t header=40, overhead=56;
+    std::string wire=open?util::b64_decode(data):std::string(data.size()+overhead,0);
+    if(wire.size()<overhead)throw std::runtime_error("Invalid vault");
+    auto p=reinterpret_cast<unsigned char*>(wire.data());
+    if(!open)randombytes_buf(p,header);
+    unsigned char key[32];
+    if(crypto_pwhash(key,sizeof key,password.data(),password.size(),p,3,67108864,crypto_pwhash_ALG_ARGON2ID13))
+        throw std::runtime_error("Argon2id");
+    if(open)data.resize(wire.size()-overhead);
+    auto plain=reinterpret_cast<unsigned char*>(data.data());
+    int rc=open?crypto_secretbox_open_easy(plain,p+header,wire.size()-header,p+16,key):
+                crypto_secretbox_easy(p+header,plain,data.size(),p+16,key);
+    sodium_memzero(key,sizeof key);
+    if(rc)throw std::runtime_error("Invalid password or damaged credentials");
+    return open?data:util::b64_encode(wire);
+}
+
+static json snapshot_accounts(sqlite3* handle,bool secrets){
+    db::Stmt q(handle,"SELECT id,username,host,port,auth_type,use_ssl,starttls,tls_verify,secret_enc,oauth_enc,cert_path FROM accounts ORDER BY id");
+    auto list=json::array();
+    while(q.step()){
+        json a={{"id",q.i64(0)},{"username",q.str(1)},{"host",q.str(2)},{"port",q.i64(3)},{"auth_type",q.str(4)},
+                {"use_ssl",bool(q.i64(5))},{"starttls",bool(q.i64(6))},{"tls_verify",bool(q.i64(7))}};
+        if(secrets){
+            a["password"]=q.str(8).empty()?"":util::dpapi_unprotect(q.str(8));
+            a["oauth"]=q.str(9).empty()?"":util::dpapi_unprotect(q.str(9));
+            std::string cert;
+            if(a["auth_type"]=="external" && (!util::read_file(util::u8path(q.str(10)),cert) || cert.empty()))
+                throw std::runtime_error("Cannot read P12");
+            a["p12"]=util::b64_encode(cert);
+        }
+        list.push_back(a);
+    }
+    return list;
+}
+
+void unlock(const std::string& password){
+    db::Tx tx;
+    auto list=json::parse(vault_cipher(db::meta_get("ma_vault_v1"),password,true));
+    auto accounts=snapshot_accounts(db::conn(),false);
+    if(accounts.size()!=list.size())throw std::runtime_error("Accounts changed");
+    for(auto& a:list){
+        auto id=a.at("id").get<int64_t>();
+        auto clean=a;
+        for(auto k:{"password","oauth","p12"})clean.erase(k);
+        if(std::find(accounts.begin(),accounts.end(),clean)==accounts.end())throw std::runtime_error("Account changed");
+        std::string path;
+        if(!a.at("p12").empty()){
+            auto file=settings.data_dir/("cert-"+std::to_string(id)+"-"+std::to_string(randombytes_random())+".p12");
+            if(fs::exists(file)||!util::write_file(file,util::b64_decode(a.at("p12").get<std::string>())))throw std::runtime_error("P12");
+#ifndef _WIN32
+            fs::permissions(file,fs::perms::owner_read|fs::perms::owner_write);
+#endif
+            path=util::path_u8(file);
+        }
+        auto protect=[&](const char* k)->std::optional<std::string>{
+            auto s=a.at(k).get<std::string>(); if(s.empty())return {};
+            return util::dpapi_protect(s);
+        };
+        db::run("UPDATE accounts SET enabled=0,secret_enc=?,oauth_enc=?,cert_path=? WHERE id=?",protect("password"),protect("oauth"),path,id);
+    }
+    db::run("DELETE FROM meta WHERE key='ma_vault_v1'");
+    tx.commit();
+}
+
+std::pair<json,std::string> integrity_job(jobs::Ctx& ctx){
+    fs::create_directories(settings.export_dir);
+    auto name="mailarchive-integrity-"+std::to_string(ctx.id)+".csv";
+    auto file=settings.export_dir/name;
+    auto tmp=file;tmp+=".part";
+    std::ofstream out(tmp,std::ios::binary);
+    out.exceptions(std::ios::badbit|std::ios::failbit);
+    out<<"kind,id\r\n";
+    int64_t total=db::scalar("SELECT (SELECT count(*) FROM emails WHERE purged_at IS NULL)+(SELECT count(*) FROM blobs)");
+    int64_t done=0,bad=0,id=0;
+    std::string hash;
+    for(;;){
+        ctx.checkpoint();
+        auto next=db::scalar("SELECT coalesce(min(id),0) FROM emails WHERE purged_at IS NULL AND id>?",id);
+        if(!next)break;
+        id=next;
+        if(!store::verify_email(id)){++bad;out<<"email,"<<id<<"\r\n";}
+        ctx.update(++done,total,"SHA-256");
+    }
+    for(;;){
+        ctx.checkpoint();
+        auto q=db::q("SELECT sha256,size,data FROM blobs WHERE sha256>? ORDER BY sha256 LIMIT 1",hash);
+        if(!q.step())break;
+        hash=q.str(0);auto data=q.blob(2);
+        if(int64_t(data.size())!=q.i64(1)||util::sha256_hex(data)!=hash){
+            ++bad;out<<"blob,"<<(hash.size()==64 && hash.find_first_not_of("0123456789abcdef")==hash.npos?hash:"invalid")<<"\r\n";
+        }
+        ctx.update(++done,total,"SHA-256");
+    }
+    out.close();fs::rename(tmp,file);
+    return {{{"errors",bad},{"checked",done},{"file",name}},"SHA-256: "+std::to_string(done)+" / ! "+std::to_string(bad)};
+}
+
+static void strip_credentials(const fs::path& file,const std::string& password) {
     sqlite3* handle=nullptr;
     int rc=sqlite3_open_v2(util::path_u8(file).c_str(), &handle, SQLITE_OPEN_READWRITE, nullptr);
     std::unique_ptr<sqlite3,decltype(&sqlite3_close)> copy(handle,sqlite3_close);
     if (rc!=SQLITE_OK) throw std::runtime_error("impossibile aprire la copia SQLite");
+    std::string encrypted;
+    if(!password.empty()){
+        db::Stmt locked(handle,"SELECT 1 FROM meta WHERE key='ma_vault_v1'");
+        if(locked.step())throw std::runtime_error("Unlock credentials first");
+        encrypted=vault_cipher(snapshot_accounts(handle,true).dump(),password,false);
+    }
     if (sqlite3_exec(handle,"PRAGMA journal_mode=MEMORY; PRAGMA secure_delete=ON; "
-                     "UPDATE accounts SET secret_enc=NULL,oauth_enc=NULL "
-                     "WHERE secret_enc IS NOT NULL OR oauth_enc IS NOT NULL;",
+                     "DELETE FROM meta WHERE key='ma_vault_v1';"
+                     "UPDATE accounts SET secret_enc=NULL,oauth_enc=NULL,cert_path='',enabled=0;"
+                     "DELETE FROM jobs WHERE status NOT IN ('done','cancelled','error');",
                      nullptr,nullptr,nullptr)!=SQLITE_OK)
         throw std::runtime_error(sqlite3_errmsg(handle));
+    if(sqlite3_table_column_metadata(handle,nullptr,"accounts","certificate_enc",nullptr,nullptr,nullptr,nullptr,nullptr)==SQLITE_OK)
+        db::Stmt(handle,"UPDATE accounts SET certificate_enc=NULL").exec();
+    if(!encrypted.empty()){
+        db::Stmt(handle,"UPDATE filters SET enabled=0").exec();
+        db::Stmt(handle,"INSERT INTO meta(key,value) VALUES('ma_vault_v1',?)").bind(encrypted).exec();
+    }
     db::Stmt check(handle,"SELECT count(*) FROM accounts WHERE secret_enc IS NOT NULL OR oauth_enc IS NOT NULL");
     if (!check.step() || check.i64(0)!=0) throw std::runtime_error("verifica credenziali fallita");
 }
@@ -459,7 +587,13 @@ std::pair<json, std::string> backup_job(jobs::Ctx& ctx) {
     auto snapshot=tmp.path/"snapshot";
     ctx.update(0, 1, "copia del database in corso…", true);
     db::run("VACUUM INTO ?", util::path_u8(snapshot));
-    if (!include) strip_credentials(snapshot);
+    std::string password;
+    if(ctx.params.value("portable",false)){
+        std::lock_guard<std::mutex> lock(vault_mutex);
+        password=std::move(tickets.at(ctx.id));
+        tickets.erase(ctx.id);
+    }
+    if (!include || !password.empty())strip_credentials(snapshot,password);
     ctx.check_cancel();
     int64_t size=int64_t(fs::file_size(snapshot));
     std::error_code ec;

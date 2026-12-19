@@ -123,6 +123,7 @@ int main(int argc,char** argv){
     jobs::register_handler("assign_folder", archive::assign_folder_job);
     jobs::register_handler("move_folder", archive::move_folder_job);
     jobs::register_handler("export_selection", archive::export_selection_job);
+    jobs::register_handler("integrity",archive::integrity_job);
     jobs::register_handler("export", archive::backup_job);
     jobs::register_handler("vacuum", archive::vacuum_job);
     jobs::register_handler("reindex", archive::reindex_job);

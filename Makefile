@@ -13,9 +13,9 @@ CURL = $(TP)/curl-win
 
 DEFS = -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DCURL_STATICLIB
 LDFLAGS = -municode -static -static-libgcc -static-libstdc++ -s
-LIBS = $(CURL)/lib/libcurl.a -lws2_32 -lcrypt32 -lbcrypt -lsecur32 -liphlpapi -lnormaliz -lshell32 -lole32 -luser32 -ladvapi32 -lshlwapi -ldnsapi
+LIBS = $(CURL)/lib/libcurl.a third_party/sodium-win/lib/libsodium.a -lws2_32 -lcrypt32 -lbcrypt -lsecur32 -liphlpapi -lnormaliz -lshell32 -lole32 -luser32 -ladvapi32 -lshlwapi -ldnsapi
 
-EXTRA_INC = -I$(CURL)/include
+EXTRA_INC = -I$(CURL)/include -Ithird_party/sodium-win/include -DSODIUM_STATIC
 RES = $(B)/res.o
 EXT = .exe
 else

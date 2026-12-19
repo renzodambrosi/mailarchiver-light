@@ -149,6 +149,9 @@ int64_t enqueue(const std::string& type, const json& params) {
 void register_handler(const std::string& type, Handler h) { g_handlers[type] = std::move(h); }
 
 void recover_after_restart() {
+    db::run("UPDATE jobs SET status='queued',params=json_remove(params,'$.retention_days','$.auto_filters') "
+            "WHERE status IN ('running','paused','pausing') AND type IN ('imap_sync','import_path','integrity') "
+            "AND cancel_requested=0 AND json_type(params,'$.sync_filters') IS NULL");
     db::run("UPDATE jobs SET status='error', message='interrotto dalla chiusura del programma', finished_at=? WHERE status IN ('running','paused','pausing')",
             util::now());
 }
@@ -187,10 +190,10 @@ static void loop() {
             if (it == g_handlers.end()) throw std::runtime_error("tipo di lavoro sconosciuto: " + type);
             LOG("avvio lavoro " << id << " " << type);
             Ctx ctx(id, params.is_discarded() ? json::object() : params);
-            active.emplace((type=="import_path" || type=="imap_sync") && !params.contains("sync_filters") ? id : 0);
+            active.emplace((type=="import_path" || type=="imap_sync" || type=="integrity") && !params.contains("sync_filters") ? id : 0);
             auto [result, msg] = it->second(ctx);
             ctx.flush(true);
-            if (type=="imap_sync" || type=="import_path") ctx.checkpoint();
+            if (type=="imap_sync" || type=="import_path" || type=="integrity") ctx.checkpoint();
             if (active->close()) throw Cancelled();
             if (type=="imap_sync" || type=="import_path") {
                 db::Tx tx;
