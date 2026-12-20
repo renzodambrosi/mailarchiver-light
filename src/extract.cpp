@@ -129,7 +129,13 @@ std::string tesseract(const fs::path& img, const std::vector<std::string>& langs
 
 // OCR di più immagini con scelta della lingua sul primo campione utile
 std::pair<std::string, std::string> ocr_images(const std::vector<fs::path>& imgs, int seconds=0) {
-    const auto deadline=seconds?Clock::now()+std::chrono::seconds(seconds):Clock::time_point::max();
+    std::vector<std::chrono::steady_clock::duration> budget(imgs.size(),std::chrono::seconds(seconds ? seconds : settings.ocr_image_timeout));
+    auto recognize=[&](size_t i,const std::vector<std::string>& languages){
+        auto start=Clock::now();
+        auto result=tesseract(imgs[i],languages,start+budget[i]);
+        budget[i]-=Clock::now()-start;
+        return result;
+    };
     if (imgs.empty() || settings.tesseract.empty()) return {"", ""};
     auto prio = priority_langs();
     if (prio.empty()) throw std::runtime_error("Tesseract senza lingue (file .traineddata mancanti)");
@@ -138,7 +144,7 @@ std::pair<std::string, std::string> ocr_images(const std::vector<fs::path>& imgs
     std::string iso_found;
     for (size_t i = 0; i < imgs.size(); i++) {
         if (chosen.empty()) {
-            std::string first = tesseract(imgs[i], prio, deadline);
+            std::string first = recognize(i, prio);
             std::string sample = util::join(texts, "\n") + "\n" + first;
             if (util::trim(sample).size() < 40 && i + 1 < imgs.size()) { texts.push_back(first); continue; }
             std::string iso = lang::detect(sample, settings.lang_priority);
@@ -148,7 +154,7 @@ std::pair<std::string, std::string> ocr_images(const std::vector<fs::path>& imgs
                 iso_found = iso;
                 if (prio != chosen) {
                     texts.clear();
-                    for (size_t k = 0; k <= i; k++) texts.push_back(tesseract(imgs[k], chosen, deadline));
+                    for (size_t k = 0; k <= i; k++) texts.push_back(recognize(k, chosen));
                 } else texts.push_back(first);
             } else {
                 chosen = prio;
@@ -156,7 +162,7 @@ std::pair<std::string, std::string> ocr_images(const std::vector<fs::path>& imgs
                 texts.push_back(first);
             }
         } else {
-            texts.push_back(tesseract(imgs[i], chosen, deadline));
+            texts.push_back(recognize(i, chosen));
         }
     }
     for (auto& t : texts) t = util::trim(t);

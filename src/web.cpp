@@ -1221,7 +1221,7 @@ void setup(httplib::Server& svr) {
         bool include = fmt=="sqlite" && options.contains("include_credentials") && options["include_credentials"]==true;
         if (fmt!="sqlite" && fmt!="eml-folders" && fmt!="mbox-folders" && fmt!="mbox" && fmt!="mbox.gz")
             throw HttpError(400, "formato non valido");
-        send_json(res, {{"job_id", archive::backup_request(include,fmt,options.value("password",""))}});
+        send_json(res, {{"job_id", archive::backup_request(include,fmt,options.value("password",""),options.value("pending",false),options.value("keep_filters",false))}});
     }));
     svr.Get("/api/exports", wrap([](const httplib::Request&, httplib::Response& res) {
         std::vector<json> out;

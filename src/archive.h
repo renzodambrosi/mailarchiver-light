@@ -7,7 +7,7 @@
 namespace archive {
 
 void init_empty_index();
-int64_t backup_request(bool,const std::string&,const std::string&);
+int64_t backup_request(bool,const std::string&,const std::string&,bool,bool);
 void unlock(const std::string&);
 std::pair<json,std::string> integrity_job(jobs::Ctx&);
 int64_t empty_count();

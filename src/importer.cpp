@@ -600,9 +600,23 @@ private:
             }
             if (r != MZ_OK && r != MZ_BUF_ERROR) throw std::runtime_error("archivio gzip danneggiato");
             if (produced) return produced;
-            if (r == MZ_BUF_ERROR && zs_.avail_in == 0 && feof(f_)) { eof_ = true; break; }
+            if (r == MZ_BUF_ERROR && zs_.avail_in == 0 && feof(f_)) throw std::runtime_error("Truncated gzip");
         }
         return 0;
+    }
+};
+
+class GzipMailbox final : public std::streambuf {
+    Reader reader;
+    char data[65536];
+public:
+    explicit GzipMailbox(const fs::path& file) : reader(file) {}
+    int64_t position() const { return reader.position(); }
+    int_type underflow() override {
+        auto n=reader.read(data,sizeof data);
+        if (!n) return traits_type::eof();
+        setg(data,data,data+n);
+        return traits_type::to_int_type(*data);
     }
 };
 
@@ -892,6 +906,17 @@ void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) 
                 ++imp.missing_stores;
                 if (imp.ctx) imp.ctx->log("Indice Thunderbird senza posta locale: " + src);
             }
+        } else if (util::iends(low,".mbox.gz") || util::iends(low,".mbx.gz")) {
+            GzipMailbox buffer(fp);
+            std::istream input(&buffer);
+            input.exceptions(std::ios::badbit);
+            auto folder=vfolder+"/"+name.substr(0,name.size()-(util::iends(low,".mbx.gz")?7:8));
+            auto base=imp.bytes_done;
+            iter_mbox(input,[&](const std::string& raw){
+                if(imp.ctx)imp.ctx->check_cancel();
+                imp.ingest(raw,folder,src);
+            },[&](int64_t){imp.bytes_done=base+buffer.position();});
+            imp.bytes_done=base;
         } else if (tb || has_ext(low,MBOX_EXT) || head_of(fp,5) == "From ") {
             std::string base_name = name;
             if (!tb) for (auto& e : MBOX_EXT) if (util::iends(base_name,e)) base_name.resize(base_name.size()-e.size());

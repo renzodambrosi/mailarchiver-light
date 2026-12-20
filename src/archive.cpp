@@ -433,11 +433,11 @@ std::pair<json,std::string> export_selection_job(jobs::Ctx& ctx) {
 static std::mutex vault_mutex;
 static std::map<int64_t,std::string> tickets;
 
-int64_t backup_request(bool include,const std::string& fmt,const std::string& password){
+int64_t backup_request(bool include,const std::string& fmt,const std::string& password,bool pending,bool filters){
     bool portable=include && !password.empty();
     if(portable && password.size()<12)throw std::runtime_error("Password too short");
     std::lock_guard<std::mutex> lock(vault_mutex);
-    auto id=jobs::enqueue("export",{{"format",fmt},{"include_credentials",include},{"portable",portable}});
+    auto id=jobs::enqueue("export",{{"format",fmt},{"include_credentials",include},{"portable",portable},{"pending",pending},{"keep_filters",filters}});
     if(portable)tickets[id]=password;
     return id;
 }
@@ -542,7 +542,7 @@ std::pair<json,std::string> integrity_job(jobs::Ctx& ctx){
     return {{{"errors",bad},{"checked",done},{"file",name}},"SHA-256: "+std::to_string(done)+" / ! "+std::to_string(bad)};
 }
 
-static void strip_credentials(const fs::path& file,const std::string& password) {
+static void prepare_snapshot(const fs::path& file,const std::string& password,bool strip,bool pending,bool filters,int64_t current) {
     sqlite3* handle=nullptr;
     int rc=sqlite3_open_v2(util::path_u8(file).c_str(), &handle, SQLITE_OPEN_READWRITE, nullptr);
     std::unique_ptr<sqlite3,decltype(&sqlite3_close)> copy(handle,sqlite3_close);
@@ -553,16 +553,26 @@ static void strip_credentials(const fs::path& file,const std::string& password) 
         if(locked.step())throw std::runtime_error("Unlock credentials first");
         encrypted=vault_cipher(snapshot_accounts(handle,true).dump(),password,false);
     }
+    db::Stmt(handle,"PRAGMA secure_delete=ON").step();
+    db::Stmt(handle,"DELETE FROM jobs WHERE id=?").bind(current).exec();
+    if(pending){
+        db::Stmt(handle,R"(UPDATE jobs SET status='held',result=NULL,cancel_requested=0,
+            params=json_object('account_id',json_extract(params,'$.account_id'),'original_status',status)
+            WHERE status NOT IN ('done','cancelled','error'))").exec();
+    }else db::Stmt(handle,"DELETE FROM jobs WHERE status NOT IN ('done','cancelled','error')").exec();
+    db::Stmt(handle,"DELETE FROM sync_members WHERE job_id NOT IN (SELECT id FROM jobs)").exec();
+    if(!filters)db::Stmt(handle,"UPDATE filters SET enabled=0").exec();
+    if(!strip)return;
     if (sqlite3_exec(handle,"PRAGMA journal_mode=MEMORY; PRAGMA secure_delete=ON; "
                      "DELETE FROM meta WHERE key='ma_vault_v1';"
                      "UPDATE accounts SET secret_enc=NULL,oauth_enc=NULL,cert_path='',enabled=0;"
-                     "DELETE FROM jobs WHERE status NOT IN ('done','cancelled','error');",
+                     "",
                      nullptr,nullptr,nullptr)!=SQLITE_OK)
         throw std::runtime_error(sqlite3_errmsg(handle));
     if(sqlite3_table_column_metadata(handle,nullptr,"accounts","certificate_enc",nullptr,nullptr,nullptr,nullptr,nullptr)==SQLITE_OK)
         db::Stmt(handle,"UPDATE accounts SET certificate_enc=NULL").exec();
     if(!encrypted.empty()){
-        db::Stmt(handle,"UPDATE filters SET enabled=0").exec();
+
         db::Stmt(handle,"INSERT INTO meta(key,value) VALUES('ma_vault_v1',?)").bind(encrypted).exec();
     }
     db::Stmt check(handle,"SELECT count(*) FROM accounts WHERE secret_enc IS NOT NULL OR oauth_enc IS NOT NULL");
@@ -593,7 +603,7 @@ std::pair<json, std::string> backup_job(jobs::Ctx& ctx) {
         password=std::move(tickets.at(ctx.id));
         tickets.erase(ctx.id);
     }
-    if (!include || !password.empty())strip_credentials(snapshot,password);
+    prepare_snapshot(snapshot,password,!include || !password.empty(),ctx.params.value("pending",false),ctx.params.value("keep_filters",false),ctx.id);
     ctx.check_cancel();
     int64_t size=int64_t(fs::file_size(snapshot));
     std::error_code ec;

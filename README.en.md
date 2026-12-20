@@ -501,3 +501,7 @@ python3 tools/publish.py
 python3 tools/publish.py --publish ../notes.md
 python3 tools/publish.py --verify
 ```
+
+## 1.5.1
+
+Import mbox.gz and mbx.gz directly. PDF and EPS OCR now uses a per-page time budget. SQLite backups optionally preserve suspended jobs and filter state, including password-protected backups. Jobs are held without replaying destructive operations.

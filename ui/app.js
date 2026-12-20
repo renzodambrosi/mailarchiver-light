@@ -1778,6 +1778,10 @@ $("#full-format").addEventListener("change", updateExportOptions);
 $("#verify-all").onclick=async()=>{
   try {const r=await api("/api/integrity",{method:"POST"});toast("SHA-256 #"+r.job_id);refreshBadge()}catch(e){toast(e.message)}
 };
+$("#sqlite-options").insertAdjacentHTML("afterbegin",[
+ ["backup-pending",bilingual("Includi le attività in sospeso senza riavviarle","Include pending jobs without restarting them")],
+ ["backup-active",bilingual("Conserva lo stato dei filtri (anche cancellazioni automatiche)","Preserve filter state (including automatic deletions)")]
+].map(([id,t])=>'<label class="chk"><input type="checkbox" id="'+id+'">'+t+'</label>').join(""));
 $("#unlock-vault").onclick=async()=>{
   try {await api("/api/vault/unlock",{method:"POST",body:{password:$("#portable").value}});toast("OK")}catch(e){toast(e.message)}
   finally{$("#portable").value=""}
@@ -1788,7 +1792,7 @@ $("#do-export").addEventListener("click", async () => {
   const format = $("#full-format").value;
   const include_credentials = format === "sqlite" && $("#include-credentials").checked;
   try {
-    const r = await api("/api/export", { method: "POST", body: {format, include_credentials,password:include_credentials?$("#portable").value:""} });
+    const r = await api("/api/export", { method: "POST", body: {format, include_credentials,pending:$("#backup-pending").checked,keep_filters:$("#backup-active").checked,password:include_credentials?$("#portable").value:""} });
     toast(`Esportazione avviata (#${r.job_id})`); refreshBadge();
     $("#portable").value=""; $("#include-credentials").checked = false;
     updateExportOptions();

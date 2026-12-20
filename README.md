@@ -588,3 +588,7 @@ python3 tools/publish.py
 python3 tools/publish.py --publish ../notes.md
 python3 tools/publish.py --verify
 ```
+
+## 1.5.1
+
+Importa direttamente mbox.gz e mbx.gz. Il limite OCR vale per ogni pagina PDF ed EPS. Nel backup SQLite puoi includere attività sospese e conservare lo stato dei filtri anche con password portabile. Le attività vengono congelate senza riavviare azioni distruttive.
