@@ -462,3 +462,15 @@ In IMAP accounts enable automatic sync and select Automatically apply filters in
 ### Exchange calendars
 
 As of 1.2.26, sync and IMAP deletion searches skip recognized Microsoft 365 calendar roots and their descendants before opening them. Inbox invitations remain regular messages. Add a custom root such as `Company calendar/*` to **Excluded folders**. If the name matches a real mail folder, add `+Calendar` there to turn off calendar detection for this account.
+
+## Publishing to Gitea and GitHub
+
+For maintainers, the `origin` remote points to Gitea over HTTPS and `github` points to the public GitHub repository. Use Python 3.10+, `requests` and an authenticated GitHub CLI. Provide the Gitea token at the prompt or via `GITEA_TOKEN`. Keep credentials out of URLs.
+
+After building packages and tagging the current commit on `main`, check the files and publish with release notes stored outside the repository. The first command only checks local files. If an upload stops, repeat the second command with the same files and notes. The two hosts are updated separately.
+
+```sh
+python3 tools/publish.py
+python3 tools/publish.py --publish ../notes.md
+python3 tools/publish.py --verify
+```

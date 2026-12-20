@@ -549,3 +549,15 @@ In Account IMAP abilita la sincronizzazione automatica e seleziona Applica autom
 ### Calendari Exchange
 
 Dalla 1.2.26 la sincronizzazione e la ricerca per la cancellazione IMAP saltano le radici calendario Microsoft 365 conosciute e i relativi rami, prima di aprirli. Gli inviti in Posta in arrivo restano email. Per una radice personalizzata aggiungi ad esempio `Agenda aziendale/*` a **Cartelle escluse**. Se una cartella di posta omonima viene ignorata, inserisci `+Calendar` nello stesso campo per disattivare il riconoscimento su quell'account.
+
+## Pubblicazione su Gitea e GitHub
+
+Per i manutentori, il remote `origin` punta a Gitea via HTTPS e `github` al repository pubblico su GitHub. Servono Python 3.10+, `requests` e GitHub CLI autenticato. Per Gitea usa il prompt o la variabile d’ambiente `GITEA_TOKEN`. Non inserire credenziali negli URL.
+
+Dopo aver creato i pacchetti e il tag sul commit corrente di `main`, controlla i file e pubblica con le note salvate fuori dal repository. Il primo comando verifica solo i file locali. Se un invio si interrompe, ripeti il secondo comando mantenendo gli stessi file e le stesse note. Le due piattaforme vengono aggiornate separatamente.
+
+```sh
+python3 tools/publish.py
+python3 tools/publish.py --publish ../notes.md
+python3 tools/publish.py --verify
+```
