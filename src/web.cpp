@@ -820,6 +820,34 @@ void setup(httplib::Server& svr) {
         for (auto& row : out) localize(req,row,"last_error");
         send_json(res, out);
     }));
+    svr.Post(R"(/api/accounts/(\d+)/takeout)",wrap([](const httplib::Request& req,httplib::Response& res){
+        const auto aid=std::stoll(req.matches[1].str());
+        auto b=body(req);
+        auto folder=store::norm_folder(jstr(b,"folder"));
+        db::Tx tx;
+        auto account=db::row("SELECT username,host,port,coalesce(takeout_at,0) AS takeout_at,coalesce(sync_cursor,0) AS sync_cursor,coalesce(last_sync_at,0) AS last_sync_at FROM accounts WHERE id=? AND provider='gmail'",int64_t(aid));
+        if(account.is_null() || account["username"]!=jstr(b,"username") || folder.empty())throw HttpError(400,"Gmail / Takeout");
+        if(db::scalar("SELECT count(*) FROM jobs WHERE status IN ('queued','running','paused','pausing') AND "
+            "((type='imap_sync' AND json_extract(params,'$.account_id')=?) OR json_extract(params,'$.gmail_account_id')=?)",int64_t(aid),int64_t(aid)))
+            throw HttpError(409,"Gmail: account busy");
+        json p={{"gmail_account_id",aid},{"identity",account},{"folder",folder}};
+        if(b.contains("preview")){
+            auto id=b.at("preview").get<int64_t>();
+            auto row=db::row("SELECT params FROM jobs WHERE id=? AND type='takeout_link' AND status='done' AND created_at>=?",id,util::now()-3600);
+            if(!b.value("confirm",false)||id<=0||row.is_null()||row.at("params")!=p)
+                throw HttpError(409,"Takeout: repeat preview");
+            p["preview"]=id;
+            auto date=jstr(b,"since");
+            if(!date.empty()){
+                int64_t t;
+                if(!util::parse_iso(date,t)||t<=0||t>util::now())throw HttpError(400,"Takeout: invalid date");
+                p["since"]=t;
+            }
+        }
+        auto jid=jobs::enqueue("takeout_link",p);
+        tx.commit();
+        send_json(res,{{"job_id",jid}});
+    }));
     svr.Post("/api/accounts/discover", wrap([](const httplib::Request& req,httplib::Response& res){
         auto b=body(req);
         auto host=util::lower(util::trim(jstr(b,"host")));

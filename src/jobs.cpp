@@ -245,7 +245,7 @@ int64_t queue_sync(json params, bool automatic) {
     if (automatic && (!interval || row["enabled"]==0 || row["ready"]==0 || row["next_check"].get<int64_t>()>now)) return 0;
     if (db::scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE type='imap_sync' AND status IN ('queued','running','pausing','paused','indexing') "
                    "AND json_extract(params,'$.account_id')=?)",id)) return 0;
-    if(db::scalar("SELECT count(*) FROM jobs WHERE type='import_path' AND status IN ('queued','running','pausing','paused') AND json_extract(params,'$.gmail_account_id')=?",id))return 0;
+    if(db::scalar("SELECT count(*) FROM jobs WHERE type IN ('import_path','takeout_link') AND status IN ('queued','running','pausing','paused') AND json_extract(params,'$.gmail_account_id')=?",id))return 0;
     if(!automatic && !row["takeout_at"].is_null() && row["cursor"].is_number() &&
        !params.value("full",false) && !params.contains("date_from") && !params.contains("date_to"))
         params["date_from"]=util::fmt_iso_utc(row["cursor"].get<int64_t>()-3600);

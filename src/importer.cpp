@@ -1024,4 +1024,83 @@ std::pair<json, std::string> run_import_job(jobs::Ctx& ctx) {
     return {{{"new", imp.n_new}, {"duplicates", imp.n_dup}, {"errors", imp.n_err}, {"missing_stores", imp.missing_stores}, {"skipped_deleted", imp.skipped_deleted}}, imp.summary()};
 }
 
+
+// Scan only local headers. The confirmation binds the account, cursor and
+// exact message set. Links carry no UID and never authorize remote deletion.
+std::pair<json,std::string> existing_takeout(jobs::Ctx& ctx) {
+    auto& p=ctx.params;
+    const auto aid=p.at("gmail_account_id").get<int64_t>();
+    const auto folder=p.at("folder").get<std::string>();
+    const auto identity=p.at("identity");
+    auto account=[&](){
+        return db::row("SELECT username,host,port,coalesce(takeout_at,0) AS takeout_at,coalesce(sync_cursor,0) AS sync_cursor,coalesce(last_sync_at,0) AS last_sync_at FROM accounts WHERE id=? AND provider='gmail'",aid);
+    };
+    if(account()!=identity)throw std::runtime_error("Gmail account changed");
+    const auto preview=p.value("preview",int64_t(0));
+    const std::string source=
+        " FROM emails e WHERE e.purged_at IS NULL AND EXISTS (SELECT 1 FROM email_locations l "
+        "WHERE l.email_id=e.id AND l.hidden=0 AND (l.vfolder=?1 OR instr(l.vfolder,?1||'/')=1)) "
+        "AND EXISTS (SELECT 1 FROM email_locations f WHERE f.email_id=e.id AND f.source_type IN ('file','takeout'))";
+    auto count=[&](){return db::scalar("SELECT count(*)"+source,folder);};
+    auto total=count();
+    int64_t last=0,n=0,latest=0,dated=0;
+    std::string digest;
+    std::vector<int64_t> ids;
+    ctx.update(0,total,folder,true);
+    for(;;){
+        auto before=last;
+        {
+            auto q=db::q("SELECT e.id,e.raw_sha256,substr(e.skel,1,70000)"+source+
+                         " AND e.id>?2 ORDER BY e.id LIMIT 256",folder,last);
+            while(q.step()){
+                last=q.i64(0);++n;
+                auto data=q.blob(2);
+                mz_stream z{};
+                if(mz_inflateInit(&z)!=MZ_OK)throw std::runtime_error("Takeout: inflate");
+                char head[65536];
+                z.next_in=(const unsigned char*)data.data();z.avail_in=(unsigned)data.size();
+                z.next_out=(unsigned char*)head;z.avail_out=sizeof head;
+                int rc=mz_inflate(&z,MZ_NO_FLUSH);
+                auto size=z.total_out;
+                mz_inflateEnd(&z);
+                if(rc!=MZ_STREAM_END && !(rc==MZ_OK && size==sizeof head))
+                    throw std::runtime_error("Takeout: invalid compressed header");
+                Importer info{nullptr,""};
+                info.inspect_takeout(std::string(head,size));
+                if(!info.gmail_labels)continue;
+                ids.push_back(last);
+                digest=util::sha256_hex(digest+std::to_string(last)+":"+q.str(1));
+                if(info.latest){++dated;latest=std::max(latest,info.latest);}
+            }
+        }
+        ctx.update(n,total,folder);
+        if(last==before)break;
+    }
+    int64_t since=latest>172800?latest-172800:0;
+    json result={{"count",ids.size()},{"scanned",n},{"dated",dated},{"digest",digest},
+        {"latest",latest?util::fmt_iso_utc(latest):""},{"since",since?util::fmt_iso_utc(since):""}};
+    if(!preview)return {result,"Takeout: "+std::to_string(ids.size())+" / "+std::to_string(n)};
+    ctx.flush(true);
+    db::Tx tx;
+    auto prior=db::row("SELECT result FROM jobs WHERE id=? AND status='done' AND type='takeout_link'",preview);
+    if(ids.empty() || prior.is_null() || prior.at("result")!=result || account()!=identity || count()!=n)
+        throw std::runtime_error("Takeout: repeat preview");
+    since=p.value("since",since);
+    if(since<=0 || since>util::now())throw std::runtime_error("Takeout: invalid date");
+    db::exec("DROP TABLE IF EXISTS temp.takeout_ids;CREATE TEMP TABLE takeout_ids(id INTEGER PRIMARY KEY)");
+    for(auto id:ids)db::run("INSERT INTO takeout_ids VALUES(?)",id);
+    if(db::scalar("SELECT count(*)"+source+" AND e.id IN (SELECT id FROM takeout_ids)",folder)!=int64_t(ids.size()) ||
+       db::scalar("SELECT EXISTS(SELECT 1 FROM email_locations l JOIN takeout_ids t ON t.id=l.email_id "
+                  "WHERE l.source_type='takeout' AND l.account_id<>?)",aid))
+        throw std::runtime_error("Takeout: folder changed or linked to another account");
+    db::run("INSERT INTO email_locations(email_id,vfolder,source_type,account_id,hidden,created_at) "
+            "SELECT id,?,'takeout',?,1,? FROM takeout_ids t WHERE NOT EXISTS "
+            "(SELECT 1 FROM email_locations l WHERE l.email_id=t.id AND l.account_id=? AND l.source_type='takeout')",
+            folder,aid,util::now(),aid);
+    db::exec("DROP TABLE temp.takeout_ids");
+    db::run("UPDATE accounts SET sync_cursor=?,takeout_at=? WHERE id=?",since,since,aid);
+    tx.commit();
+    result["applied"]=util::fmt_iso_utc(since);
+    return {result,"Gmail · "+std::to_string(ids.size())+" → "+util::fmt_iso_utc(since)};
+}
 }  // namespace importer
