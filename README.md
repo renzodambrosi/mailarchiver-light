@@ -13,6 +13,10 @@ Per trovare il file di configurazione, apri **Importa**. La voce **File di confi
 Quando manca il corpo testuale, il visualizzatore mostra direttamente le immagini BMP, PNG, JPEG, GIF, WebP e AVIF supportate dal browser. Funziona anche sui messaggi già archiviati.
 
 
+## 1.4.3
+
+Sincronizzazione IMAP. Quando lasci il campo data, se manca l’ora, Da assume 00:00:00 e Fino a assume 23:59:59 nel fuso del browser. Gli orari espliciti vengono mantenuti. Gli estremi sono inclusivi al secondo. Un campo data e ora interamente vuoto lascia aperto quel lato dell’intervallo.
+
 ## 1.4.2
 
 OCR delle immagini. I TIFF classici con blocchi di dati troncati vengono segnalati in errore e la coda prosegue. Il limite per ciascuna immagine, anche nei documenti Office, è di 30 secondi e comprende il secondo passaggio linguistico. Puoi regolarlo in [indicizzazione] con ocr_timeout_immagine = 30 (1–3600 secondi). Per immagini molto grandi o TIFF multipagina aumenta il limite. Gli originali restano invariati. In Windows le attese per i processi esterni sono limitate anche se un altro processo mantiene aperto il canale di uscita.

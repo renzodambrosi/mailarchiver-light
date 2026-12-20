@@ -8,6 +8,10 @@ Select **IT** or **EN** next to the circular theme icon. **Auto** uses Italian w
 
 Open **Import** and click **Active configuration file** to select the full path to `MailArchiver.ini` for copying. If a message has no text body, the viewer previews BMP, PNG, JPEG, GIF, WebP and AVIF images supported by your browser, including those in previously archived mail.
 
+## 1.4.3
+
+IMAP sync. Leaving a date field with no time sets From to 00:00:00 and Until to 23:59:59 in the browser time zone. Explicit times are preserved. Bounds are inclusive to the second. Leave both date and time empty on either side for an open bound.
+
 ## 1.4.2
 
 Image OCR. Classic TIFF files with truncated data blocks are flagged as errors and indexing continues. Each image, including images in Office documents, has a 30-second budget including language retries. Set ocr_timeout_immagine = 30 in [indicizzazione] (1–3600 seconds). Increase this for very large images or multipage TIFF files. Original files are preserved. Windows no longer waits indefinitely when another process holds the output pipe open.

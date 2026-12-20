@@ -819,7 +819,13 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
     std::optional<int64_t> dt_from, dt_to;
     int64_t t;
     if (ctx.params.contains("date_from") && ctx.params["date_from"].is_string() && util::parse_iso(ctx.params["date_from"].get<std::string>(), t)) dt_from = t;
-    if (ctx.params.contains("date_to") && ctx.params["date_to"].is_string() && util::parse_iso(ctx.params["date_to"].get<std::string>(), t)) dt_to = t + 59;
+    if (ctx.params.contains("date_to") && ctx.params["date_to"].is_string()) {
+        auto end = ctx.params["date_to"].get<std::string>();
+        if (end.size()==10) end += "T23:59:59";
+        if (!util::parse_iso(end,t)) throw std::runtime_error("Invalid sync end");
+        // Preserve the inclusive minute for clients sending HH:MM only.
+        dt_to = t + (end.size()>16 && end[16]==':' ? 0 : 59);
+    }
     if (dt_from && dt_to && *dt_from > *dt_to) throw std::runtime_error("la data iniziale è successiva a quella finale");
     const auto sync_start=util::now();
     bool ranged = dt_from || dt_to;

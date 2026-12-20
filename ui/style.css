@@ -287,3 +287,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 #idx-list-nav { justify-content:flex-start; }
 #idx-list-nav label { min-width:0; max-width:100%; }
 #idx-type { width:min(440px,100%); max-width:100%; }
+
+.sync-bound { display:grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap:4px 8px; }
+.sync-bound label { grid-column:1 / -1; }
+.sync-bound input { min-width:0; width:100%; box-sizing:border-box; }
