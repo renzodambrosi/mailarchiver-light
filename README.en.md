@@ -2,6 +2,8 @@
 
 [Italiano](README.md) · **English** · [User manual](MailArchiver%20Manual.rtf) · [Sample INI](MailArchiver.example.ini)
 
+Original Mail Archiver Light code is licensed under [GPL-3.0-only](LICENSE). Third-party components retain their own licenses.
+
 Mail Archiver Light is a single-user mail archive written in C++17 with built-in SQLite FTS5 and a local web interface. It grew out of Mail Archiver Win. See [VERSION](VERSION) or the application header for the current version.
 
 Select **IT** or **EN** next to the circular theme icon. **Auto** uses Italian when the browser prefers Italian (including it-IT and it-CH) and English otherwise. Reload after changing your browser preference. This setting leaves messages, saved filter values and OCR languages unchanged. The theme icon offers Automatic (follow system changes), Light and Dark. Your browser remembers the choice for this address.
@@ -30,7 +32,7 @@ In IMAP accounts choose Reconcile Gmail. It checks All Mail via Message-ID and X
 
 ## Install on Linux with a package manager
 
-Download the x86_64 package for your distribution from [Releases](https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light/releases). Open a terminal in your download directory. Use only the commands for your system. These filenames refer to version 1.2.2.
+Download the x86_64 package for your distribution from [Releases](https://github.com/renzodambrosi/mailarchiver-light/releases). Open a terminal in your download directory. Use only the commands for your system. These filenames refer to version 1.2.2.
 
 **Debian 12/13 and Ubuntu 22.04/24.04**
 
@@ -113,7 +115,7 @@ Windows uses DPAPI. Linux and macOS use libsodium secretbox with a key in `dati/
 With an account that can access the repository, run
 
 ```bash
-git clone https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light.git
+git clone https://github.com/renzodambrosi/mailarchiver-light.git
 cd mailarchiver-light
 ```
 
@@ -335,7 +337,7 @@ The project uses C++17. Libraries in `third_party/` are linked statically.
 4. Download the project and build it.
    ```bash
    cd /c/
-   git clone https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light.git
+   git clone https://github.com/renzodambrosi/mailarchiver-light.git
    cd mailarchiver-light
    sh build-env/build-curl.sh --force   # rebuild libcurl with your compiler (1–2 minutes)
    make PLATFORM=windows CROSS= -j4

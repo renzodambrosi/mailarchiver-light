@@ -2,7 +2,7 @@ Name: mailarchiver-light
 Version: %{app_version}
 Release: 1
 Summary: Archivio locale di posta con ricerca e OCR
-License: LicenseRef-Unspecified AND GPL-2.0-or-later
+License: GPL-3.0-only AND GPL-2.0-or-later
 BuildArch: x86_64
 Requires: ca-certificates, xdg-utils, poppler-utils, ghostscript, tesseract
 Requires: tesseract-langpack-ita, tesseract-langpack-eng, tesseract-langpack-fra, tesseract-langpack-deu
@@ -13,6 +13,8 @@ Mail Archiver Light con interfaccia web locale, SQLite, IMAP e importazione PST.
 install -Dm755 /work/build/linux/MailArchiver %{buildroot}/usr/bin/%{name}
 install -Dm755 /opt/readpst %{buildroot}/usr/libexec/%{name}/readpst
 install -Dm644 /deps/libpst-0.6.76/COPYING %{buildroot}/usr/share/licenses/%{name}/COPYING.libpst
+install -Dm644 /work/LICENSE %{buildroot}/usr/share/licenses/%{name}/LICENSE
+install -Dm644 /work/THIRD-PARTY.txt %{buildroot}/usr/share/licenses/%{name}/THIRD-PARTY.txt
 install -Dm644 /work/third_party/re2/LICENSE %{buildroot}/usr/share/licenses/%{name}/RE2-LICENSE.txt
 install -Dm644 /work/packaging/%{name}.desktop %{buildroot}/usr/share/applications/%{name}.desktop
 install -Dm644 /work/packaging/%{name}.svg %{buildroot}/usr/share/icons/hicolor/scalable/apps/%{name}.svg

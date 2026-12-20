@@ -2,6 +2,8 @@
 
 **Italiano** · [English](README.en.md) · [Manuale](Manuale%20MailArchiver.rtf) · [Esempio INI](MailArchiver.esempio.ini)
 
+Il codice originale di Mail Archiver Light è distribuito con licenza [GPL-3.0-only](LICENSE). I componenti di terze parti mantengono le rispettive licenze.
+
 Archivio di posta monoutente in C++17 con SQLite FTS5 integrato e interfaccia web locale.
 Deriva da Mail Archiver Win. La versione corrente si legge in [VERSION](VERSION) e nella barra dell’applicazione.
 
@@ -35,7 +37,7 @@ In Account IMAP scegli Riconcilia Gmail. Cerca in Tutti i messaggi tramite Messa
 
 ## Installare su Linux con il gestore pacchetti
 
-Dalla [pagina Release](https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light/releases)
+Dalla [pagina Release](https://github.com/renzodambrosi/mailarchiver-light/releases)
 scarica il pacchetto x86_64 adatto e apri il terminale nella cartella del download.
 Nella barra dei menu seleziona l’icona circolare del tema. Automatico segue il sistema anche quando cambia, Chiaro e Scuro mantengono la scelta. La preferenza viene salvata in questo browser per questo indirizzo.
 
@@ -145,7 +147,7 @@ gli account OAuth. I messaggi e gli allegati nel database non sono cifrati. Mant
 Per ottenere i sorgenti con un account abilitato al repository:
 
 ```bash
-git clone https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light.git
+git clone https://github.com/renzodambrosi/mailarchiver-light.git
 cd mailarchiver-light
 ```
 
@@ -412,7 +414,7 @@ Il codice è C++17. Tutte le librerie sono nel repository (`third_party/`) e ven
 4. Scarica il progetto e compila:
    ```bash
    cd /c/
-   git clone https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-light.git
+   git clone https://github.com/renzodambrosi/mailarchiver-light.git
    cd mailarchiver-light
    sh build-env/build-curl.sh --force   # ricompila libcurl con il tuo compilatore (1-2 minuti)
    make PLATFORM=windows CROSS= -j4
