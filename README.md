@@ -15,6 +15,10 @@ Per trovare il file di configurazione, apri **Importa**. La voce **File di confi
 Quando manca il corpo testuale, il visualizzatore mostra direttamente le immagini BMP, PNG, JPEG, GIF, WebP e AVIF supportate dal browser. Funziona anche sui messaggi già archiviati.
 
 
+## 1.5.0
+
+Anteprima PDF e Office con download originale. Deposito IMAP con STARTTLS opzionale e filtri in blocco, manuali o automatici. Importazione in streaming di tar.bz2, tbz2 e tar.xz. Apache Tika come parser facoltativo e decodifica isolata delle immagini con ImageMagick. Per le anteprime Office serve LibreOffice. Per Tika servono Java e il JAR completo.
+
 ## 1.4.3
 
 Sincronizzazione IMAP. Quando lasci il campo data, se manca l’ora, Da assume 00:00:00 e Fino a assume 23:59:59 nel fuso del browser. Gli orari espliciti vengono mantenuti. Gli estremi sono inclusivi al secondo. Un campo data e ora interamente vuoto lascia aperto quel lato dell’intervallo.
