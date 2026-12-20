@@ -87,7 +87,12 @@ From the same page you can delete archived messages from the server. Review the 
 +IMAP deposit server
 To archive mail from Thunderbird or Outlook by dragging it, open Import and select “Enable IMAP deposit server”. Add an IMAP account in the mail client using server 127.0.0.1, port 1143, no encryption, normal password and the credentials shown on Import. Any outgoing server will do because the application does not send mail.
 The folders always appear empty. Copy or move messages to INBOX or folders you create. The archive stores them unchanged under IMAP/<folder name>. The client receives confirmation only after saving. Try copying a message first.
-Settings are in [imap_deposito] in MailArchiver.ini (porta, indirizzo, utente, password). The connection is unencrypted. Keep indirizzo = 127.0.0.1 for local use and turn the server off when idle.
+[imap_deposito]
+Set certificato and chiave to a PEM chain and unencrypted PEM private key. Restrict key access to the application user. Restart and select STARTTLS in the client. An incomplete or invalid pair prevents startup. Without both settings the connection is unencrypted, for localhost only.
+
+When filters are active, new deposits are grouped under Jobs for preview and confirmation. Enable automatic filtering for new deposits under Import. A periodic check processes the batch after at least 15 seconds of inactivity. Configured deletions will also run automatically.
++Preview and indexing
+Choose Preview or Download original for PDF and Office attachments. Install LibreOffice for Office preview. Imports also support .tar.bz2, .tbz2 and .tar.xz. ImageMagick isolates image decoding before OCR. Tika App with Java 17 is optional for other formats. Set libreoffice, magick, tika and java under [strumenti].
 =8. Searching
 Choose IT or EN next to the theme icon. Auto uses Italian when the browser prefers Italian and English otherwise. Reload after changing your browser preference.
 Use the circular theme icon to select Automatic (follow the system), Light or Dark. Your browser remembers the choice for this address.

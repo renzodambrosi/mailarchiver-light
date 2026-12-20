@@ -1,6 +1,8 @@
 #include "platform.h"
 // Importazione da file e cartelle: eml, emlx, mbox (anche Google Takeout), msg, pst (readpst), zip, tar/tgz.
 #include "importer.h"
+#include <bzlib.h>
+#include <lzma.h>
 
 #include <algorithm>
 #include <fstream>
@@ -467,6 +469,9 @@ void extract_zip(const fs::path& zip, const fs::path& dest, jobs::Ctx* ctx) {
 }
 
 // Lettura a flusso di un file, eventualmente compresso con gzip (anche più membri concatenati)
+bool extra_tar(const std::string& low) {
+    return util::iends(low,".tar.bz2") || util::iends(low,".tbz2") || util::iends(low,".tar.xz");
+}
 class Reader {
 public:
     explicit Reader(const fs::path& p) {
@@ -477,17 +482,29 @@ public:
         _fseeki64(f_, 0, SEEK_SET);
         gz_ = n == 2 && m[0] == 0x1f && m[1] == 0x8b;
         if (gz_) start_member();
+        else if (extra_tar(util::lower(util::path_u8(p)))) {
+            xz_=n==2 && m[0]==0xfd && m[1]==0x37;
+            bz_=n==2 && m[0]=='B' && m[1]=='Z';
+            if (!(xz_ && lzma_stream_decoder(&lz_,256ull<<20,LZMA_CONCATENATED)==LZMA_OK)
+                && !(bz_ && BZ2_bzDecompressInit(&bzstream_,0,0)==BZ_OK)) {
+                fclose(f_);
+                throw std::runtime_error("Invalid XZ/BZip2 header");
+            }
+        }
     }
     ~Reader() {
+        if(xz_) lzma_end(&lz_);
+        if(bz_) BZ2_bzDecompressEnd(&bzstream_);
         if (gz_ && init_) mz_inflateEnd(&zs_);
         if (f_) fclose(f_);
     }
-    int64_t position() const { return _ftelli64(f_)-(gz_ ? zs_.avail_in : 0); }
+    bool needs_trailer() const { return xz_ || bz_; }
+    int64_t position() const { return _ftelli64(f_)-int64_t(xz_ ? lz_.avail_in : bz_ ? bzstream_.avail_in : gz_ ? zs_.avail_in : 0); }
     // legge esattamente n byte (meno solo a fine file)
     size_t read(char* out, size_t n) {
         size_t got = 0;
         while (got < n) {
-            size_t r = gz_ ? read_gz(out + got, n - got) : fread(out + got, 1, n - got, f_);
+            size_t r = (xz_ || bz_) ? decompress(out+got,n-got) : gz_ ? read_gz(out + got, n - got) : fread(out + got, 1, n - got, f_);
             if (r == 0) break;
             got += r;
         }
@@ -505,6 +522,37 @@ public:
 private:
     FILE* f_ = nullptr;
     bool gz_ = false, init_ = false, eof_ = false;
+    bool xz_=false, bz_=false, finished_=false;
+    lzma_stream lz_=LZMA_STREAM_INIT;
+    bz_stream bzstream_{};
+    size_t decompress(char* dst,size_t count) {
+        const unsigned cap=unsigned(std::min<size_t>(count,65536));
+        while(!finished_) {
+            if(!(xz_ ? lz_.avail_in : bzstream_.avail_in)) {
+                auto k=fread(in_,1,sizeof in_,f_);
+                if(ferror(f_)) throw std::runtime_error("Archive read error");
+                if(xz_) { lz_.next_in=in_; lz_.avail_in=k; }
+                else { bzstream_.next_in=(char*)in_; bzstream_.avail_in=unsigned(k); }
+            }
+            unsigned used;
+            if(xz_) {
+                lz_.next_out=(uint8_t*)dst; lz_.avail_out=cap;
+                auto rc=lzma_code(&lz_,feof(f_)?LZMA_FINISH:LZMA_RUN);
+                finished_=rc==LZMA_STREAM_END;
+                if(!finished_ && rc!=LZMA_OK) throw std::runtime_error("Invalid XZ stream");
+                used=cap-lz_.avail_out;
+            } else {
+                bzstream_.next_out=dst; bzstream_.avail_out=cap;
+                auto rc=BZ2_bzDecompress(&bzstream_);
+                finished_=rc==BZ_STREAM_END;
+                used=cap-bzstream_.avail_out;
+                if(!finished_ && (rc!=BZ_OK || (!used && feof(f_) && !bzstream_.avail_in)))
+                    throw std::runtime_error("Invalid BZip2 stream");
+            }
+            if(used) return used;
+        }
+        return 0;
+    }
     mz_stream zs_{};
     unsigned char in_[1 << 16];
 
@@ -678,11 +726,11 @@ void read_tar_entry(Importer& imp,TarInput& input,const fs::path& relative,const
         return;
     }
     const auto ext=util::lower(util::path_u8(relative.extension()));
-    if (ext==".pst" || ext==".ost" || ext==".zip" || ext==".tgz" || ext==".tar" || util::iends(low,".tar.gz")) {
+    if (ext==".pst" || ext==".ost" || ext==".zip" || ext==".tgz" || ext==".tar" || extra_tar(low) || util::iends(low,".tar.gz")) {
         // Only formats requiring a file-based reader are spooled, one at a time.
         imp.commit();
         util::TempDir tmp(settings.work_dir);
-        auto suffix=util::iends(low,".tar.gz")?std::string(".tar.gz"):ext;
+        auto suffix=util::iends(low,".tar.gz") || ext==".bz2" || ext==".xz" ? ".tar"+ext : ext;
         auto local=tmp.path/util::u8path(util::safe_filename(name.substr(0,name.size()-suffix.size()))+suffix);
         if (imp.ctx) imp.ctx->log("File temporaneo: "+util::path_u8(local));
         std::ofstream out(local,std::ios::binary);
@@ -740,7 +788,13 @@ void stream_tar(Importer& imp,const fs::path& file,const std::string& root) {
         auto bytes=rd.read(h,sizeof h);
         if (!bytes) break;
         if (bytes!=sizeof h) throw std::runtime_error("Archivio TAR incompleto");
-        if (std::all_of(h,h+512,[](char c){ return c==0; })) break;
+        if (std::all_of(h,h+512,[](char c){ return c==0; })) {
+            if(rd.needs_trailer()) {
+                char padding[65536];
+                while(rd.read(padding,sizeof padding)) if(imp.ctx) imp.ctx->check_cancel();
+            }
+            break;
+        }
         unsigned checksum=0;
         int signedSum=0;
         for (int i=0;i<512;i++) {
@@ -856,7 +910,7 @@ void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) 
             },[&](int64_t pos) { if (pos>0) imp.bytes_done = base+pos; },tb,direct?&imp.offset:nullptr);
             if (in.bad()) throw std::runtime_error("Errore di lettura mbox");
             imp.bytes_done = base;
-        } else if (util::iends(low,".tgz") || util::iends(low,".tar.gz") || util::iends(low,".tar")) {
+        } else if (util::iends(low,".tgz") || extra_tar(low) || util::iends(low,".tar.gz") || util::iends(low,".tar")) {
             imp.commit();
             auto stem=name.substr(0,name.find('.'));
             stream_tar(imp,fp,vfolder+"/"+(stem.empty()?"archivio":stem));
@@ -909,7 +963,7 @@ void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) 
         throw;
     } catch (const std::exception& e) {
         if (imp.ctx && imp.archive_depth==0 && imp.ctx->params.value("path","")==src &&
-            (util::iends(low,".tgz") || util::iends(low,".tar.gz") || util::iends(low,".tar"))) throw;
+            (util::iends(low,".tgz") || extra_tar(low) || util::iends(low,".tar.gz") || util::iends(low,".tar"))) throw;
         imp.n_err++;
         if (imp.ctx) imp.ctx->log("ERRORE " + src + ": " + e.what());
     }

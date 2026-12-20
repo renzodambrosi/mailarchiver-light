@@ -163,7 +163,7 @@ sudo apt update
 sudo apt install ca-certificates libgcc-s1 xdg-utils
 sudo apt install libcurl4t64 || sudo apt install libcurl4
 # Per compilare
-sudo apt install git build-essential python3 libcurl4-openssl-dev libsodium-dev
+sudo apt install git build-essential python3 libcurl4-openssl-dev libsodium-dev libssl-dev liblzma-dev libbz2-dev
 # Strumenti facoltativi
 sudo apt install poppler-utils ghostscript pst-utils tesseract-ocr \
   tesseract-ocr-ita tesseract-ocr-eng tesseract-ocr-fra tesseract-ocr-deu
@@ -185,7 +185,7 @@ Su **Fedora** e **Rocky**, usa quindi:
 
 ```bash
 sudo dnf install ca-certificates libgcc libcurl xdg-utils
-sudo dnf install git make gcc gcc-c++ python3 libcurl-devel libsodium-devel
+sudo dnf install git make gcc gcc-c++ python3 libcurl-devel libsodium-devel openssl-devel xz-devel bzip2-devel
 make -j4 PLATFORM=linux CXX=g++
 ./build/linux/MailArchiver
 ```
@@ -211,7 +211,7 @@ Su un Mac installa gli strumenti Apple con `xcode-select --install`, poi [Homebr
 Dalla cartella del progetto:
 
 ```bash
-brew install python libsodium
+brew install python libsodium openssl xz
 brew install poppler tesseract tesseract-lang ghostscript libpst
 make -j4 PLATFORM=macos CXX=clang++ CC=clang
 ./build/macos/MailArchiver
@@ -367,20 +367,42 @@ Per **Gmail**: attiva la verifica in due passaggi e crea una *password per le ap
 ### Server IMAP di deposito (facoltativo)
 
 Si accende dalla pagina **Importa** ("Attiva il server IMAP di deposito"). Nel client di posta (Thunderbird, Outlook…)
-aggiungi un account IMAP con server `127.0.0.1`, porta `1143`, **nessuna crittografia**, e utente/password mostrati
+aggiungi un account IMAP con server `127.0.0.1`, porta `1143`, **STARTTLS se configurato**, e utente/password mostrati
 nella pagina (la password si genera al primo avvio; si può fissare nell'ini). Le cartelle appaiono sempre vuote:
 copiando o spostando email in INBOX o in cartelle create dal client, vengono archiviate byte per byte nella cartella
 `IMAP/<nome>`; il server conferma al client solo dopo il salvataggio, per prudenza prova prima con una copia.
 
 ```ini
 [imap_deposito]
+certificato =
+chiave =
 porta = 1143
-; 0.0.0.0 per accettare altri PC della rete (connessione NON cifrata)
+; Imposta entrambi i percorsi per richiedere STARTTLS
 indirizzo = 127.0.0.1
 utente = archivio
 ; vuoto = generata automaticamente
 password =
 ```
+
+### Anteprime e importazione
+
+Clicca un PDF o un documento Office per scegliere **Anteprima** o **Scarica originale**. LibreOffice genera una copia PDF temporanea per i documenti Office compatibili. Il download conserva i byte originali anche in caso di errore di conversione. I file TAR compressi con BZip2 o XZ (`.tar.bz2`, `.tbz2`, `.tar.xz`) vengono letti a flusso.
+
+Per le immagini, anche quelle incorporate nei documenti, [ImageMagick](https://imagemagick.org/script/download.php) esegue la decodifica in un processo separato con limiti di risorse prima di Tesseract. Senza ImageMagick l’OCR usa direttamente Tesseract. Su Debian/Ubuntu installa `imagemagick libreoffice`, su Fedora `ImageMagick libreoffice`. Su Rocky ImageMagick può richiedere EPEL. Su Windows metti gli strumenti in `strumenti` con le loro librerie o specifica i percorsi in `[strumenti]`.
+
+Per estrarre testo quando i parser abituali non trovano contenuto, installa Java 17 e [Tika App](https://repo.maven.apache.org/maven2/org/apache/tika/tika-app/3.4.0/) completo (provato con `tika-app-3.4.0.jar`). Salvalo in `strumenti/tika-app.jar` oppure imposta `tika`. La conversione avviene localmente e avvia una JVM per ogni ricorso a Tika. Non occorre Tika Server.
+
+```ini
+[strumenti]
+tika =
+java =
+magick =
+libreoffice =
+```
+
+Per il deposito usa `certificato` e `chiave` con la catena PEM e la chiave privata PEM senza passphrase. Limita la lettura della chiave all’utente del programma. Riavvia e seleziona STARTTLS nel client. Con un solo percorso o dati non validi il servizio non parte. Senza entrambi i percorsi resta in chiaro, da usare solo su localhost.
+
+Con filtri attivi, le nuove email del deposito vengono raggruppate in Attività per l’anteprima e la conferma. In Importa puoi attivare l’esecuzione automatica per i nuovi depositi. Il controllo periodico avvia il blocco dopo almeno 15 secondi senza nuovi arrivi. Anche le eliminazioni configurate saranno automatiche.
 
 ## 3. Compilazione Windows
 
@@ -409,7 +431,7 @@ Il codice è C++17. Tutte le librerie sono nel repository (`third_party/`) e ven
    ```
    (se la finestra si chiude, riaprila e ripeti `pacman -Syu`), poi:
    ```bash
-   pacman -S --needed git make python mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja
+   pacman -S --needed git make python mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-openssl mingw-w64-x86_64-bzip2 mingw-w64-x86_64-xz
    ```
 4. Scarica il progetto e compila:
    ```bash
@@ -426,7 +448,8 @@ Il codice è C++17. Tutte le librerie sono nel repository (`third_party/`) e ven
 ### 3b. Da Debian con MinGW-w64
 
 ```bash
-sudo apt install make python3 g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
+sudo apt install make python3 g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 zstd curl
+sh build-env/windows-libs.sh
 make PLATFORM=windows -j4
 x86_64-w64-mingw32-objdump -p build/windows/MailArchiver.exe | grep 'DLL Name'
 ```
@@ -495,7 +518,7 @@ al posto di `make release`.
 - "Esporta l'intero archivio" usa SQLite come formato predefinito e crea una copia `.sqlite` del database (si ripristina sostituendo `dati\archivio.sqlite`
   a programma chiuso);
 - Scegli EML divisi in cartelle o un mbox per cartella per scaricare uno ZIP con la gerarchia originale. Ogni messaggio compare in tutte le cartelle assegnate. Il mbox unico, anche compresso con gzip, contiene ogni messaggio una volta sola. Questi quattro formati escludono il cestino locale privo di contenuto, gli indici dei testi e i risultati OCR di immagini e PDF. Alla reimportazione servirà ripetere l’indicizzazione. Per il backup completo scegli SQLite.
-- il server IMAP di deposito è solo in chiaro (niente STARTTLS/IMAPS) e per questo ascolta di base solo su `127.0.0.1`;
+- Il deposito usa STARTTLS quando configurato. Non usa IMAPS implicito.
 - i corpi RTF compressi dei file `.msg` (messaggi salvati solo in RTF) non vengono decodificati.
 
 ## Ricerca booleana ed espressioni regolari

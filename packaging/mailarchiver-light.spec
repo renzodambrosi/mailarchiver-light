@@ -4,7 +4,8 @@ Release: 1
 Summary: Archivio locale di posta con ricerca e OCR
 License: GPL-3.0-only AND GPL-2.0-or-later
 BuildArch: x86_64
-Requires: ca-certificates, xdg-utils, poppler-utils, ghostscript, tesseract
+Requires: ca-certificates, xdg-utils, poppler-utils, ghostscript, tesseract, openssl-libs, bzip2-libs, xz-libs
+Recommends: ImageMagick
 Requires: tesseract-langpack-ita, tesseract-langpack-eng, tesseract-langpack-fra, tesseract-langpack-deu
 Recommends: xterm
 %description

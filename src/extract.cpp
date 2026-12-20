@@ -303,6 +303,24 @@ Result image_extract(const std::string& data, const std::string& type) {
     fs::path p = td.path / (L"img" + it->second);
     check_image(data);
     if(!util::write_file(p, data))throw std::runtime_error("OCR: temporary image write failed");
+    // Never use a sender-provided path, extension or decoder. Rasterize in a
+    // separate, bounded process and hand only its normalized result to OCR.
+    if(!settings.magick.empty()) {
+        // Preserve all TIFF pages; other images (including animations) use their first frame.
+        const bool pages=type=="image/tiff";
+        auto png=td.path/(pages?"decoded.tiff":"decoded.png");
+        std::string err;
+        std::string coder=util::path_u8(p.extension()).substr(1);
+        auto rc=util::run_process({util::path_u8(settings.magick),"-limit","thread","1",
+            "-limit","memory","128MiB","-limit","map","256MiB","-limit","disk","256MiB",
+            "-limit","width","32000","-limit","height","32000",
+            coder+":"+util::path_u8(p)+(pages?"":"[0]"),"-auto-orient","-strip","-resize","5000x5000>",
+            (pages?"TIFF:":"PNG:")+util::path_u8(png)},err,settings.ocr_image_timeout,4096,td.path);
+        if(rc==-2) throw std::runtime_error("timeout (image decode)");
+        if(rc || !fs::is_regular_file(png) || !fs::file_size(png) || fs::file_size(png)>settings.max_extract_bytes)
+            throw std::runtime_error("ImageMagick: image decode failed");
+        p=png;
+    }
     auto [text, iso] = ocr_images({p}, settings.ocr_image_timeout);
     r.text = text;
     r.lang = iso;
@@ -678,12 +696,12 @@ OfficeFormat office_format(const std::string& fn, const std::string& t) {
     return {};
 }
 
-Result libreoffice(const std::string& data, const OfficeFormat& fmt, Result* original=nullptr) {
+std::string convert_document(const std::string& data,const OfficeFormat& fmt) {
     util::TempDir td(settings.work_dir);
     auto in=td.path / util::u8path("documento"+fmt.ext);
     auto dest=td.path / "out";
     fs::create_directory(dest);
-    util::write_file(in,data);
+    if(!util::write_file(in,data)) throw std::runtime_error("LibreOffice: temporary file write failed");
     auto profile=util::replace_all(util::path_u8(fs::absolute(td.path/"profilo")),"\\","/");
     auto uri=util::replace_all(util::url_encode(profile),"%2F","/");
     if(profile.size()>1 && profile[1]==':') uri="/"+util::replace_all(uri,"%3A",":");
@@ -695,11 +713,16 @@ Result libreoffice(const std::string& data, const OfficeFormat& fmt, Result* ori
     auto file=dest/util::u8path("documento."+fmt.target);
     if(rc || !fs::is_regular_file(file)) throw std::runtime_error("LibreOffice non ha convertito il file: "+util::truncate_utf8(out,300));
     if(fs::file_size(file)>settings.max_extract_bytes) throw std::runtime_error("LibreOffice: file convertito troppo grande");
+    std::string output;
+    if(!util::read_file(file,output)) throw std::runtime_error("LibreOffice: output unreadable");
+    return output;
+}
+Result libreoffice(const std::string& data, const OfficeFormat& fmt, Result* original=nullptr) {
     // ODF content.xml includes all sheets and slides. Read just that entry,
     // without recursively invoking any converters on the generated document.
-    std::string conv;
+    auto conv=convert_document(data,fmt);
     mz_zip_archive za{};
-    if(!util::read_file(file,conv) || !mz_zip_reader_init_mem(&za,conv.data(),conv.size(),0))
+    if(!mz_zip_reader_init_mem(&za,conv.data(),conv.size(),0))
         throw std::runtime_error("LibreOffice: documento convertito non leggibile");
     int idx=mz_zip_reader_locate_file(&za,"content.xml",nullptr,0);
     auto xml=idx<0 ? std::string() : zip_read(za,idx,settings.max_extract_bytes);
@@ -863,13 +886,47 @@ void worker() {
 
 Result extract(const std::string& ct, const std::string& fn, const std::string& charset, const std::string& data) {
     try {
-        return extract_inner(ct, fn, charset, data, 0);
+        Result r;
+        try { r=extract_inner(ct,fn,charset,data,0); }
+        catch(const std::exception& e){ r.status="error"; r.error=e.what(); }
+        if(!settings.tika.empty() && !data.empty() && data.size()<=settings.max_extract_bytes &&
+           util::trim(r.text).empty() && ct.rfind("image/",0)!=0 && !r.ocr &&
+           ct.find("signature")==std::string::npos && r.error!="firma digitale") {
+            if(settings.java.empty() || !fs::is_regular_file(settings.tika))
+                throw std::runtime_error("Tika: Java or tika-app JAR missing");
+            util::TempDir tmp(settings.work_dir);
+            auto input=tmp.path/"attachment.bin";
+            if(!util::write_file(input,data)) throw std::runtime_error("Tika: temporary file write failed");
+            std::string text;
+            int rc=util::run_process({util::path_u8(settings.java),"-Xmx512m","-Djava.awt.headless=true",
+                "-Dfile.encoding=UTF-8","-jar",util::path_u8(settings.tika),"--text",util::path_u8(input)},
+                text,settings.extract_timeout,settings.max_index_chars*4,tmp.path);
+            if(rc==-2) throw std::runtime_error("timeout (Apache Tika)");
+            if(rc) throw std::runtime_error("Apache Tika failed: "+r.error);
+            if(!util::trim(text).empty()){
+                r.status="done"; r.error.clear(); r.method="tika";
+                r.text=util::truncate_utf8(util::sanitize_utf8(text),settings.max_index_chars);
+            }
+        }
+        return r;
     } catch (const std::exception& e) {
         Result r;
         r.status = "error";
         r.error = util::truncate_utf8(e.what(), 1000);
         return r;
     }
+}
+
+std::string document_pdf(const std::string& ct,const std::string& name,const std::string& bytes) {
+    if(bytes.empty() || bytes.size()>settings.max_extract_bytes) throw std::runtime_error("Preview size limit");
+    if(bytes.compare(0,5,"%PDF-")==0) return bytes;
+    auto fmt=office_format(name,ct);
+    if(fmt.ext.empty() || fmt.target=="odg") throw std::runtime_error("Unsupported preview format");
+    if(settings.libreoffice.empty()) throw std::runtime_error("LibreOffice required");
+    fmt.target="pdf";
+    auto pdf=convert_document(bytes,fmt);
+    if(pdf.compare(0,5,"%PDF-")!=0) throw std::runtime_error("Invalid PDF");
+    return pdf;
 }
 
 void recover_after_restart() { db::run("UPDATE parts SET extract_status='pending' WHERE extract_status='running'"); }

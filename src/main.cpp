@@ -112,6 +112,7 @@ int main(int argc,char** argv){
         return 1;
     }
     imap::global_init();
+    jobs::register_handler("deposit",filters::run_batch_filters);
     jobs::register_handler("takeout_link", importer::existing_takeout);
     jobs::register_handler("import_path", [](jobs::Ctx& ctx) {
         return ctx.params.contains("sync_filters") ? filters::run_batch_filters(ctx) : importer::run_import_job(ctx);

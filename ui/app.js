@@ -43,7 +43,7 @@ new ResizeObserver(([entry]) => {
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtBytes = (n) => { if (n == null) return ""; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; };
 // istanti del server (ISO con fuso) mostrati nell'ora locale del browser
-const STATUS_IT = { paused: "In pausa", pausing: "Pausa richiesta", waiting: "In attesa dei filtri", indexing: "Attesa indicizzazione", queued: "In coda", running: "In corso", done: "Completato", error: "Errore", cancelled: "Annullato" };
+const STATUS_IT = { collecting:"Raccolta messaggi", paused: "In pausa", pausing: "Pausa richiesta", waiting: "In attesa dei filtri", indexing: "Attesa indicizzazione", queued: "In coda", running: "In corso", done: "Completato", error: "Errore", cancelled: "Annullato" };
 const statusLabel = (st) => STATUS_IT[st] || st;
 const fmtTs = (s) => { if (!s) return ""; const d = new Date(s); if (isNaN(d)) return s.replace("T", " ").slice(0, 16); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
@@ -496,7 +496,7 @@ async function openEmail(id) {
   $("#v-src").href = `/api/emails/${id}/source`;
   $("#v-frame").src = `/api/emails/${id}/html`;
   $("#v-atts").innerHTML = e.parts.filter((p) => p.is_attachment).map((p) =>
-    `<a class="att" href="/api/emails/${id}/parts/${encodeURIComponent(p.path || "1")}" title="${esc(p.content_type)}">📎 ${esc(p.filename || "senza nome")} <small>${fmtBytes(p.size)}${p.ocr ? " · OCR" : ""}</small></a>`).join("");
+    `<a class="att" data-file="${esc(p.filename || '')}" href="/api/emails/${id}/parts/${encodeURIComponent(p.path || "1")}" title="${esc(p.content_type)}">📎 ${esc(p.filename || "senza nome")} <small>${fmtBytes(p.size)}${p.ocr ? " · OCR" : ""}</small></a>`).join("");
   $("#v-headers").innerHTML = `<table>${e.headers.map((h) => `<tr><td>${esc(h.name)}</td><td>${esc(h.value)}</td></tr>`).join("")}</table>`;
   $("#v-parts").innerHTML = e.parts.map((p) => `
     <div class="part">
@@ -541,6 +541,48 @@ $("#del-local").addEventListener("change", (e) => {
   $("#del-local-warn").classList.toggle("hidden", !e.target.checked);
   $("#del-go").classList.add("hidden");  // va rifatta la simulazione con la nuova opzione
   $("#del-result").classList.add("hidden");
+});
+const bilingual=(it,en)=>document.documentElement.lang==="en"?en:it;
+$("#deposit-auto").onchange=async e=>{
+  const box=e.target;
+  if(box.checked && !confirm(bilingual("Eseguire automaticamente anche le azioni di eliminazione dei filtri sui nuovi messaggi depositati?","Automatically run filter actions, including deletions, on new deposits?"))){
+    box.checked=false; return;
+  }
+  try { await api("/api/deposit/filters",{method:"POST",body:{enabled:box.checked}}); }
+  catch(err){ box.checked=!box.checked; toast(err.message); }
+};
+$("#v-atts").addEventListener("click",ev=>{
+  const link=ev.target.closest("a.att");
+  if(!link || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+  const name=link.dataset.file, mime=link.title;
+  if(!/\.(pdf|doc[xm]?|xls[xmb]?|ppt[xm]?|pps[xm]?|od[stp]|rtf)$/i.test(name)
+     && !/^application\/(pdf|rtf|msword|vnd\.(ms-|openxmlformats-|oasis\.opendocument\.(text|spreadsheet|presentation)))/i.test(mime)) return;
+  ev.preventDefault();
+  const dlg=$("#document-preview"),frame=dlg.querySelector("iframe"),view=dlg.querySelector(".view");
+  const download=dlg.querySelector("a"),info=dlg.querySelector("p"),abort=new AbortController();
+  dlg.querySelector("strong").textContent=name||mime;
+  view.textContent=bilingual("Anteprima","Preview");
+  download.textContent=bilingual("Scarica originale","Download original");
+  download.href=link.href;
+  info.textContent=""; view.disabled=false;
+  const close=dlg.querySelector(".close");
+  close.title=bilingual("Chiudi","Close");close.onclick=()=>dlg.close();
+  let url;
+  dlg.onclose=()=>{abort.abort();frame.hidden=true;frame.removeAttribute("src");if(url)URL.revokeObjectURL(url)};
+  view.onclick=async()=>{
+    view.disabled=true;
+    info.textContent=bilingual("Preparazione anteprima…","Preparing preview…");
+    try {
+      const r=await fetch(link.href+"?preview=1",{signal:abort.signal});
+      if(!r.ok || !r.headers.get("Content-Type")?.startsWith("application/pdf"))throw Error();
+      const blob=await r.blob();
+      if(abort.signal.aborted)return;
+      frame.src=url=URL.createObjectURL(blob);frame.hidden=false;info.textContent="";
+    }catch(err){
+      if(!abort.signal.aborted)info.textContent=bilingual("Anteprima non disponibile. Per i documenti Office occorre LibreOffice. Puoi scaricare l’originale.","Preview unavailable. Office documents require LibreOffice. You can download the original.");
+    }
+  };
+  dlg.showModal();
 });
 $("#imap-enabled").addEventListener("change", async (e) => {
   try {
@@ -835,12 +877,14 @@ async function loadImport() {
   $("#import-roots").innerHTML = roots.length ? roots.map((r) => `<button data-root="${r.id}">📁 ${esc(r.label)}</button>`).join("")
     : '<div class="card">Nessuna cartella di import disponibile. Indica le cartelle in <code>MailArchiver.ini</code> (sezione <code>[importazione]</code>) e riavvia il programma.</div>';
   $$("#import-roots [data-root]").forEach((b) => b.addEventListener("click", () => { browse.root = b.dataset.root; browse.label = b.textContent; browse.path = ""; loadBrowse(); }));
+  $("#deposit-auto").checked=c.deposit_auto;
+  $("#deposit-label").textContent=bilingual("Applica automaticamente i filtri in blocco dopo 15 secondi di inattività","Automatically apply filters in batches after 15 seconds of inactivity");
   $("#imap-enabled").checked = c.imap_enabled;
   $("#imap-state").textContent = c.imap_running ? "· in ascolto" : c.imap_enabled ? "· in avvio…" : "· spento";
   const host = c.imap_bind === "0.0.0.0" ? location.hostname : c.imap_bind;
   $("#imap-info").innerHTML = c.imap_enabled ? `
     Aggiungi al tuo client di posta (Thunderbird, Outlook…) un account IMAP con server <code>${esc(host)}</code>,
-    porta <code>${esc(c.imap_port)}</code>, <b>nessuna crittografia</b> (password normale), utente <code>${esc(c.imap_user)}</code>
+    porta <code>${esc(c.imap_port)}</code>, <b>${c.imap_tls?"STARTTLS":bilingual("nessuna crittografia","no encryption")}</b> (password normale), utente <code>${esc(c.imap_user)}</code>
     e password <code>${esc(c.imap_password)}</code>. Per l'invio (SMTP) indica un server qualsiasi: non viene usato.<br>
     Le cartelle appaiono <b>sempre vuote</b>: trascina (copia o sposta) le email in INBOX o in cartelle che crei; vengono archiviate
     nella cartella <code>IMAP/&lt;nome&gt;</code> e il server conferma solo dopo il salvataggio.`
@@ -1248,7 +1292,7 @@ $("#range-form").addEventListener("submit", (e) => {
 });
 
 // ---------------------------------------------------------------- attività
-const JOB_NAMES = { takeout_link:"Google Takeout · Gmail", filter_run: "Azioni del filtro", move_folder: "Spostamento cartella", assign_folder: "Assegnazione cartella", export_selection: "Esportazione selezione", archive_delete: "Eliminazione dall'archivio", vacuum: "Compattazione database", import_path: "Importazione", imap_sync: "Sincronizzazione IMAP", imap_delete: "Cancellazione dal server", export: "Esportazione", import_archive: "Import esportazione", reindex: "Reindicizzazione" };
+const JOB_NAMES = { deposit:"Deposito IMAP", takeout_link:"Google Takeout · Gmail", filter_run: "Azioni del filtro", move_folder: "Spostamento cartella", assign_folder: "Assegnazione cartella", export_selection: "Esportazione selezione", archive_delete: "Eliminazione dall'archivio", vacuum: "Compattazione database", import_path: "Importazione", imap_sync: "Sincronizzazione IMAP", imap_delete: "Cancellazione dal server", export: "Esportazione", import_archive: "Import esportazione", reindex: "Reindicizzazione" };
 function jobDetail(j) {
   const d = jobDetail0(j) || "";
   return j.params && j.params.filter ? `filtro «${j.params.filter}»${d ? " · " + d : ""}` : d;
@@ -1586,7 +1630,7 @@ function renderJobs(jobs) {
   });
 }
 function updateJobsBadge(jobs) {
-  const n=jobs.filter(j=>["queued","running","paused","pausing","waiting","indexing"].includes(j.status)).length;
+  const n=jobs.filter(j=>["queued","running","paused","pausing","waiting","indexing","collecting"].includes(j.status)).length;
   const b=$("#jobs-badge");
   b.textContent=n;
   b.classList.toggle("hidden",!n);

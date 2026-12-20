@@ -91,7 +91,12 @@ Dalla stessa pagina puoi eliminare dal server le email già archiviate (prima un
 +Server IMAP di deposito
 Serve a portare nell'archivio email che hai nel client di posta (Thunderbird, Outlook), semplicemente trascinandole. Nella pagina «Importa» spunta «Attiva il server IMAP di deposito»: sotto compaiono i dati da usare. Nel client di posta aggiungi un nuovo account IMAP con server 127.0.0.1, porta 1143, nessuna crittografia (password normale), utente e password indicati nella pagina; per l'invio indica un server qualsiasi, non viene usato.
 Le cartelle di questo account appaiono sempre vuote. Copia o sposta le email in INBOX o in cartelle che crei: vengono archiviate identiche nella cartella «IMAP/<nome cartella>» e il client riceve la conferma solo dopo il salvataggio, quindi anche uno «sposta» non perde messaggi.
-Le impostazioni sono nella sezione [imap_deposito] di MailArchiver.ini (porta, indirizzo, utente, password). La connessione non è cifrata: lascia indirizzo = 127.0.0.1 se non ti serve depositare da altri PC. Spegni il server quando non lo usi.
+[imap_deposito]
+Per il deposito usa certificato e chiave con la catena PEM e la chiave privata PEM senza passphrase. Limita la lettura della chiave all’utente del programma. Riavvia e seleziona STARTTLS nel client. Con un solo percorso o dati non validi il servizio non parte. Senza entrambi i percorsi resta in chiaro, da usare solo su localhost.
+
+Con filtri attivi, le nuove email del deposito vengono raggruppate in Attività per l’anteprima e la conferma. In Importa puoi attivare l’esecuzione automatica per i nuovi depositi. Il controllo periodico avvia il blocco dopo almeno 15 secondi senza nuovi arrivi. Anche le eliminazioni configurate saranno automatiche.
++Anteprime e indicizzazione
+Per PDF e documenti Office scegli Anteprima o Scarica originale. Per Office installa LibreOffice. Sono supportati anche .tar.bz2, .tbz2 e .tar.xz. ImageMagick isola la decodifica delle immagini prima dell’OCR. Per altri formati è facoltativo Tika App con Java 17. Configura libreoffice, magick, tika e java in [strumenti].
 =8. Cercare
 Accanto all’icona del tema scegli IT o EN per forzare la lingua. Auto segue la lingua del browser. Italiano se la prima lingua è italiano, inglese negli altri casi. Ricarica dopo una modifica.
 Choose IT or EN next to the theme icon. Auto follows your preferred browser language. Italian is used for Italian locales and English for all others. Reload after changing your preference.

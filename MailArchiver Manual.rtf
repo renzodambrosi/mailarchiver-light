@@ -88,7 +88,11 @@
 \pard\keepn\sb180\sa80\b IMAP deposit server\b0\par
 \pard\sa120 To archive mail from Thunderbird or Outlook by dragging it, open Import and select \u8220?Enable IMAP deposit server\u8221?. Add an IMAP account in the mail client using server 127.0.0.1, port 1143, no encryption, normal password and the credentials shown on Import. Any outgoing server will do because the application does not send mail.\par
 \pard\sa120 The folders always appear empty. Copy or move messages to INBOX or folders you create. The archive stores them unchanged under IMAP/<folder name>. The client receives confirmation only after saving. Try copying a message first.\par
-\pard\sa120 Settings are in [imap_deposito] in MailArchiver.ini (porta, indirizzo, utente, password). The connection is unencrypted. Keep indirizzo = 127.0.0.1 for local use and turn the server off when idle.\par
+\pard\sa120 [imap_deposito]\par
+\pard\sa120 Set certificato and chiave to a PEM chain and unencrypted PEM private key. Restrict key access to the application user. Restart and select STARTTLS in the client. An incomplete or invalid pair prevents startup. Without both settings the connection is unencrypted, for localhost only.\par
+\pard\sa120 When filters are active, new deposits are grouped under Jobs for preview and confirmation. Enable automatic filtering for new deposits under Import. A periodic check processes the batch after at least 15 seconds of inactivity. Configured deletions will also run automatically.\par
+\pard\keepn\sb180\sa80\b Preview and indexing\b0\par
+\pard\sa120 Choose Preview or Download original for PDF and Office attachments. Install LibreOffice for Office preview. Imports also support .tar.bz2, .tbz2 and .tar.xz. ImageMagick isolates image decoding before OCR. Tika App with Java 17 is optional for other formats. Set libreoffice, magick, tika and java under [strumenti].\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 8. Searching\b0\fs22\cf0\par
 \pard\sa120 Choose IT or EN next to the theme icon. Auto uses Italian when the browser prefers Italian and English otherwise. Reload after changing your browser preference.\par
 \pard\sa120 Use the circular theme icon to select Automatic (follow the system), Light or Dark. Your browser remembers the choice for this address.\par

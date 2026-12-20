@@ -13,18 +13,19 @@ CURL = $(TP)/curl-win
 
 DEFS = -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DCURL_STATICLIB
 LDFLAGS = -municode -static -static-libgcc -static-libstdc++ -s
-LIBS = $(CURL)/lib/libcurl.a third_party/sodium-win/lib/libsodium.a -lws2_32 -lcrypt32 -lbcrypt -lsecur32 -liphlpapi -lnormaliz -lshell32 -lole32 -luser32 -ladvapi32 -lshlwapi -ldnsapi
+WINLIBS ?= $(if $(filter Windows_NT,$(OS)),/mingw64,build/win-libs/mingw64)
+LIBS = $(CURL)/lib/libcurl.a third_party/sodium-win/lib/libsodium.a $(WINLIBS)/lib/libssl.a $(WINLIBS)/lib/libcrypto.a $(WINLIBS)/lib/libbz2.a $(WINLIBS)/lib/liblzma.a -lgdi32 -lws2_32 -lcrypt32 -lbcrypt -lsecur32 -liphlpapi -lnormaliz -lshell32 -lole32 -luser32 -ladvapi32 -lshlwapi -ldnsapi
 
-EXTRA_INC = -I$(CURL)/include -Ithird_party/sodium-win/include -DSODIUM_STATIC
+EXTRA_INC = -I$(CURL)/include -Ithird_party/sodium-win/include -DSODIUM_STATIC -DLZMA_API_STATIC -I$(WINLIBS)/include
 RES = $(B)/res.o
 EXT = .exe
 else
 UNIX_LIBS ?= -lcurl -lsodium -pthread
-LIBS = $(UNIX_LIBS) -lresolv
+LIBS = $(UNIX_LIBS) -lresolv -lssl -lcrypto -llzma -lbz2
 ifeq ($(PLATFORM),macos)
 LIBS += -liconv
-EXTRA_INC = -I$(shell brew --prefix libsodium)/include
-LDFLAGS = -L$(shell brew --prefix libsodium)/lib
+EXTRA_INC = -I$(shell brew --prefix libsodium)/include -I$(shell brew --prefix openssl)/include -I$(shell brew --prefix xz)/include
+LDFLAGS = -L$(shell brew --prefix libsodium)/lib -L$(shell brew --prefix openssl)/lib -L$(shell brew --prefix xz)/lib
 endif
 endif
 DEFS += -DAPP_VERSION='"$(VERSION)"'

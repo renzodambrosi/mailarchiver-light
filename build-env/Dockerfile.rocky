@@ -1,5 +1,5 @@
 FROM rockylinux/rockylinux:9
-RUN dnf -y --enablerepo=crb install gcc-c++ make python3 rpm-build libcurl-devel libgsf-devel zlib-devel pkgconf-pkg-config tar gzip xz patch diffutils which && dnf clean all
+RUN dnf -y --enablerepo=crb install gcc-c++ make python3 rpm-build libcurl-devel openssl-devel xz-devel bzip2-devel libgsf-devel zlib-devel pkgconf-pkg-config tar gzip xz patch diffutils which && dnf clean all
 WORKDIR /deps
 RUN dnf -y install autoconf automake libtool && dnf clean all
 COPY libsodium_1.0.18.orig.tar.gz libsodium_1.0.18-1+deb13u1.debian.tar.xz libpst.tar.gz ./

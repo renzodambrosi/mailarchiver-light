@@ -17,6 +17,9 @@ static void closesocket(int fd){shutdown(fd,SHUT_RDWR);close(fd);}
 #endif
 
 #include <atomic>
+#include <memory>
+#include <openssl/ssl.h>
+#include "jobs.h"
 #include <chrono>
 #include <mutex>
 #include <optional>
@@ -47,7 +50,21 @@ struct ProtocolError : std::runtime_error {
 };
 
 // ---------------------------------------------------------------- socket
+using TLSContext=std::unique_ptr<SSL_CTX,decltype(&SSL_CTX_free)>;
+TLSContext make_context() {
+    TLSContext ctx(SSL_CTX_new(TLS_server_method()),SSL_CTX_free);
+    if(ctx) SSL_CTX_set_default_passwd_cb(ctx.get(),[](char*,int,int,void*)->int{return 0;});
+    if(!ctx || !SSL_CTX_set_min_proto_version(ctx.get(),TLS1_2_VERSION) ||
+       SSL_CTX_use_certificate_chain_file(ctx.get(),util::path_u8(settings.tls_cert).c_str())!=1 ||
+       SSL_CTX_use_PrivateKey_file(ctx.get(),util::path_u8(settings.tls_key).c_str(),SSL_FILETYPE_PEM)!=1 ||
+       SSL_CTX_check_private_key(ctx.get())!=1)
+        throw std::runtime_error("IMAP STARTTLS: invalid PEM certificate or private key");
+    return ctx;
+}
+bool requires_tls(){return !settings.tls_cert.empty() || !settings.tls_key.empty();}
+
 class Sock {
+    std::unique_ptr<SSL,decltype(&SSL_free)> tls_{nullptr,SSL_free};
 public:
     explicit Sock(SOCKET s) : s_(s) {
 #ifdef _WIN32
@@ -57,12 +74,22 @@ public:
 #endif
         setsockopt(s_, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tmo), sizeof tmo);
     }
-    ~Sock() { closesocket(s_); }
+    ~Sock() { tls_.reset(); closesocket(s_); }
+    bool encrypted() const { return bool(tls_); }
+    void upgrade(const std::string& tag) {
+        if(pos_!=buf_.size()) throw std::runtime_error("IMAP: unexpected data before TLS");
+        auto ctx=make_context();
+        std::unique_ptr<SSL,decltype(&SSL_free)> session(SSL_new(ctx.get()),SSL_free);
+        if(!session || SSL_set_fd(session.get(),int(s_))!=1) throw std::runtime_error("TLS setup failed");
+        send(tag+" OK Begin TLS negotiation");
+        if(SSL_accept(session.get())!=1) throw std::runtime_error("TLS handshake failed");
+        tls_=std::move(session);
+    }
     void send(const std::string& line) {
         std::string d = line + "\r\n";
         size_t off = 0;
         while (off < d.size()) {
-            int n = ::send(s_, d.data() + off, int(std::min<size_t>(d.size() - off, 1 << 20)), 0);
+            int n = tls_ ? SSL_write(tls_.get(),d.data()+off,int(std::min<size_t>(d.size()-off,1<<20))) : ::send(s_, d.data() + off, int(std::min<size_t>(d.size() - off, 1 << 20)), 0);
             if (n <= 0) throw std::runtime_error("connessione chiusa");
             off += size_t(n);
         }
@@ -100,7 +127,7 @@ private:
     }
     bool fill() {
         char tmp[65536];
-        int n = recv(s_, tmp, sizeof tmp, 0);
+        int n = tls_ ? SSL_read(tls_.get(),tmp,sizeof tmp) : recv(s_, tmp, sizeof tmp, 0);
         if (n <= 0) return false;
         buf_.append(tmp, size_t(n));
         return true;
@@ -263,6 +290,7 @@ public:
             } catch (const ProtocolError& e) {
                 sock_.send(tag + " BAD " + e.what());
             } catch (const std::exception& e) {
+                if(cmd=="STARTTLS") return; // A failed TLS handshake must close the connection.
                 LOG("IMAP deposito: errore nel comando " << cmd << ": " << e.what());
                 sock_.send(tag + " NO errore interno: " + util::truncate_utf8(e.what(), 200));
             }
@@ -276,7 +304,7 @@ private:
 
     std::string caps() const {
         std::string c = "IMAP4rev1 LITERAL+ IDLE NAMESPACE ID UIDPLUS UNSELECT ENABLE SPECIAL-USE CHILDREN";
-        if (state_ == "nonauth") c += " AUTH=PLAIN";
+        if (state_ == "nonauth") c += (requires_tls() && !sock_.encrypted()) ? " STARTTLS LOGINDISABLED" : " AUTH=PLAIN";
         return c;
     }
 
@@ -325,7 +353,16 @@ private:
             return false;
         }
         if (cmd == "ID") { sock_.send("* ID (\"name\" \"mailarchiver\")"); return ok(tag, "ID completato"); }
-        if (cmd == "STARTTLS") { sock_.send(tag + " BAD STARTTLS non disponibile"); return true; }
+        if (cmd == "STARTTLS") {
+            if(state_!="nonauth" || !requires_tls() || sock_.encrypted() || !args.empty())
+                sock_.send(tag+" BAD STARTTLS unavailable");
+            else sock_.upgrade(tag);
+            return true;
+        }
+        if(requires_tls() && !sock_.encrypted() && (cmd=="LOGIN" || cmd=="AUTHENTICATE")) {
+            sock_.send(tag+" NO [PRIVACYREQUIRED] STARTTLS required");
+            return true;
+        }
         if (state_ == "nonauth") {
             if (cmd == "LOGIN") {
                 if (args.size() < 2) throw ProtocolError("LOGIN richiede utente e password");
@@ -495,6 +532,19 @@ private:
         {
             db::Tx tx;
             auto r = store::store_message(data.s, {loc}, idate, seen, flagged);
+            if(r.is_new) {
+                db::run("UPDATE emails SET filters_applied=1 WHERE id=?",r.id);
+                if(db::scalar("SELECT EXISTS(SELECT 1 FROM filters WHERE enabled=1 AND json_array_length(actions)>0)")) {
+                    bool automatic=db::meta_get("deposit_auto","0")=="1";
+                    auto job=db::scalar("SELECT coalesce(max(id),0) FROM jobs WHERE type='deposit' AND status=?",
+                                        automatic?"collecting":"waiting");
+                    if(!job) job=jobs::enqueue("deposit",json::object());
+                    db::run("INSERT INTO sync_members(job_id,email_id) VALUES(?,?)",job,r.id);
+                    db::run("UPDATE jobs SET status=?,result=json_object('new',(SELECT count(*) FROM sync_members WHERE job_id=?)),"
+                            "message='IMAP APPEND',params=json_object('last_append',?) WHERE id=?",
+                            automatic?"collecting":"waiting",job,util::now(),job);
+                }
+            }
             uid = db::scalar("SELECT max(id) FROM email_locations WHERE email_id=? AND source_type='imap-in'", r.id);
             tx.commit();
         }
@@ -505,6 +555,10 @@ private:
 
 // ---------------------------------------------------------------- avvio/arresto
 bool start_listener() {
+    if(requires_tls()) {
+        try { make_context(); }
+        catch(const std::exception& e){ LOG(e.what()); return false; }
+    }
     addrinfo hints{}, *res = nullptr;
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;

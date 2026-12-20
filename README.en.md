@@ -129,7 +129,7 @@ sudo apt update
 sudo apt install ca-certificates libgcc-s1 xdg-utils
 sudo apt install libcurl4t64 || sudo apt install libcurl4
 # Build dependencies
-sudo apt install git build-essential python3 libcurl4-openssl-dev libsodium-dev
+sudo apt install git build-essential python3 libcurl4-openssl-dev libsodium-dev libssl-dev liblzma-dev libbz2-dev
 # Optional tools
 sudo apt install poppler-utils ghostscript pst-utils tesseract-ocr \
   tesseract-ocr-ita tesseract-ocr-eng tesseract-ocr-fra tesseract-ocr-deu
@@ -151,7 +151,7 @@ On both **Fedora** and **Rocky**, run
 
 ```bash
 sudo dnf install ca-certificates libgcc libcurl xdg-utils
-sudo dnf install git make gcc gcc-c++ python3 libcurl-devel libsodium-devel
+sudo dnf install git make gcc gcc-c++ python3 libcurl-devel libsodium-devel openssl-devel xz-devel bzip2-devel
 make -j4 PLATFORM=linux CXX=g++
 ./build/linux/MailArchiver
 ```
@@ -173,7 +173,7 @@ If [OCR models](https://packages.fedoraproject.org/pkgs/tesseract-tessdata/tesse
 Install the Apple tools with `xcode-select --install` and then [Homebrew](https://brew.sh/). From the project folder run
 
 ```bash
-brew install python libsodium
+brew install python libsodium openssl xz
 brew install poppler tesseract tesseract-lang ghostscript libpst
 make -j4 PLATFORM=macos CXX=clang++ CC=clang
 ./build/macos/MailArchiver
@@ -295,17 +295,39 @@ For **Gmail**, enable two-step verification and create a [Google app password](h
 
 ### Optional IMAP deposit server
 
-In **Import**, select **Enable IMAP deposit server**. In Thunderbird or Outlook add an IMAP account using `127.0.0.1`, port `1143`, **no encryption** and the username and password shown on that page. The password is generated automatically unless set in the INI. Folders always appear empty. Copy or move messages to INBOX or folders created in the client. The server stores them byte for byte under `IMAP/<name>` and confirms only after saving. Test with a copy first.
+In **Import**, select **Enable IMAP deposit server**. In Thunderbird or Outlook add an IMAP account using `127.0.0.1`, port `1143`, **STARTTLS if configured** and the username and password shown on that page. The password is generated automatically unless set in the INI. Folders always appear empty. Copy or move messages to INBOX or folders created in the client. The server stores them byte for byte under `IMAP/<name>` and confirms only after saving. Test with a copy first.
 
 ```ini
 [imap_deposito]
+certificato =
+chiave =
 porta = 1143
-; 0.0.0.0 to accept other network clients (UNENCRYPTED)
+; Set both paths to require STARTTLS
 indirizzo = 127.0.0.1
 utente = archivio
 ; blank = automatically generated
 password =
 ```
+
+### Preview and import
+
+Click a PDF or Office document to choose **Preview** or **Download original**. LibreOffice converts supported Office documents to a temporary PDF. The download keeps the original bytes even if conversion fails. TAR archives compressed with BZip2 or XZ (`.tar.bz2`, `.tbz2`, `.tar.xz`) are streamed.
+
+[ImageMagick](https://imagemagick.org/script/download.php) decodes images, including pictures embedded in documents, in a separate resource-limited process before Tesseract. Without ImageMagick, OCR uses Tesseract directly. Install `imagemagick libreoffice` on Debian/Ubuntu or `ImageMagick libreoffice` on Fedora. Rocky may require EPEL for ImageMagick. On Windows place tools with their libraries under `strumenti` or set their paths in `[strumenti]`.
+
+For a fallback when other parsers return no text, install Java 17 and the full [Tika App](https://repo.maven.apache.org/maven2/org/apache/tika/tika-app/3.4.0/) (tested with `tika-app-3.4.0.jar`). Save it as `strumenti/tika-app.jar` or set `tika`. Each fallback starts a local JVM. Tika Server is unnecessary.
+
+```ini
+[strumenti]
+tika =
+java =
+magick =
+libreoffice =
+```
+
+Set `certificato` and `chiave` to a PEM chain and unencrypted PEM private key. Restrict key access to the application user. Restart and select STARTTLS in the client. An incomplete or invalid pair prevents startup. Without both settings the connection is unencrypted, for localhost only.
+
+When filters are active, new deposits are grouped under Jobs for preview and confirmation. Enable automatic filtering for new deposits under Import. A periodic check processes the batch after at least 15 seconds of inactivity. Configured deletions will also run automatically.
 
 ## 3. Building on Windows
 
@@ -332,7 +354,7 @@ The project uses C++17. Libraries in `third_party/` are linked statically.
    ```
    If the window closes, reopen it and repeat `pacman -Syu`. Then run
    ```bash
-   pacman -S --needed git make python mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja
+   pacman -S --needed git make python mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-openssl mingw-w64-x86_64-bzip2 mingw-w64-x86_64-xz
    ```
 4. Download the project and build it.
    ```bash
@@ -349,7 +371,8 @@ Leaving `CROSS=` empty selects the MSYS2 g++, gcc and windres tools instead of t
 ### 3b. Cross-compile from Debian with MinGW-w64
 
 ```bash
-sudo apt install make python3 g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
+sudo apt install make python3 g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 zstd curl
+sh build-env/windows-libs.sh
 make PLATFORM=windows -j4
 x86_64-w64-mingw32-objdump -p build/windows/MailArchiver.exe | grep 'DLL Name'
 ```
@@ -408,7 +431,7 @@ Standard Linux builds depend on the build system’s libraries including libsodi
 
 - **Export the entire archive** defaults to SQLite and creates a .sqlite snapshot. Restore it by replacing `dati/archivio.sqlite` while the application is closed.
 - Choose EML by folder or one mbox per folder to download a ZIP containing the folder tree. Each message appears in all its assigned folders. Single mbox and gzip-compressed mbox include each message once. These four formats omit local trash without content, text indexes and OCR results for images and PDFs. Reimporting requires indexing again. Use SQLite for a full backup.
-- The deposit server uses plain IMAP without STARTTLS or IMAPS. It listens only on 127.0.0.1 by default.
+- The deposit service supports explicit STARTTLS, without implicit IMAPS.
 - Compressed RTF bodies in RTF-only .msg files are not decoded.
 
 ## Boolean search and regular expressions

@@ -50,6 +50,7 @@ struct Settings {
 
     // [strumenti]: percorso completo degli eseguibili (vuoto = non disponibile)
     fs::path tools_dir;
+    fs::path tls_cert, tls_key, java, tika, magick;
     fs::path tesseract, tessdata, pdftotext, pdftoppm, ghostscript, libreoffice, readpst;
 
     // [microsoft] OAuth2 (facoltativo)

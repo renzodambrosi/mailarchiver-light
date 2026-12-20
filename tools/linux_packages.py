@@ -20,7 +20,7 @@ def build_deb(stage,version):
     glibc=max(tuple(map(int,v.split("."))) for v in re.findall(r"GLIBC_([0-9.]+)",symbols))
     minimum=".".join(map(str,glibc))
     deb=[f"libc6 (>= {minimum})","libgcc-s1","libcurl4t64 | libcurl4","ca-certificates",
-         "xdg-utils","x-terminal-emulator","poppler-utils","ghostscript","pst-utils","tesseract-ocr"]
+         "libssl3 | libssl3t64","libbz2-1.0","liblzma5","imagemagick","xdg-utils","x-terminal-emulator","poppler-utils","ghostscript","pst-utils","tesseract-ocr"]
     deb.extend("tesseract-ocr-"+lang for lang in LANGS)
     if "libsodium.so." in needed:
         soname=re.search(r"libsodium\.so\.(\d+)",needed).group(1)

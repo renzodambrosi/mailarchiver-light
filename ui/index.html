@@ -200,7 +200,7 @@
   <p class="hint">Per scegliere le cartelle, modifica la sezione <code>[importazione]</code> del file e riavvia il programma.
     Se non indichi cartelle, trovi <code>importa</code> accanto al file INI<span id="import-windows-defaults" hidden>, la cartella utente e i dischi</span>.</p>
   <p class="hint">Puoi importare intere cartelle, sottocartelle comprese, oppure file <b>.eml .emlx .msg .mbox</b>
-    (anche Google Takeout, con le etichette come cartelle), <b>.pst .ost</b> (richiedono readpst) e archivi <b>.zip .tar.gz .tgz</b>.</p>
+    (anche Google Takeout, con le etichette come cartelle), <b>.pst .ost</b> (richiedono readpst) e archivi <b>.zip .tar .tar.gz .tgz .tar.bz2 .tbz2 .tar.xz</b>.</p>
   <p class="hint">Thunderbird: riconoscimento automatico mbox e Maildir. Importa la cartella dell’account per mantenere la gerarchia .sbd oppure scegli la singola casella o il suo indice .msf. Servono i messaggi locali. In Maildir vengono lette cur e new, esclusa tmp.</p>
   <p class="hint">Se ci sono email nuove e filtri con azioni attive, al termine vai in Attività e scegli Applica filtri oppure Concludi senza filtri. I duplicati sono esclusi.</p>
   <div class="card" id="takeout">
@@ -224,6 +224,7 @@
   <h2>Server IMAP di deposito</h2>
   <label class="chk imap-toggle"><input type="checkbox" id="imap-enabled"> Attiva il server IMAP di deposito
     <span id="imap-state" class="hint"></span></label>
+  <label class="chk"><input type="checkbox" id="deposit-auto"><span id="deposit-label"></span></label>
   <div id="imap-info" class="card"></div>
 
 </section>
@@ -470,6 +471,10 @@
 </div>
 
 <!-- ============ SINCRONIZZAZIONE ============ -->
+<dialog id="document-preview">
+  <header><strong></strong><button type="button" class="view"></button><a download></a><button type="button" class="close">×</button></header>
+  <p role="status"></p><iframe title="PDF" hidden></iframe>
+</dialog>
 <dialog id="preview-dlg">
   <h3>Anteprima filtri</h3>
   <div id="preview-job" class="hint"></div>

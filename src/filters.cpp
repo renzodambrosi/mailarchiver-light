@@ -323,7 +323,7 @@ Preview plan(int64_t job, bool en) {
 json preview_batch(int64_t job,bool en) {
     db::exec("BEGIN");
     try {
-        if (!db::scalar("SELECT count(*) FROM jobs WHERE id=? AND status='waiting' AND type IN ('imap_sync','import_path')",job))
+        if (!db::scalar("SELECT count(*) FROM jobs WHERE id=? AND status='waiting' AND type IN ('imap_sync','import_path','deposit')",job))
             throw std::runtime_error("attività non in attesa");
         auto p=plan(job,en);
         db::exec("COMMIT");
@@ -347,7 +347,7 @@ void queue_automatic(int64_t job,json params,const json& result,const std::strin
 
 bool confirm_batch(int64_t job, bool apply, const std::string& token) {
     db::Tx tx;
-    auto row=db::row("SELECT params FROM jobs WHERE id=? AND type IN ('imap_sync','import_path') AND status='waiting'",job);
+    auto row=db::row("SELECT params FROM jobs WHERE id=? AND type IN ('imap_sync','import_path','deposit') AND status='waiting'",job);
     if (row.is_null()) return false;
     if (!apply) {
         db::run("DELETE FROM sync_members WHERE job_id=?",job);
@@ -422,6 +422,16 @@ void start_loop() {
                     db::run("UPDATE jobs SET status='queued' WHERE status='indexing' AND NOT EXISTS "
                             "(SELECT 1 FROM sync_members m JOIN parts p ON p.email_id=m.email_id "
                             "WHERE m.job_id=jobs.id AND p.extract_status IN ('pending','running'))");
+                if(db::scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE status='collecting' AND type='deposit')")) {
+                    db::Tx tx;
+                    for(auto& row:db::rows("SELECT id,result FROM jobs WHERE status='collecting' AND type='deposit' "
+                                           "AND json_extract(params,'$.last_append')<=?",util::now()-15)) {
+                        if(db::meta_get("deposit_auto","0")=="1")
+                            queue_automatic(row["id"].get<int64_t>(),json::object(),row["result"],"IMAP APPEND");
+                        else db::run("UPDATE jobs SET status='waiting' WHERE id=?",row["id"].get<int64_t>());
+                    }
+                    tx.commit();
+                }
                 int n = apply_pending();
                 if (n) {
                     LOG("filtri: esaminate " << n << " email nuove");

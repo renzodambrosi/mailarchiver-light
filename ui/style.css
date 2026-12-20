@@ -291,3 +291,9 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .sync-bound { display:grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap:4px 8px; }
 .sync-bound label { grid-column:1 / -1; }
 .sync-bound input { min-width:0; width:100%; box-sizing:border-box; }
+
+#document-preview { width:min(94vw,64rem); max-height:94dvh; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:1rem }
+#document-preview::backdrop {background:#0008}
+#document-preview header {display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+#document-preview strong {flex:1;overflow-wrap:anywhere;min-width:8rem}
+#document-preview iframe {width:100%;height:72dvh;border:none}

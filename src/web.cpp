@@ -393,7 +393,7 @@ void email_html(int64_t id, bool remote, bool it, httplib::Response& res) {
     res.set_content(out, "text/html; charset=utf-8");
 }
 
-void email_part(int64_t id, const std::string& path, bool inline_, httplib::Response& res) {
+void email_part(int64_t id, const std::string& path, bool inline_, httplib::Response& res, bool preview=false) {
     std::string raw = store::load_raw(id);
     mime::Part root = mime::parse(raw);
     const mime::Part* found = nullptr;
@@ -404,6 +404,13 @@ void email_part(int64_t id, const std::string& path, bool inline_, httplib::Resp
     std::string data = mime::part_bytes(raw, *found);
     std::string ct = found->content_type.empty() ? "application/octet-stream" : found->content_type;
     std::string fn = found->filename.empty() ? "parte-" + path : found->filename;
+    if(preview) {
+        res.set_header("Cache-Control","private, no-store");
+        res.set_header("X-Content-Type-Options","nosniff");
+        res.set_header("Content-Disposition","inline; filename=preview.pdf");
+        res.set_content(extract::document_pdf(ct,fn,data),"application/pdf");
+        return;
+    }
     const auto image=preview_type(*found);
     if(inline_ && !image.empty()) ct=image;
     bool safe=inline_ && (!image.empty() || ct=="application/pdf" || ct=="text/plain");
@@ -725,7 +732,7 @@ void setup(httplib::Server& svr) {
         res.set_content(util::valid_utf8(raw) ? raw : util::to_utf8(raw, "windows-1252"), "text/plain; charset=utf-8");
     }));
     svr.Get(R"(/api/emails/(\d+)/parts/([^/]+))", wrap([](const httplib::Request& req, httplib::Response& res) {
-        email_part(id_param(req), util::url_decode(req.matches[2].str()), qparam(req, "inline", "0") == "1", res);
+        email_part(id_param(req), util::url_decode(req.matches[2].str()), qparam(req, "inline", "0") == "1", res, qparam(req,"preview","0")=="1");
     }));
     svr.Post("/api/emails/flags", wrap([](const httplib::Request& req, httplib::Response& res) {
         json b = body(req);
@@ -1142,7 +1149,7 @@ void setup(httplib::Server& svr) {
         res.set_header("Cache-Control","no-store");
         int64_t limit = std::max<int64_t>(1, std::min<int64_t>(std::stoll(qparam(req, "limit", "50")), 1000));
         auto rows = db::rows("SELECT id, type, params, status, progress, total, message, result, created_at, started_at, finished_at, cancel_requested "
-                                "FROM jobs WHERE status IN ('waiting','indexing','running','pausing','paused','queued') OR id IN "
+                                "FROM jobs WHERE status IN ('collecting','waiting','indexing','running','pausing','paused','queued') OR id IN "
                                 "(SELECT id FROM jobs ORDER BY id DESC LIMIT ?) ORDER BY id DESC", limit);
         for (auto& row : rows) {
             if (jobs::stopping(row["id"].get<int64_t>())) row["cancel_requested"]=1;
@@ -1260,6 +1267,14 @@ void setup(httplib::Server& svr) {
             throw HttpError(400,"tipo MIME non valido");
         send_json(res, {{"job_id", jobs::enqueue("reindex", {{"only_errors",errors},{"only_empty",empty},{"mime_type",type}})}});
     }));
+    svr.Post("/api/deposit/filters", wrap([](const httplib::Request& req,httplib::Response& res){
+        bool enabled=body(req).value("enabled",false);
+        db::Tx tx;
+        db::meta_set("deposit_auto",enabled?"1":"0");
+        if(!enabled) db::run("UPDATE jobs SET status='waiting' WHERE type='deposit' AND status='collecting'");
+        tx.commit();
+        res.set_content("{}","application/json");
+    }));
     svr.Post("/api/imap/enabled", wrap([](const httplib::Request& req, httplib::Response& res) {
         json b = body(req);
         bool on = b.value("enabled", false);
@@ -1274,6 +1289,8 @@ void setup(httplib::Server& svr) {
         for (auto& [k, v] : settings.tools_status()) tools[k] = v.empty() ? json(nullptr) : json(v);
         send_json(res, {{"lang_priority", settings.lang_priority}, {"ocr_enabled", settings.ocr_enabled}, {"tz", "locale"},
                         {"dedup_mode", settings.dedup_mode}, {"ms_oauth", !settings.ms_client_id.empty()}, {"ms_redirect_uri", settings.ms_redirect_uri},
+                        {"deposit_auto",db::meta_get("deposit_auto","0")=="1"},
+                        {"imap_tls",!settings.tls_cert.empty() || !settings.tls_key.empty()},
                         {"imap_enabled", imap_server::is_enabled()}, {"imap_running", imap_server::is_running()},
                         {"imap_port", settings.imap_server_port}, {"imap_bind", settings.imap_server_bind},
                         {"imap_user", imap_server::user()}, {"imap_password", imap_server::password()}, {"version", APP_VERSION},

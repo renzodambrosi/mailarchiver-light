@@ -80,8 +80,11 @@ pdf_min_caratteri_pagina = 40
 escludi_cartelle = \Trash,\Junk
 
 [imap_deposito]
+; PEM: per richiedere STARTTLS impostare entrambi i percorsi
+certificato =
+chiave =
 ; Server IMAP "di deposito": si accende dalla pagina Importa. Nel client di posta (Thunderbird, Outlook)
-; aggiungi un account IMAP con server 127.0.0.1, questa porta, nessuna crittografia, utente e password
+; aggiungi un account IMAP con server 127.0.0.1, questa porta, STARTTLS se configurato, utente e password
 ; mostrati nella pagina Importa. Le email copiate o spostate nelle sue cartelle vengono archiviate.
 porta = 1143
 ; 127.0.0.1 = solo da questo computer (consigliato: la connessione non è cifrata)
@@ -91,6 +94,10 @@ utente = archivio
 password =
 
 [strumenti]
+; Tika App opzionale (JAR) e runtime Java. ImageMagick isola la decodifica prima di Tesseract.
+tika =
+java =
+magick =
 ; Programmi esterni. Se lasci vuoto vengono cercati nella cartella "strumenti"
 ; accanto all'exe e nei percorsi di installazione standard.
 cartella = strumenti
@@ -362,6 +369,20 @@ void Settings::load() {
     imap_server_user = get("imap_deposito", "utente", "archivio");
     imap_server_password = get("imap_deposito", "password");
     tools_dir = resolve(base_dir, get("strumenti", "cartella", "strumenti"));
+    auto optional_path=[&](const std::string& section,const std::string& key) {
+        auto value=get(section.c_str(),key.c_str());
+        return value.empty()?fs::path{}:resolve(base_dir,value);
+    };
+    tls_cert=optional_path("imap_deposito","certificato");
+    tls_key=optional_path("imap_deposito","chiave");
+    java=find_tool(get("strumenti","java"),tools_dir,{L"java.exe"},{});
+    tika=optional_path("strumenti","tika");
+    if(tika.empty() && fs::is_regular_file(tools_dir/"tika-app.jar",ec)) tika=tools_dir/"tika-app.jar";
+    magick=find_tool(get("strumenti","magick"),tools_dir,{L"magick.exe"},{});
+#ifndef _WIN32
+    if(magick.empty() && get("strumenti","magick").empty())
+        magick=find_tool("",tools_dir,{L"convert.exe"},{});
+#endif
     tesseract = find_tool(get("strumenti", "tesseract"), tools_dir, {L"tesseract.exe"},
                           program_files(L"Tesseract-OCR\\tesseract.exe"));
     std::string td = get("strumenti", "tessdata");
@@ -392,7 +413,7 @@ void Settings::load() {
 
 std::map<std::string, std::string> Settings::tools_status() const {
     auto s = [](const fs::path& p) { return p.empty() ? std::string() : util::path_u8(p); };
-    return {{"tesseract", s(tesseract)}, {"tessdata", s(tessdata)}, {"pdftotext", s(pdftotext)},
+    return {{"java",s(java)},{"tika",s(tika)},{"magick",s(magick)},{"tesseract", s(tesseract)}, {"tessdata", s(tessdata)}, {"pdftotext", s(pdftotext)},
             {"pdftoppm", s(pdftoppm)}, {"ghostscript", s(ghostscript)}, {"libreoffice", s(libreoffice)},
             {"readpst", s(readpst)}};
 }

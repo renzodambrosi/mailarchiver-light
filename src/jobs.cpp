@@ -195,7 +195,7 @@ static void loop() {
             ctx.flush(true);
             if (type=="imap_sync" || type=="import_path" || type=="integrity") ctx.checkpoint();
             if (active->close()) throw Cancelled();
-            if (type=="imap_sync" || type=="import_path") {
+            if (type=="imap_sync" || type=="import_path" || type=="deposit") {
                 db::Tx tx;
                 if (!params.contains("sync_filters") &&
                     db::scalar("SELECT EXISTS(SELECT 1 FROM sync_members WHERE job_id=?)",id) &&

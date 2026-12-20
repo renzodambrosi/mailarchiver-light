@@ -4,6 +4,8 @@
 
 namespace extract {
 
+std::string document_pdf(const std::string&,const std::string&,const std::string&);
+
 struct Result {
     std::string text, lang, method, error;
     std::string status = "done";  // done | skipped | error
