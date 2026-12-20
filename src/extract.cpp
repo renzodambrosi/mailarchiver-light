@@ -1,4 +1,8 @@
 #include "extract.h"
+#include <curl/curl.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -712,7 +716,36 @@ std::string convert_document(const std::string& data,const OfficeFormat& fmt) {
     auto uri=util::replace_all(util::url_encode(profile),"%2F","/");
     if(profile.size()>1 && profile[1]==':') uri="/"+util::replace_all(uri,"%3A",":");
     std::string out;
-    int rc=util::run_process({util::path_u8(settings.libreoffice),"-env:UserInstallation=file://"+uri,
+    int rc;
+    if(!settings.office_container.empty()){
+        std::vector<std::string> args={settings.office_container,"run","--rm","--pull=never",
+            "--network=none","--cap-drop=ALL","--security-opt=no-new-privileges",
+            "--read-only","--tmpfs","/tmp:rw,size=512m","--memory=1g","--pids-limit=128"};
+#ifndef _WIN32
+        for(auto& dir:util::split(std::getenv("PATH")?std::getenv("PATH"):"",':')){
+            auto candidate=fs::path(dir)/settings.office_container;
+            if(candidate.is_absolute() && access(candidate.c_str(),X_OK)==0){
+                args[0]=candidate.string();
+                break;
+            }
+        }
+        if(!fs::path(args[0]).is_absolute())throw std::runtime_error("Missing container runtime");
+        if(settings.office_container=="podman")args.push_back("--userns=keep-id");
+        args.insert(args.end(),{"--user",getuid()?std::to_string(getuid())+":"+std::to_string(getgid()):"65534:65534"});
+#else
+        args.insert(args.end(),{"--user","65534:65534"});
+#endif
+        args.insert(args.end(),{"--mount","type=bind,src="+util::path_u8(fs::absolute(in))+",dst=/doc"+fmt.ext+",readonly",
+            "--mount","type=bind,src="+util::path_u8(fs::absolute(dest))+",dst=/out",
+            "mailarchiver-office:1","timeout",std::to_string(std::max(1,settings.extract_timeout-5)),
+            "libreoffice","-env:UserInstallation=file:///tmp/profile","--headless","--norestore",
+            "--convert-to",fmt.target,"--outdir","/out","/doc"+fmt.ext});
+        rc=util::run_process(args,out,settings.extract_timeout);
+        auto result=dest/util::u8path("doc."+fmt.target);
+        if(rc==0 && !fs::is_symlink(result) && fs::is_regular_file(result))
+            fs::rename(result,dest/util::u8path("documento."+fmt.target));
+        else throw std::runtime_error("Office container failed");
+    }else rc=util::run_process({util::path_u8(settings.libreoffice),"-env:UserInstallation=file://"+uri,
         "--headless","--norestore","--convert-to",fmt.target,"--outdir",util::path_u8(dest),util::path_u8(in)},
         out,settings.extract_timeout);
     if(rc==-2) throw std::runtime_error("timeout (LibreOffice)");
@@ -794,7 +827,7 @@ Result native_extract(const std::string& ct, const std::string& fn, const std::s
 
 Result extract_inner(const std::string& ct, const std::string& fn, const std::string& charset,
                      const std::string& data, int depth) {
-    if(settings.libreoffice.empty() || data.empty() || data.size()>settings.max_extract_bytes)
+    if((settings.office_container.empty() && settings.libreoffice.empty()) || data.empty() || data.size()>settings.max_extract_bytes)
         return native_extract(ct,fn,charset,data,depth);
     Result r;
     try {
@@ -895,20 +928,47 @@ Result extract(const std::string& ct, const std::string& fn, const std::string& 
         Result r;
         try { r=extract_inner(ct,fn,charset,data,0); }
         catch(const std::exception& e){ r.status="error"; r.error=e.what(); }
-        if(!settings.tika.empty() && !data.empty() && data.size()<=settings.max_extract_bytes &&
+        if((settings.tika_port || !settings.tika.empty()) && !data.empty() && data.size()<=settings.max_extract_bytes &&
            util::trim(r.text).empty() && ct.rfind("image/",0)!=0 && !r.ocr &&
            ct.find("signature")==std::string::npos && r.error!="firma digitale") {
+            std::string text;
+            if(settings.tika_port){
+                auto url="http://127.0.0.1:"+std::to_string(settings.tika_port)+"/tika";
+                std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> client(curl_easy_init(),curl_easy_cleanup);
+                auto h=client.get();
+                if(!h)throw std::runtime_error("Tika HTTP initialization");
+                auto list=curl_slist_append(nullptr,"Accept: text/plain");
+                std::unique_ptr<curl_slist,decltype(&curl_slist_free_all)> headers(list,curl_slist_free_all);
+                curl_easy_setopt(h,CURLOPT_URL,url.c_str());
+                curl_easy_setopt(h,CURLOPT_PROXY,"");
+                curl_easy_setopt(h,CURLOPT_HTTPHEADER,list);
+                curl_easy_setopt(h,CURLOPT_TIMEOUT,long(settings.extract_timeout));
+                curl_easy_setopt(h,CURLOPT_CUSTOMREQUEST,"PUT");
+                curl_easy_setopt(h,CURLOPT_POSTFIELDS,data.data());
+                curl_easy_setopt(h,CURLOPT_POSTFIELDSIZE_LARGE,curl_off_t(data.size()));
+                curl_easy_setopt(h,CURLOPT_WRITEDATA,&text);
+                curl_easy_setopt(h,CURLOPT_WRITEFUNCTION,+[](char* p,size_t size,size_t count,void* arg)->size_t{
+                    auto& t=*static_cast<std::string*>(arg);
+                    if(t.size()+size*count>settings.max_index_chars*4)return 0;
+                    t.append(p,size*count);
+                    return size*count;
+                });
+                long status=0;
+                auto result=curl_easy_perform(h);
+                curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&status);
+                if(result!=CURLE_OK || status/100!=2)throw std::runtime_error("Tika HTTP failed");
+            }else{
             if(settings.java.empty() || !fs::is_regular_file(settings.tika))
                 throw std::runtime_error("Tika: Java or tika-app JAR missing");
             util::TempDir tmp(settings.work_dir);
             auto input=tmp.path/"attachment.bin";
             if(!util::write_file(input,data)) throw std::runtime_error("Tika: temporary file write failed");
-            std::string text;
             int rc=util::run_process({util::path_u8(settings.java),"-Xmx512m","-Djava.awt.headless=true",
                 "-Dfile.encoding=UTF-8","-jar",util::path_u8(settings.tika),"--text",util::path_u8(input)},
                 text,settings.extract_timeout,settings.max_index_chars*4,tmp.path);
             if(rc==-2) throw std::runtime_error("timeout (Apache Tika)");
             if(rc) throw std::runtime_error("Apache Tika failed: "+r.error);
+            }
             if(!util::trim(text).empty()){
                 r.status="done"; r.error.clear(); r.method="tika";
                 r.text=util::truncate_utf8(util::sanitize_utf8(text),settings.max_index_chars);
@@ -928,7 +988,7 @@ std::string document_pdf(const std::string& ct,const std::string& name,const std
     if(bytes.compare(0,5,"%PDF-")==0) return bytes;
     auto fmt=office_format(name,ct);
     if(fmt.ext.empty() || fmt.target=="odg") throw std::runtime_error("Unsupported preview format");
-    if(settings.libreoffice.empty()) throw std::runtime_error("LibreOffice required");
+    if((settings.office_container.empty() && settings.libreoffice.empty())) throw std::runtime_error("LibreOffice required");
     fmt.target="pdf";
     auto pdf=convert_document(bytes,fmt);
     if(pdf.compare(0,5,"%PDF-")!=0) throw std::runtime_error("Invalid PDF");

@@ -522,7 +522,7 @@ al posto di `make release`.
 - "Esporta l'intero archivio" usa SQLite come formato predefinito e crea una copia `.sqlite` del database (si ripristina sostituendo `dati\archivio.sqlite`
   a programma chiuso);
 - Scegli EML divisi in cartelle o un mbox per cartella per scaricare uno ZIP con la gerarchia originale. Ogni messaggio compare in tutte le cartelle assegnate. Il mbox unico, anche compresso con gzip, contiene ogni messaggio una volta sola. Questi quattro formati escludono il cestino locale privo di contenuto, gli indici dei testi e i risultati OCR di immagini e PDF. Alla reimportazione servirà ripetere l’indicizzazione. Per il backup completo scegli SQLite.
-- Il deposito usa STARTTLS quando configurato. Non usa IMAPS implicito.
+- Il deposito usa STARTTLS quando configurato. Per IMAPS configura porta_tls.
 - i corpi RTF compressi dei file `.msg` (messaggi salvati solo in RTF) non vengono decodificati.
 
 ## Ricerca booleana ed espressioni regolari
@@ -592,3 +592,9 @@ python3 tools/publish.py --verify
 ## 1.5.1
 
 Importa direttamente mbox.gz e mbx.gz. Il limite OCR vale per ogni pagina PDF ed EPS. Nel backup SQLite puoi includere attività sospese e conservare lo stato dei filtri anche con password portabile. Le attività vengono congelate senza riavviare azioni distruttive.
+
+## 1.6.0
+
+Deposito IMAPS con TLS diretto, esportazioni EML in TAR.GZ, download EML e allegati a blocchi. Supporto facoltativo per Tika Server locale e conversioni isolate con Docker o Podman.
+
+In [imap_deposito] configura certificato e chiave PEM e porta_tls = 1993 per affiancare IMAPS a STARTTLS. In [strumenti] usa tika_porta = 9998 per Tika Server già in ascolto su 127.0.0.1. Per isolare LibreOffice esegui dalla radice dei sorgenti docker build -f build-env/Dockerfile.office -t mailarchiver-office:1 . e imposta office_container = docker (oppure usa podman per entrambi). Il container non ha rete e vede solo il documento e la destinazione temporanea. In caso di errore non ripiega su LibreOffice locale. Lascia spazio per la copia temporanea dei download.

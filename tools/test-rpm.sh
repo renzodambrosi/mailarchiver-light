@@ -37,7 +37,7 @@ pid=$!
 trap 'kill "$pid" || true; cat /tmp/start.log' EXIT
 sleep 1
 api=http://127.0.0.1:8765/api
-curl -fsS http://127.0.0.1:8765/ | grep -o '<title>.*</title>'
+curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8765/ | grep -o '<title>.*</title>'
 if grep -F 'no version information' /tmp/start.log; then exit 1; fi
 grep -F 'readpst: /usr/libexec/mailarchiver-light/readpst' /tmp/start.log
 curl -fsS -H 'Content-Type: application/json' -d '{"root":"i","path":"sample.pst"}' "$api/import/path" | grep '"job_id":1'

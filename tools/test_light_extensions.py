@@ -40,7 +40,7 @@ def message(i):
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
     exe=shutil.copy2(sys.argv[1],root)
-    web,imap=port(),port()
+    web,imap,imaps=port(),port(),port()
     url=f"http://127.0.0.1:{web}/api/"
     if os.getenv("TLS_FIXTURE"):
         for name in ("cert.pem","key.pem"):shutil.copy(Path(os.environ["TLS_FIXTURE"])/name,root)
@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["openssl","req","-newkey","rsa:2048","-nodes","-x509","-subj","/CN=localhost",
                         "-addext","subjectAltName=IP:127.0.0.1","-days","1","-keyout","key.pem","-out","cert.pem"],
                        cwd=root,check=True,stderr=subprocess.DEVNULL)
-    ini=(f"[generale]\nporta={web}\n[imap_deposito]\nporta={imap}\ncertificato=cert.pem\nchiave=key.pem\n"
+    ini=(f"[generale]\nporta={web}\n[imap_deposito]\nporta={imap}\nporta_tls={imaps}\ncertificato=cert.pem\nchiave=key.pem\n"
          "[indicizzazione]\nlingue=en\nocr_min_byte=0\n[strumenti]\ntika="+(str(Path(sys.argv[2]).resolve()) if len(sys.argv)>2 else "")+"\n")
     (root/"MailArchiver.ini").write_text(ini)
     folder=root/"importa"
@@ -117,10 +117,30 @@ with tempfile.TemporaryDirectory() as tmp:
                 for n in ("data.bin","ok.png","bad.png"):print(n,str(part(n))[:200])
                 assert part("data.bin")[3]=="tika" and "TextViaTika" in part("data.bin")[4]
                 assert part("bad.png")[2]=="error" and "1234" in part("ok.png")[4]
+        data=os.urandom(3*1024*1024+15)
+        big=message(444)
+        big.add_attachment(data,maintype="application",subtype="octet-stream",filename="random.bin")
+        raw=big.as_bytes()
+        (folder/"stream.eml").write_bytes(raw)
+        jid=api("import/path",dict(root="i",path="stream.eml"))["job_id"]
+        wait(lambda:api(f"jobs/{jid}")["status"]=="done")
+        eid=api("search",dict(q="random.bin"))["items"][0]["id"]
+        assert api(f"emails/{eid}/eml",raw=True)==raw
+        assert api(f"emails/{eid}/parts/2",raw=True)==data
+        jid=api("export",dict(format="tgz"))["job_id"]
+        wait(lambda:api(f"jobs/{jid}")["status"] in ("done","error"))
+        result=api(f"jobs/{jid}")["result"]
+        with tarfile.open(fileobj=io.BytesIO(api("exports/"+result["file"],raw=True))) as tar:
+            assert tar.extractfile(f"{eid}.eml").read()==raw
+        print("Streaming and tgz OK")
         fid=api("filters",dict(name="Deposit",criteria=dict(q="NewFeatureTest")))["id"]
         api(f"filters/{fid}/actions",dict(type="assign",params=dict(folder="Deposited",exclusive=True)))
         api("imap/enabled",dict(enabled=True))
         wait(lambda:api("config")["imap_running"])
+        with imaplib.IMAP4_SSL("127.0.0.1",imaps,ssl_context=ssl.create_default_context(cafile=str(root/"cert.pem")),timeout=10) as tls:
+            tls.login(cfg["imap_user"],cfg["imap_password"])
+            assert "STARTTLS" not in tls.capabilities
+        print("IMAPS OK")
         with imaplib.IMAP4("127.0.0.1",imap,timeout=10) as server:
             assert "LOGINDISABLED" in server.capabilities
             try:server.login("dummy","dummy")

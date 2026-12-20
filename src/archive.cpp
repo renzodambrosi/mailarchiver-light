@@ -234,8 +234,8 @@ static std::string mbox_record(const json& m, const std::string& raw, int64_t d)
 }
 
 bool normalize_format(std::string& fmt) {
-    if (fmt=="tgz" || fmt=="zip") fmt="eml-folders";
-    return fmt=="eml-folders" || fmt=="mbox-folders" || fmt=="mbox" || fmt=="mbox.gz";
+    if (fmt=="zip") fmt="eml-folders";
+    return fmt=="tgz" || fmt=="eml-folders" || fmt=="mbox-folders" || fmt=="mbox" || fmt=="mbox.gz";
 }
 
 namespace {
@@ -322,7 +322,7 @@ struct FolderNames {
 
 std::pair<json,std::string> export_messages(jobs::Ctx& ctx,const std::string& fmt, bool selected) {
     const bool eml=fmt=="eml-folders", zip=eml || fmt=="mbox-folders";
-    if (!zip && fmt!="mbox" && fmt!="mbox.gz") throw std::runtime_error("formato non valido");
+    if (!zip && fmt!="tgz" && fmt!="mbox" && fmt!="mbox.gz") throw std::runtime_error("formato non valido");
     std::string prefix=selected?"selezione":"mailarchive";
     if (selected && ctx.params.value("prefix","")=="filtro") {
         auto label=safe_name(ctx.params.value("filter",""),40);
@@ -330,7 +330,7 @@ std::pair<json,std::string> export_messages(jobs::Ctx& ctx,const std::string& fm
         prefix="filtro-"+util::replace_all(label," ","_");
     }
     auto base=prefix+"-"+ts_name()+"-"+std::to_string(ctx.id);
-    auto suffix=zip?"-"+fmt+".zip":"."+fmt;
+    auto suffix=fmt=="tgz"?".tar.gz":zip?"-"+fmt+".zip":"."+fmt;
     auto name=base+suffix;
     for (int i=2;fs::exists(settings.export_dir/util::u8path(name));i++)
         name=base+"-"+std::to_string(i)+suffix;
@@ -342,7 +342,7 @@ std::pair<json,std::string> export_messages(jobs::Ctx& ctx,const std::string& fm
     if (zip) require_write(mz_zip_writer_init_cfile(&za,out.file,MZ_ZIP_FLAG_WRITE_ZIP64));
     struct ZipGuard { mz_zip_archive& a; ~ZipGuard(){ if (a.m_pState) mz_zip_writer_end(&a); } } guard{za};
     std::unique_ptr<Gzip> gz;
-    if (fmt=="mbox.gz") gz=std::make_unique<Gzip>(out);
+    if (fmt=="mbox.gz" || fmt=="tgz") gz=std::make_unique<Gzip>(out);
     // Temporary tables are private to the worker connection. Freeze all matching
     // IDs without pagination or the limit used for interactive search results.
     struct Targets {
@@ -390,7 +390,22 @@ std::pair<json,std::string> export_messages(jobs::Ctx& ctx,const std::string& fm
             for (auto& m:batch) {
                 cursor=m["id"].get<int64_t>();
                 auto raw=store::load_raw(cursor);
-                if (eml) {
+                if(fmt=="tgz"){
+                    std::string header(512,0);
+                    auto field=[&](size_t off,const std::string& value){header.replace(off,value.size(),value);};
+                    field(0,std::to_string(cursor)+".eml");
+                    field(100,"0000600");field(108,"0000000");field(116,"0000000");
+                    char oct[24];
+                    std::snprintf(oct,sizeof oct,"%011llo",(unsigned long long)raw.size());
+                    field(124,oct);field(136,"00000000000");field(148,"        ");
+                    header[156]='0';field(257,"ustar");field(263,"00");
+                    unsigned sum=0;
+                    for(unsigned char c:header)sum+=c;
+                    std::snprintf(oct,sizeof oct,"%06o",sum);
+                    field(148,oct);header[154]=0;
+                    gz->add(header);gz->add(raw);
+                    gz->add(std::string((512-raw.size()%512)%512,0));
+                }else if (eml) {
                     auto fn=path+std::to_string(cursor)+" - "+safe_name(m.value("subject",""))+".eml";
                     require_write(mz_zip_writer_add_mem(&za,fn.c_str(),raw.data(),raw.size(),6));
                 } else {
@@ -413,6 +428,7 @@ std::pair<json,std::string> export_messages(jobs::Ctx& ctx,const std::string& fm
         }
     }
     ctx.check_cancel();
+    if(fmt=="tgz")gz->add(std::string(1024,0));
     if (gz) gz->finish();
     if (zip) require_write(mz_zip_writer_finalize_archive(&za) && mz_zip_writer_end(&za));
     out.close();
@@ -557,7 +573,7 @@ static void prepare_snapshot(const fs::path& file,const std::string& password,bo
     db::Stmt(handle,"DELETE FROM jobs WHERE id=?").bind(current).exec();
     if(pending){
         db::Stmt(handle,R"(UPDATE jobs SET status='held',result=NULL,cancel_requested=0,
-            params=json_object('account_id',json_extract(params,'$.account_id'),'original_status',status)
+            params=json_object('account_id',json_extract(params,'$.account_id'),'original_status',status,'resume',json_extract(params,'$.resume'))
             WHERE status NOT IN ('done','cancelled','error'))").exec();
     }else db::Stmt(handle,"DELETE FROM jobs WHERE status NOT IN ('done','cancelled','error')").exec();
     db::Stmt(handle,"DELETE FROM sync_members WHERE job_id NOT IN (SELECT id FROM jobs)").exec();

@@ -1,3 +1,9 @@
+#include "miniz.h"
+#include <fstream>
+#ifndef _WIN32
+#include <sys/mman.h>
+#include <fcntl.h>
+#endif
 #include "addresses.h"
 #include "platform.h"
 #include "web.h"
@@ -393,18 +399,23 @@ void email_html(int64_t id, bool remote, bool it, httplib::Response& res) {
     res.set_content(out, "text/html; charset=utf-8");
 }
 
+#include "stream.inc"
+
 void email_part(int64_t id, const std::string& path, bool inline_, httplib::Response& res, bool preview=false) {
-    std::string raw = store::load_raw(id);
+    auto mapped=std::make_shared<MailView>(id);
+    auto raw=mapped->view;
     mime::Part root = mime::parse(raw);
     const mime::Part* found = nullptr;
     root.walk([&](const mime::Part& p) {
         if (!found && p.kind == mime::Part::Leaf && (p.path == path || (p.path.empty() && path == "1"))) found = &p;
     });
     if (!found) throw HttpError(404, "parte inesistente");
-    std::string data = mime::part_bytes(raw, *found);
+
     std::string ct = found->content_type.empty() ? "application/octet-stream" : found->content_type;
     std::string fn = found->filename.empty() ? "parte-" + path : found->filename;
     if(preview) {
+        if(found->body_end-found->body_start>settings.max_extract_bytes*2)throw HttpError(413,"Preview size limit");
+        auto data=mime::part_bytes(raw,*found);
         res.set_header("Cache-Control","private, no-store");
         res.set_header("X-Content-Type-Options","nosniff");
         res.set_header("Content-Disposition","inline; filename=preview.pdf");
@@ -419,7 +430,14 @@ void email_part(int64_t id, const std::string& path, bool inline_, httplib::Resp
     res.set_header("X-Content-Type-Options", "nosniff");
     res.set_header("Content-Security-Policy", image.empty() ? "default-src 'none'; img-src 'self'" :
                    "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'");
-    res.set_content(data, safe ? ct : "application/octet-stream");
+    auto body=raw.substr(found->body_start,found->body_end-found->body_start);
+    auto type=safe ? ct : "application/octet-stream";
+    if(!body.empty() && found->cte=="base64"){
+        auto decoded=std::make_shared<MailView>(body);
+        mapped_reply(res,decoded,decoded->view,type);
+    }else if(!body.empty() && (found->cte.empty() || found->cte=="7bit" || found->cte=="8bit" || found->cte=="binary"))
+        mapped_reply(res,mapped,body,type);
+    else res.set_content(mime::part_bytes(raw,*found),type);
 }
 
 // ---------------------------------------------------------------- importazione
@@ -721,10 +739,10 @@ void setup(httplib::Server& svr) {
     }));
     svr.Get(R"(/api/emails/(\d+)/eml)", wrap([](const httplib::Request& req, httplib::Response& res) {
         int64_t id = id_param(req);
-        std::string raw = store::load_raw(id);
+        auto mapped=std::make_shared<MailView>(id);
         std::string subj = db::row("SELECT subject FROM emails WHERE id=?", id).value("subject", "");
         res.set_header("Content-Disposition", content_disposition("attachment", std::to_string(id) + "-" + archive::safe_name(subj.empty() ? "email" : subj, 80) + ".eml"));
-        res.set_content(raw, "message/rfc822");
+        mapped_reply(res,mapped,mapped->view,"message/rfc822");
     }));
     svr.Get(R"(/api/emails/(\d+)/source)", wrap([](const httplib::Request& req, httplib::Response& res) {
         std::string raw = store::load_raw(id_param(req));
@@ -1219,7 +1237,7 @@ void setup(httplib::Server& svr) {
         auto options = req.body.empty() ? json::object() : body(req);
         auto fmt = options.value("format", "sqlite");
         bool include = fmt=="sqlite" && options.contains("include_credentials") && options["include_credentials"]==true;
-        if (fmt!="sqlite" && fmt!="eml-folders" && fmt!="mbox-folders" && fmt!="mbox" && fmt!="mbox.gz")
+        if (fmt!="sqlite" && fmt!="tgz" && fmt!="eml-folders" && fmt!="mbox-folders" && fmt!="mbox" && fmt!="mbox.gz")
             throw HttpError(400, "formato non valido");
         send_json(res, {{"job_id", archive::backup_request(include,fmt,options.value("password",""),options.value("pending",false),options.value("keep_filters",false))}});
     }));
@@ -1237,7 +1255,7 @@ void setup(httplib::Server& svr) {
     svr.Get(R"(/api/exports/([^/]+))", wrap([](const httplib::Request& req, httplib::Response& res) {
         std::string n = util::url_decode(req.matches[1].str());
         if (!export_name_ok(n)) throw HttpError(404, "file inesistente");
-        std::string mt = util::iends(n, ".mbox.gz") ? "application/gzip" : util::iends(n, ".zip") ? "application/zip" : util::iends(n, ".mbox") ? "application/mbox" : "application/octet-stream";
+        std::string mt = util::iends(n, ".gz") ? "application/gzip" : util::iends(n, ".zip") ? "application/zip" : util::iends(n, ".mbox") ? "application/mbox" : "application/octet-stream";
         serve_file(res, settings.export_dir / util::u8path(n), mt, n);
     }));
     svr.Delete(R"(/api/exports/([^/]+))", wrap([](const httplib::Request& req, httplib::Response& res) {
@@ -1292,7 +1310,7 @@ void setup(httplib::Server& svr) {
                         {"deposit_auto",db::meta_get("deposit_auto","0")=="1"},
                         {"imap_tls",!settings.tls_cert.empty() || !settings.tls_key.empty()},
                         {"imap_enabled", imap_server::is_enabled()}, {"imap_running", imap_server::is_running()},
-                        {"imap_port", settings.imap_server_port}, {"imap_bind", settings.imap_server_bind},
+                        {"imaps_port",settings.imaps_port},{"imap_port", settings.imap_server_port}, {"imap_bind", settings.imap_server_bind},
                         {"imap_user", imap_server::user()}, {"imap_password", imap_server::password()}, {"version", APP_VERSION},
 #ifdef _WIN32
                         {"windows", true},

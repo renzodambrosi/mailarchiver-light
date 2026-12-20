@@ -53,6 +53,7 @@ std::string action_detail(const json& a, const std::map<int64_t, std::string>& a
     if (t == "assign") return p.value("folder", "") + (p.value("exclusive", false) ? (en ? " (only this folder)" : " (solo questa)") : "");
     if (t == "export") {
         auto fmt=p.value("format","");
+        if (fmt=="tgz")return "EML (.tar.gz)";
         if (fmt=="mbox" || fmt=="mbox.gz") return fmt;
         return std::string(fmt=="mbox-folders"?"mbox":"EML")+(en?" by folder (.zip)":" per cartella (.zip)");
     }

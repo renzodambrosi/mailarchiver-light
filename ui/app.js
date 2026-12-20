@@ -884,7 +884,7 @@ async function loadImport() {
   const host = c.imap_bind === "0.0.0.0" ? location.hostname : c.imap_bind;
   $("#imap-info").innerHTML = c.imap_enabled ? `
     Aggiungi al tuo client di posta (Thunderbird, Outlook…) un account IMAP con server <code>${esc(host)}</code>,
-    porta <code>${esc(c.imap_port)}</code>, <b>${c.imap_tls?"STARTTLS":bilingual("nessuna crittografia","no encryption")}</b> (password normale), utente <code>${esc(c.imap_user)}</code>
+    porta <code>${esc(c.imap_port)}</code> ${c.imaps_port?" / IMAPS "+esc(c.imaps_port):""}, <b>${c.imap_tls?"STARTTLS":bilingual("nessuna crittografia","no encryption")}</b> (password normale), utente <code>${esc(c.imap_user)}</code>
     e password <code>${esc(c.imap_password)}</code>. Per l'invio (SMTP) indica un server qualsiasi: non viene usato.<br>
     Le cartelle appaiono <b>sempre vuote</b>: trascina (copia o sposta) le email in INBOX o in cartelle che crei; vengono archiviate
     nella cartella <code>IMAP/&lt;nome&gt;</code> e il server conferma solo dopo il salvataggio.`
@@ -1305,7 +1305,7 @@ function jobDetail0(j) {
   if (j.type === "move_folder") return `${p.src} → ${p.dst}`;
   if (j.type === "assign_folder") return `${p.folder}${p.exclusive ? " (solo questa)" : ""}` + (p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca");
   if (j.type === "export_selection") {
-    const format = ["zip","tgz"].includes(p.format) ? "eml-folders" : p.format;
+    const format = p.format==="zip" ? "eml-folders" : p.format;
     const label = [...$("#full-format").options].find(o => o.value === format)?.textContent;
     return (label || format) + (p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca");
   }

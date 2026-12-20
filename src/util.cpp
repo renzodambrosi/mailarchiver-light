@@ -889,7 +889,12 @@ TempDir::TempDir(const fs::path& base) {
     for (int i = 0; i < 100; i++) {
         path = base / ("ma-" + std::to_string(process_id()) + "-" + std::to_string(ctr++) + "-" + std::to_string(rd() % 100000));
         std::error_code ec;
-        if (fs::create_directories(path, ec)) return;
+        if (fs::create_directories(path, ec)) {
+#ifndef _WIN32
+            fs::permissions(path,fs::perms::owner_all,fs::perm_options::replace);
+#endif
+            return;
+        }
     }
     throw std::runtime_error("impossibile creare la cartella temporanea");
 }

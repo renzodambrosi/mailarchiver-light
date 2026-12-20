@@ -435,7 +435,7 @@ Standard Linux builds depend on the build system’s libraries including libsodi
 
 - **Export the entire archive** defaults to SQLite and creates a .sqlite snapshot. Restore it by replacing `dati/archivio.sqlite` while the application is closed.
 - Choose EML by folder or one mbox per folder to download a ZIP containing the folder tree. Each message appears in all its assigned folders. Single mbox and gzip-compressed mbox include each message once. These four formats omit local trash without content, text indexes and OCR results for images and PDFs. Reimporting requires indexing again. Use SQLite for a full backup.
-- The deposit service supports explicit STARTTLS, without implicit IMAPS.
+- The deposit service supports explicit STARTTLS and optional implicit IMAPS.
 - Compressed RTF bodies in RTF-only .msg files are not decoded.
 
 ## Boolean search and regular expressions
@@ -505,3 +505,9 @@ python3 tools/publish.py --verify
 ## 1.5.1
 
 Import mbox.gz and mbx.gz directly. PDF and EPS OCR now uses a per-page time budget. SQLite backups optionally preserve suspended jobs and filter state, including password-protected backups. Jobs are held without replaying destructive operations.
+
+## 1.6.0
+
+Implicit TLS for IMAP deposit, TAR.GZ exports and streamed EML and attachment downloads. Optional local Tika Server and isolated Office conversions with Docker or Podman.
+
+Set certificato, chiave and porta_tls = 1993 under [imap_deposito] to add IMAPS alongside STARTTLS. Under [strumenti] set tika_porta = 9998 for an existing Tika Server on 127.0.0.1. For isolated Office conversion run docker build -f build-env/Dockerfile.office -t mailarchiver-office:1 . from the source root and set office_container = docker (or use podman for both). The offline container sees only the document and its temporary output. There is no local fallback on failure. Allow temporary disk space for downloads.

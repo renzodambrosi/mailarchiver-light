@@ -83,6 +83,8 @@ escludi_cartelle = \Trash,\Junk
 ; PEM: per richiedere STARTTLS impostare entrambi i percorsi
 certificato =
 chiave =
+; IMAPS / TLS, 0 = off
+porta_tls = 0
 ; Server IMAP "di deposito": si accende dalla pagina Importa. Nel client di posta (Thunderbird, Outlook)
 ; aggiungi un account IMAP con server 127.0.0.1, questa porta, STARTTLS se configurato, utente e password
 ; mostrati nella pagina Importa. Le email copiate o spostate nelle sue cartelle vengono archiviate.
@@ -96,6 +98,10 @@ password =
 [strumenti]
 ; Tika App opzionale (JAR) e runtime Java. ImageMagick isola la decodifica prima di Tesseract.
 tika =
+; Tika HTTP 127.0.0.1, 0 = off
+tika_porta = 0
+; docker / podman
+office_container =
 java =
 magick =
 ; Programmi esterni. Se lasci vuoto vengono cercati nella cartella "strumenti"
@@ -373,6 +379,13 @@ void Settings::load() {
         auto value=get(section.c_str(),key.c_str());
         return value.empty()?fs::path{}:resolve(base_dir,value);
     };
+    imaps_port=geti("imap_deposito","porta_tls",0);
+    tika_port=geti("strumenti","tika_porta",0);
+    office_container=get("strumenti","office_container");
+    if(imaps_port<0 || imaps_port>65535 || tika_port<0 || tika_port>65535)
+        throw std::runtime_error("Invalid service port");
+    if(!office_container.empty() && office_container!="docker" && office_container!="podman")
+        throw std::runtime_error("office_container: docker / podman");
     tls_cert=optional_path("imap_deposito","certificato");
     tls_key=optional_path("imap_deposito","chiave");
     java=find_tool(get("strumenti","java"),tools_dir,{L"java.exe"},{});

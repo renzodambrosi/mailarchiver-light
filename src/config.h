@@ -45,7 +45,8 @@ struct Settings {
     std::vector<std::string> imap_exclude_folders = {"\\Trash", "\\Junk"};
 
     // [imap_deposito] server IMAP locale per depositare email dal client di posta
-    int imap_server_port = 1143;
+    int imap_server_port = 1143, imaps_port=0, tika_port=0;
+    std::string office_container;
     std::string imap_server_bind = "127.0.0.1", imap_server_user = "archivio", imap_server_password;
 
     // [strumenti]: percorso completo degli eseguibili (vuoto = non disponibile)

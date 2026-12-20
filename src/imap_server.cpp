@@ -42,7 +42,7 @@ const size_t MAX_LINE = 65536;
 const int UIDVALIDITY = 1;
 
 std::atomic<bool> g_running{false};
-SOCKET g_listen = INVALID_SOCKET;
+SOCKET g_listen = INVALID_SOCKET, g_secure=INVALID_SOCKET;
 std::mutex g_mu;
 
 struct ProtocolError : std::runtime_error {
@@ -81,7 +81,7 @@ public:
         auto ctx=make_context();
         std::unique_ptr<SSL,decltype(&SSL_free)> session(SSL_new(ctx.get()),SSL_free);
         if(!session || SSL_set_fd(session.get(),int(s_))!=1) throw std::runtime_error("TLS setup failed");
-        send(tag+" OK Begin TLS negotiation");
+        if(!tag.empty())send(tag+" OK Begin TLS negotiation");
         if(SSL_accept(session.get())!=1) throw std::runtime_error("TLS handshake failed");
         tls_=std::move(session);
     }
@@ -262,7 +262,8 @@ class Session {
 public:
     explicit Session(SOCKET s, std::string peer) : sock_(s), peer_(std::move(peer)) {}
 
-    void run() {
+    void run(bool implicit) {
+        if(implicit)sock_.upgrade("");
         sock_.send("* OK [CAPABILITY " + caps() + "] Mail Archiver IMAP (deposito) pronto");
         while (true) {
             std::vector<std::pair<bool, std::string>> pieces;
@@ -554,7 +555,7 @@ private:
 };
 
 // ---------------------------------------------------------------- avvio/arresto
-bool start_listener() {
+bool bind_listener(int number, bool implicit) {
     if(requires_tls()) {
         try { make_context(); }
         catch(const std::exception& e){ LOG(e.what()); return false; }
@@ -563,7 +564,7 @@ bool start_listener() {
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_flags = AI_PASSIVE | AI_NUMERICHOST;
-    std::string port = std::to_string(settings.imap_server_port);
+    std::string port = std::to_string(number);
     if (getaddrinfo(settings.imap_server_bind.c_str(), port.c_str(), &hints, &res) != 0 || !res) {
         LOG("IMAP deposito: indirizzo non valido " << settings.imap_server_bind);
         return false;
@@ -582,10 +583,9 @@ bool start_listener() {
         if (s != INVALID_SOCKET) closesocket(s);
         return false;
     }
-    g_listen = s;
-    g_running = true;
+    (implicit?g_secure:g_listen)=s;
     LOG("IMAP deposito in ascolto su " << settings.imap_server_bind << ":" << port);
-    std::thread([s] {
+    std::thread([s,implicit] {
         while (true) {
             sockaddr_storage addr{};
 #ifdef _WIN32
@@ -598,9 +598,9 @@ bool start_listener() {
             char host[NI_MAXHOST] = "?";
             getnameinfo(reinterpret_cast<sockaddr*>(&addr), alen, host, sizeof host, nullptr, 0, NI_NUMERICHOST);
             std::string peer = host;
-            std::thread([c, peer] {
+            std::thread([c, peer, implicit] {
                 try {
-                    Session(c, peer).run();
+                    Session(c, peer).run(implicit);
                 } catch (const std::exception& e) {
                     LOG("IMAP deposito: sessione " << peer << ": " << e.what());
                 }
@@ -610,8 +610,28 @@ bool start_listener() {
     return true;
 }
 
+void stop_listener();
+bool start_listener(){
+    if(settings.imaps_port && !requires_tls()){
+        LOG("IMAPS requires certificate and key");
+        return false;
+    }
+    if(!bind_listener(settings.imap_server_port,false))return false;
+    if(settings.imaps_port && !bind_listener(settings.imaps_port,true)){
+        stop_listener();
+        return false;
+    }
+    g_running=true;
+    return true;
+}
 void stop_listener() {
+    if(g_secure!=INVALID_SOCKET){
+        shutdown(g_secure,2);
+        closesocket(g_secure);
+        g_secure=INVALID_SOCKET;
+    }
     if (g_listen != INVALID_SOCKET) {
+        shutdown(g_listen,2);
         closesocket(g_listen);
         g_listen = INVALID_SOCKET;
     }

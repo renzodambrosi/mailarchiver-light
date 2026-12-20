@@ -348,7 +348,7 @@
   <h2>Esporta l'intero archivio</h2>
   <label>Formato di esportazione <select id="full-format">
     <option value="sqlite">SQLite completo (.sqlite)</option>
-    <option value="eml-folders">EML divisi in cartelle (.zip)</option>
+    <option value="tgz">EML (.tar.gz)</option><option value="eml-folders">EML divisi in cartelle (.zip)</option>
     <option value="mbox-folders">Un mbox per cartella (.zip)</option>
     <option value="mbox">Mbox unico (.mbox)</option>
     <option value="mbox.gz">Mbox unico compresso (.mbox.gz)</option>
@@ -529,7 +529,7 @@
       <label class="chk"><input type="checkbox" id="fa-excl"> Togli l'assegnazione alle altre cartelle, lasciando solo questa</label>
     </div>
     <div data-fa="export">
-      <label class="radio"><input type="radio" name="fa-fmt" value="eml-folders"><span>EML divisi in cartelle (.zip)</span></label>
+      <label class="radio"><input type="radio" name="fa-fmt" value="tgz"><span>EML (.tar.gz)</span></label><label class="radio"><input type="radio" name="fa-fmt" value="eml-folders"><span>EML divisi in cartelle (.zip)</span></label>
     <label class="radio"><input type="radio" name="fa-fmt" value="mbox-folders"><span>Un mbox per cartella (.zip)</span></label>
     <label class="radio"><input type="radio" name="fa-fmt" value="mbox" checked><span>Mbox unico (.mbox)</span></label>
     <label class="radio"><input type="radio" name="fa-fmt" value="mbox.gz"><span>Mbox unico compresso (.mbox.gz)</span></label>
@@ -584,7 +584,7 @@
   <div class="dialog">
     <h3>Esporta in un file</h3>
     <p id="exp-desc"></p>
-    <label class="radio"><input type="radio" name="exp-fmt" value="eml-folders"><span>EML divisi in cartelle (.zip)</span></label>
+    <label class="radio"><input type="radio" name="exp-fmt" value="tgz"><span>EML (.tar.gz)</span></label><label class="radio"><input type="radio" name="exp-fmt" value="eml-folders"><span>EML divisi in cartelle (.zip)</span></label>
     <label class="radio"><input type="radio" name="exp-fmt" value="mbox-folders"><span>Un mbox per cartella (.zip)</span></label>
     <label class="radio"><input type="radio" name="exp-fmt" value="mbox" checked><span>Mbox unico (.mbox)</span></label>
     <label class="radio"><input type="radio" name="exp-fmt" value="mbox.gz"><span>Mbox unico compresso (.mbox.gz)</span></label>
