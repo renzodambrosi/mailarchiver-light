@@ -64,6 +64,8 @@ ocr = si
 processi = 2
 ; tempo massimo per allegato, in secondi
 timeout = 600
+; Limite OCR per immagine in secondi, incluso il secondo passaggio linguistico (1-3600)
+ocr_timeout_immagine = 30
 ; immagini più piccole di così (byte) non passano dall'OCR (loghi, icone)
 ocr_min_byte = 15000
 ocr_max_pagine_pdf = 100
@@ -344,6 +346,7 @@ void Settings::load() {
     ocr_enabled = truthy(get("indicizzazione", "ocr"), true);
     extract_workers = std::max(1, std::min(16, geti("indicizzazione", "processi", 2)));
     extract_timeout = std::max(30, geti("indicizzazione", "timeout", 600));
+    ocr_image_timeout = std::clamp(geti("indicizzazione", "ocr_timeout_immagine", 30), 1, 3600);
     ocr_min_image_bytes = geti("indicizzazione", "ocr_min_byte", 15000);
     ocr_office_limit = std::max(0,geti("indicizzazione","ocr_max_immagini_office",100));
     ocr_max_pdf_pages = geti("indicizzazione", "ocr_max_pagine_pdf", 100);

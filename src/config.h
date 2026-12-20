@@ -33,6 +33,7 @@ struct Settings {
     int ocr_office_limit = 100;
     int extract_workers = 2;
     int extract_timeout = 600;
+    int ocr_image_timeout = 30;
     int ocr_min_image_bytes = 15000;
     int ocr_max_pdf_pages = 100;
     int ocr_dpi = 300;

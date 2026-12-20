@@ -109,11 +109,18 @@ std::vector<std::string> priority_langs() {
     return out;
 }
 
-std::string tesseract(const fs::path& img, const std::vector<std::string>& langs) {
+using Clock = std::chrono::steady_clock;
+std::string tesseract(const fs::path& img, const std::vector<std::string>& langs, Clock::time_point deadline) {
     std::string out;
     std::vector<std::string> args{util::path_u8(settings.tesseract), util::path_u8(img), "stdout", "-l", util::join(langs, "+"), "--psm", "3"};
     if (!settings.tessdata.empty()) { args.push_back("--tessdata-dir"); args.push_back(util::path_u8(settings.tessdata)); }
-    int rc = util::run_process(args, out, settings.extract_timeout);
+    int timeout=settings.extract_timeout;
+    if(deadline!=Clock::time_point::max()){
+        auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(deadline-Clock::now()).count();
+        if(ms<=0)throw std::runtime_error("timeout (OCR)");
+        timeout=static_cast<int>((ms+999)/1000);
+    }
+    int rc = util::run_process(args, out, timeout);
     if (rc == -2) throw std::runtime_error("timeout (OCR)");
     if (rc == -1) throw std::runtime_error("impossibile avviare tesseract");
     if (rc != 0) throw std::runtime_error("Tesseract: OCR fallito");
@@ -121,7 +128,8 @@ std::string tesseract(const fs::path& img, const std::vector<std::string>& langs
 }
 
 // OCR di più immagini con scelta della lingua sul primo campione utile
-std::pair<std::string, std::string> ocr_images(const std::vector<fs::path>& imgs) {
+std::pair<std::string, std::string> ocr_images(const std::vector<fs::path>& imgs, int seconds=0) {
+    const auto deadline=seconds?Clock::now()+std::chrono::seconds(seconds):Clock::time_point::max();
     if (imgs.empty() || settings.tesseract.empty()) return {"", ""};
     auto prio = priority_langs();
     if (prio.empty()) throw std::runtime_error("Tesseract senza lingue (file .traineddata mancanti)");
@@ -130,7 +138,7 @@ std::pair<std::string, std::string> ocr_images(const std::vector<fs::path>& imgs
     std::string iso_found;
     for (size_t i = 0; i < imgs.size(); i++) {
         if (chosen.empty()) {
-            std::string first = tesseract(imgs[i], prio);
+            std::string first = tesseract(imgs[i], prio, deadline);
             std::string sample = util::join(texts, "\n") + "\n" + first;
             if (util::trim(sample).size() < 40 && i + 1 < imgs.size()) { texts.push_back(first); continue; }
             std::string iso = lang::detect(sample, settings.lang_priority);
@@ -140,7 +148,7 @@ std::pair<std::string, std::string> ocr_images(const std::vector<fs::path>& imgs
                 iso_found = iso;
                 if (prio != chosen) {
                     texts.clear();
-                    for (size_t k = 0; k <= i; k++) texts.push_back(tesseract(imgs[k], chosen));
+                    for (size_t k = 0; k <= i; k++) texts.push_back(tesseract(imgs[k], chosen, deadline));
                 } else texts.push_back(first);
             } else {
                 chosen = prio;
@@ -148,7 +156,7 @@ std::pair<std::string, std::string> ocr_images(const std::vector<fs::path>& imgs
                 texts.push_back(first);
             }
         } else {
-            texts.push_back(tesseract(imgs[i], chosen));
+            texts.push_back(tesseract(imgs[i], chosen, deadline));
         }
     }
     for (auto& t : texts) t = util::trim(t);
@@ -224,6 +232,63 @@ Result pdf_extract(const std::string& data) {
     return r;
 }
 
+// Some libtiff/Leptonica builds return success even when a strip lies past EOF.
+// Validate classic TIFF directory and strip/tile bounds before invoking OCR.
+// Delegate BigTIFF and non-TIFF codecs to the external decoder.
+void check_image(const std::string& data) {
+    const size_t size=data.size();
+    if (size<2 || (data.compare(0,2,"II") && data.compare(0,2,"MM"))) return;
+    auto require=[](bool ok){
+        if(!ok) throw std::runtime_error("TIFF: truncated or invalid image data");
+    };
+    const bool little=data[0]=='I';
+    auto read=[&](size_t offset, size_t width)->size_t{
+        require(offset<=size && width<=size-offset);
+        size_t value=0;
+        for(size_t i=0;i<width;++i)
+            value=(value<<8) | static_cast<unsigned char>(data[offset+(little?width-i-1:i)]);
+        return value;
+    };
+    if(read(2,2)!=42) return;
+    size_t dir=read(4,4);
+    std::set<size_t> visited;
+    size_t budget=size;
+    require(dir!=0);
+    while(dir){
+        require(dir>=8 && visited.size()<65536 && visited.insert(dir).second);
+        const size_t count=read(dir,2);
+        require(count<=budget/12);
+        budget-=count*12;
+        struct Table {size_t pos=0, width=0, n=0;};
+        Table offsets, lengths;
+        for(size_t i=0;i<count;++i){
+            const auto entry=dir+2+i*12;
+            const auto tag=read(entry,2);
+            if(tag!=273 && tag!=279 && tag!=324 && tag!=325)continue;
+            const auto type=read(entry+2,2);
+            require(type==3 || type==4);
+            const size_t width=type==3?2:4;
+            const auto n=read(entry+4,4);
+            require(n && n<=budget/width);
+            budget-=n*width;
+            const auto pos=n*width<=4?entry+8:read(entry+8,4);
+            require(pos<=size && n*width<=size-pos);
+            auto& dst=(tag==273 || tag==324)?offsets:lengths;
+            dst={pos,width,n};
+        }
+        // Some uncompressed single-strip files omit byte counts.
+        if(offsets.n && lengths.n){
+            require(offsets.n==lengths.n);
+            for(size_t i=0;i<offsets.n;++i){
+                auto start=read(offsets.pos+i*offsets.width,offsets.width);
+                auto bytes=read(lengths.pos+i*lengths.width,lengths.width);
+                require(start<=size && bytes<=size-start);
+            }
+        }
+        dir=read(dir+2+count*12,4);
+    }
+}
+
 Result image_extract(const std::string& data, const std::string& type) {
     Result r;
     if (!settings.ocr_enabled) { r.status = "skipped"; r.error = "OCR disabilitato"; return r; }
@@ -236,8 +301,9 @@ Result image_extract(const std::string& data, const std::string& type) {
     if (it == EXT.end()) { r.status = "skipped"; r.error = "formato immagine non leggibile per l'OCR (" + type + ")"; return r; }
     util::TempDir td(settings.work_dir);
     fs::path p = td.path / (L"img" + it->second);
-    util::write_file(p, data);
-    auto [text, iso] = ocr_images({p});
+    check_image(data);
+    if(!util::write_file(p, data))throw std::runtime_error("OCR: temporary image write failed");
+    auto [text, iso] = ocr_images({p}, settings.ocr_image_timeout);
     r.text = text;
     r.lang = iso;
     r.method = "ocr";
@@ -759,6 +825,8 @@ void worker() {
                 r.status = "error";
                 r.error = util::truncate_utf8(e.what(), 1000);
             }
+            if (r.status=="error")
+                LOG("OCR/index: part=" << part_id << " email=" << email_id << " " << ct << " " << r.error);
             if (!r.text.empty()) {
                 r.text = util::truncate_utf8(util::strip_nul(util::sanitize_utf8(r.text)), settings.max_index_chars);
                 if (r.lang.empty()) r.lang = lang::detect(util::truncate_utf8(r.text, 5000), settings.lang_priority);

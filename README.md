@@ -13,6 +13,10 @@ Per trovare il file di configurazione, apri **Importa**. La voce **File di confi
 Quando manca il corpo testuale, il visualizzatore mostra direttamente le immagini BMP, PNG, JPEG, GIF, WebP e AVIF supportate dal browser. Funziona anche sui messaggi già archiviati.
 
 
+## 1.4.2
+
+OCR delle immagini. I TIFF classici con blocchi di dati troncati vengono segnalati in errore e la coda prosegue. Il limite per ciascuna immagine, anche nei documenti Office, è di 30 secondi e comprende il secondo passaggio linguistico. Puoi regolarlo in [indicizzazione] con ocr_timeout_immagine = 30 (1–3600 secondi). Per immagini molto grandi o TIFF multipagina aumenta il limite. Gli originali restano invariati. In Windows le attese per i processi esterni sono limitate anche se un altro processo mantiene aperto il canale di uscita.
+
 ## 1.4.1
 
 In Account IMAP, accanto a Gmail, scegli «Associa archivio Takeout esistente». Seleziona una cartella, incluse le sottocartelle, e avvia Anteprima. Vengono contati una sola volta i messaggi importati da file con X-Gmail-Labels, escluso il cestino locale. Controlla account e completezza: le intestazioni non provano a chi appartiene la posta. La data proposta è l’ultima ricezione Google meno 48 ore. Puoi correggerla in ora locale. Conferma entro un’ora per sostituire il punto di ripresa. I messaggi più vecchi saranno esclusi dalla sincronizzazione incrementale. Non vengono creati UID IMAP, scaricate email o eseguite cancellazioni. Per account diversi usa cartelle separate. Se hai una sincronizzazione attiva attendi che finisca.

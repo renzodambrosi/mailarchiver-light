@@ -8,6 +8,10 @@ Select **IT** or **EN** next to the circular theme icon. **Auto** uses Italian w
 
 Open **Import** and click **Active configuration file** to select the full path to `MailArchiver.ini` for copying. If a message has no text body, the viewer previews BMP, PNG, JPEG, GIF, WebP and AVIF images supported by your browser, including those in previously archived mail.
 
+## 1.4.2
+
+Image OCR. Classic TIFF files with truncated data blocks are flagged as errors and indexing continues. Each image, including images in Office documents, has a 30-second budget including language retries. Set ocr_timeout_immagine = 30 in [indicizzazione] (1–3600 seconds). Increase this for very large images or multipage TIFF files. Original files are preserved. Windows no longer waits indefinitely when another process holds the output pipe open.
+
 ## 1.4.1
 
 In IMAP accounts choose “Link existing Takeout archive” for Gmail. Select a folder including subfolders and preview. Imported files with X-Gmail-Labels are counted once, excluding local trash. Check ownership and completeness as headers cannot prove ownership. The suggested date is the latest Google receipt minus 48 hours. Edit in local time and confirm within one hour to replace the sync cursor. Earlier messages will be excluded from incremental sync. No IMAP UIDs are created and no messages are downloaded or deleted. Use separate folders for different accounts. Wait for any active sync to finish.

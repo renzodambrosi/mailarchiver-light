@@ -807,12 +807,17 @@ int run_process(const std::vector<std::string>& args, std::string& out, int time
     si.wShowWindow = SW_HIDE;
     si.hStdInput = nul;
     si.hStdOutput = wr;
-    si.hStdError = wr;
+    // Tesseract reports decoder warnings on stderr. Do not index those as OCR.
+    bool ocr = args.size()>=4 && args[2]=="stdout" && args[3]=="-l";
+    HANDLE sink = ocr ? CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                     &sa, OPEN_EXISTING, 0, nullptr) : INVALID_HANDLE_VALUE;
+    si.hStdError = sink == INVALID_HANDLE_VALUE ? wr : sink;
     PROCESS_INFORMATION pi{};
     std::wstring wcwd = cwd.empty() ? std::wstring() : cwd.wstring();
     BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
                              nullptr, wcwd.empty() ? nullptr : wcwd.c_str(), &si, &pi);
     CloseHandle(wr);
+    if (sink != INVALID_HANDLE_VALUE) CloseHandle(sink);
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (!ok) { CloseHandle(rd); return -1; }
     // job object: alla chiusura/timeout termina anche i sottoprocessi
@@ -821,23 +826,31 @@ int run_process(const std::vector<std::string>& args, std::string& out, int time
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
         li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
-        AssignProcessToJobObject(job, pi.hProcess);
-    }
-    std::atomic<bool> done{false};
-    std::thread reader([&] {
-        char buf[65536];
-        DWORD n;
-        while (ReadFile(rd, buf, sizeof buf, &n, nullptr) && n) {
-            if (out.size() < max_out) out.append(buf, std::min<size_t>(n, max_out - out.size()));
+        if (!AssignProcessToJobObject(job, pi.hProcess)) {
+            CloseHandle(job);
+            job = nullptr;
         }
-        done = true;
-    });
-    DWORD timeout=timeout_sec>0 ? DWORD(timeout_sec)*1000 : INFINITE;
+    }
+    // A concurrent helper may inherit a writer. Never wait for its EOF after
+    // the requested process has exited. Drain only the bytes already available.
+    auto drain = [&] {
+        DWORD available = 0;
+        if (!PeekNamedPipe(rd, nullptr, 0, nullptr, &available, nullptr) || !available) return false;
+        char buf[16384];
+        while (available) {
+            DWORD n = 0;
+            if (!ReadFile(rd, buf, std::min<DWORD>(sizeof buf,available), &n, nullptr) || !n) break;
+            if (out.size()<max_out) out.append(buf,std::min<size_t>(n,max_out-out.size()));
+            available-=n;
+        }
+        return true;
+    };
     auto started=GetTickCount64();
     DWORD w;
     do {
-        w=WaitForSingleObject(pi.hProcess,stop ? 100 : timeout);
-    } while (w==WAIT_TIMEOUT && stop && !stop() && GetTickCount64()-started<timeout);
+        w=WaitForSingleObject(pi.hProcess,drain()?0:10);
+    } while (w==WAIT_TIMEOUT && !(stop && stop()) &&
+             (timeout_sec<=0 || GetTickCount64()-started<ULONGLONG(timeout_sec)*1000));
     int code;
     if (w == WAIT_TIMEOUT) {
         if (job) TerminateJobObject(job, 1); else TerminateProcess(pi.hProcess, 1);
@@ -849,7 +862,7 @@ int run_process(const std::vector<std::string>& args, std::string& out, int time
         code = int(c);
     }
     if (job) CloseHandle(job);  // termina eventuali figli rimasti che tengono aperta la pipe
-    reader.join();
+    drain();
     CloseHandle(rd);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
