@@ -560,11 +560,23 @@ std::pair<json,std::string> integrity_job(jobs::Ctx& ctx){
     return {{{"errors",bad},{"checked",done},{"file",name}},"SHA-256: "+std::to_string(done)+" / ! "+std::to_string(bad)};
 }
 
+static void verify_copy(const fs::path& path,jobs::Ctx& ctx){
+    sqlite3* handle=nullptr;
+    int rc=sqlite3_open_v2(util::path_u8(path).c_str(),&handle,SQLITE_OPEN_READONLY,nullptr);
+    std::unique_ptr<sqlite3,decltype(&sqlite3_close)> copy(handle,sqlite3_close);
+    if(rc!=SQLITE_OK)throw std::runtime_error("SQLite backup open failed");
+    db::Stmt check(handle,"PRAGMA integrity_check");
+    if(!check.step()||check.str(0)!="ok"||db::Stmt(handle,"PRAGMA foreign_key_check").step())
+        throw std::runtime_error("SQLite backup integrity check failed");
+    ctx.check_cancel();
+}
 static void prepare_snapshot(const fs::path& file,const std::string& password,bool strip,bool pending,bool filters,int64_t current) {
     sqlite3* handle=nullptr;
     int rc=sqlite3_open_v2(util::path_u8(file).c_str(), &handle, SQLITE_OPEN_READWRITE, nullptr);
     std::unique_ptr<sqlite3,decltype(&sqlite3_close)> copy(handle,sqlite3_close);
     if (rc!=SQLITE_OK) throw std::runtime_error("impossibile aprire la copia SQLite");
+    db::Stmt(handle,"DROP TABLE IF EXISTS auto_copies").exec();
+    db::Stmt(handle,"DELETE FROM meta WHERE key IN ('protection','last_backup','last_verify')").exec();
     std::string encrypted;
     if(!password.empty()){
         db::Stmt locked(handle,"SELECT 1 FROM meta WHERE key='ma_vault_v1'");
@@ -608,7 +620,8 @@ std::pair<json, std::string> backup_job(jobs::Ctx& ctx) {
     if (fmt!="sqlite") return export_messages(ctx,fmt,false);
     const bool include=ctx.params.value("include_credentials",false);
     fs::create_directories(settings.export_dir);
-    auto base="mailarchive-"+ts_name()+"-"+std::to_string(ctx.id)+(include?"-with-credentials":"-no-credentials");
+    bool automatic=ctx.params.value("maintenance",false);
+    auto base=std::string(automatic?"mailarchive-auto-":"mailarchive-")+ts_name()+"-"+std::to_string(ctx.id)+(include?"-with-credentials":"-no-credentials");
     auto name=base+".sqlite";
     for (int i=2;fs::exists(settings.export_dir/util::u8path(name));i++)
         name=base+"-"+std::to_string(i)+".sqlite";
@@ -620,7 +633,24 @@ std::pair<json, std::string> backup_job(jobs::Ctx& ctx) {
 #endif
     auto snapshot=tmp.path/"snapshot";
     ctx.update(0, 1, "copia del database in corso…", true);
-    db::run("VACUUM INTO ?", util::path_u8(snapshot));
+    // VACUUM is one long statement: check free space without re-entering SQLite.
+    struct Monitor {
+        uint64_t reserve;
+        static int tick(void* arg) noexcept {
+            try {
+                auto min=static_cast<Monitor*>(arg)->reserve;
+                for(auto dir:{settings.data_dir,settings.export_dir})
+                    if(fs::space(dir).available<min)return 1;
+                return 0;
+            } catch(...){return 1;}
+        }
+        ~Monitor(){sqlite3_progress_handler(db::conn(),0,nullptr,nullptr);}
+    };
+    {
+        Monitor m{jobs::protection().at("reserve").get<uint64_t>()*1048576ULL};
+        sqlite3_progress_handler(db::conn(),100000,Monitor::tick,&m);
+        db::run("VACUUM INTO ?",util::path_u8(snapshot));
+    }
     std::string password;
     if(ctx.params.value("portable",false)){
         std::lock_guard<std::mutex> lock(vault_mutex);
@@ -631,12 +661,26 @@ std::pair<json, std::string> backup_job(jobs::Ctx& ctx) {
     ctx.check_cancel();
     int64_t size=int64_t(fs::file_size(snapshot));
     std::error_code ec;
+    verify_copy(snapshot,ctx);
     fs::rename(snapshot,dest,ec);
     if (ec) {
         // Different volumes: publish only after the entire sanitized file arrived.
         util::TempDir staging(settings.export_dir);
         fs::copy_file(snapshot,staging.path/"ready");
+        verify_copy(staging.path/"ready",ctx);
         fs::rename(staging.path/"ready",dest);
+    }
+    if(automatic){
+        db::run("CREATE TABLE IF NOT EXISTS auto_copies(name TEXT PRIMARY KEY)");
+        db::run("INSERT INTO auto_copies VALUES(?)",name);
+        auto keep=jobs::protection().at("keep").get<int>();
+        for(auto& row:db::rows("SELECT name FROM auto_copies ORDER BY rowid DESC LIMIT -1 OFFSET ?",keep)){
+            auto old=row["name"].get<std::string>();
+            if(old.rfind("mailarchive-auto-",0)==0 && util::iends(old,".sqlite") && old.find_first_of("/\\:")==std::string::npos){
+                fs::remove(settings.export_dir/util::u8path(old));
+                db::run("DELETE FROM auto_copies WHERE name=?",old);
+            }
+        }
     }
     ctx.update(1, {}, {}, true);
     char mb[32];

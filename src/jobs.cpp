@@ -6,10 +6,12 @@
 #include <thread>
 
 #include "log.h"
+#include "config.h"
 #include "filters.h"
 #include "util.h"
 
 namespace jobs {
+#include "safety.inc"
 
 static std::map<std::string, Handler> g_handlers;
 static std::mutex g_claim;
@@ -93,6 +95,7 @@ void Ctx::flush(bool force) {
     int64_t n = now_ms();
     if (!force && n - last_ms_ < 1500) return;
     last_ms_ = n;
+    space_check();
     std::string lg;
     lg.swap(logbuf_);
     logn_ = 0;
@@ -149,6 +152,8 @@ int64_t enqueue(const std::string& type, const json& params) {
 void register_handler(const std::string& type, Handler h) { g_handlers[type] = std::move(h); }
 
 void recover_after_restart() {
+    db::run("UPDATE jobs SET status='held',message='STOP · Review interrupted filters' WHERE status IN ('running','paused','pausing') AND (json_type(params,'$.sync_filters') IS NOT NULL OR type='filter_run')");
+
     db::run("UPDATE jobs SET status='queued',params=json_remove(params,'$.retention_days','$.auto_filters') "
             "WHERE status IN ('running','paused','pausing') AND type IN ('imap_sync','import_path','integrity') "
             "AND cancel_requested=0 AND json_type(params,'$.sync_filters') IS NULL");
@@ -191,6 +196,7 @@ static void loop() {
             LOG("avvio lavoro " << id << " " << type);
             Ctx ctx(id, params.is_discarded() ? json::object() : params);
             active.emplace((type=="import_path" || type=="imap_sync" || type=="integrity") && !params.contains("sync_filters") ? id : 0);
+            space_check();
             auto [result, msg] = it->second(ctx);
             ctx.flush(true);
             if (type=="imap_sync" || type=="import_path" || type=="integrity") ctx.checkpoint();
@@ -275,6 +281,7 @@ int64_t queue_sync(json params, bool automatic) {
 
 static void scheduler() {
     for (;;) {
+        try {schedule_checks();}catch(const std::exception& e){LOG("Maintenance: "<<e.what());}
         try {
             auto due=db::rows("SELECT id FROM accounts WHERE enabled=1 AND sync_minutes>0 AND next_check<=? "
                               "AND (CASE WHEN auth_type='oauth2_ms' THEN oauth_enc IS NOT NULL WHEN auth_type='external' THEN cert_path<>'' "

@@ -60,3 +60,20 @@
         }
         send_json(res,result);
     }));
+    svr.Get("/api/protection",wrap([](const httplib::Request&,httplib::Response& res){
+        auto p=jobs::protection();
+        p["low"]=jobs::low_space();
+        p["alerts"]=db::rows("SELECT id,type FROM jobs WHERE status='error' OR json_extract(result,'$.errors')>0 OR json_extract(result,'$.cleanup_skipped')>0 OR message LIKE 'STOP %' ORDER BY id DESC LIMIT 10");
+        send_json(res,p);
+    }));
+    svr.Post("/api/protection",wrap([](const httplib::Request& req,httplib::Response& res){
+        auto p=jobs::protection(),b=body(req);
+        for(auto& item:p.items()){
+            auto v=b[item.key()];
+            if(!v.is_number_integer()||v<(item.key()=="keep"||item.key()=="limit"?1:0)||v>1000000)
+                throw HttpError(400,"Invalid value");
+            item.value()=v;
+        }
+        db::meta_set("protection",p.dump());
+        send_json(res,p);
+    }));

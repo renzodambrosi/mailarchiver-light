@@ -1036,6 +1036,10 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
             if (viaTrash && (!trash || !cl->has_cap("MOVE")))
                 throw std::runtime_error("IMAP MOVE / Trash unavailable");
             const int64_t cutoff=sync_start-int64_t(days)*86400;
+            const auto maximum=jobs::protection().at("limit").get<int64_t>();
+            if(db::scalar("SELECT count(*) FROM email_locations l JOIN emails e ON e.id=l.email_id WHERE l.account_id=? AND l.internal_date<? AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL",acc.id,cutoff)>maximum)
+                throw std::runtime_error("Automatic deletion limit");
+            int64_t candidates=0;
             for (const auto& p:plan) {
                 const auto& folder=p.f.raw;
                 if (p.uv<=0 || (trash && folder==trash->raw) || p.f.flags.count("\\trash") ||
@@ -1048,6 +1052,7 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                         "AND l.uid>? AND l.internal_date<? AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL "
                         "AND e.skel IS NOT NULL ORDER BY l.uid LIMIT 8",acc.id,folder,p.uv,last,cutoff);
                     if (page.empty()) break;
+                    if((candidates+=page.size())>maximum)throw std::runtime_error("Automatic deletion limit");
                     if (!last && cl->select_rw(folder)!=p.uv) { ++skipped; break; }
                     std::vector<int64_t> ids;
                     for (auto& r:page) ids.push_back(r["uid"].get<int64_t>());

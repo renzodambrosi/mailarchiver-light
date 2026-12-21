@@ -488,7 +488,13 @@ public:
         size_t n = fread(m, 1, 2, f_);
         _fseeki64(f_, 0, SEEK_SET);
         gz_ = n == 2 && m[0] == 0x1f && m[1] == 0x8b;
-        if (gz_) start_member();
+        if (gz_) {
+            try { if(!start_member())throw std::runtime_error("Invalid gzip"); }
+            catch(...){fclose(f_);throw;}
+        } else if (auto name=util::lower(util::path_u8(p));util::iends(name,".gz")||util::iends(name,".tgz")){
+            fclose(f_);
+            throw std::runtime_error("Missing gzip header");
+        }
         else if (extra_tar(util::lower(util::path_u8(p)))) {
             xz_=n==2 && m[0]==0xfd && m[1]==0x37;
             bz_=n==2 && m[0]=='B' && m[1]=='Z';
@@ -505,7 +511,7 @@ public:
         if (gz_ && init_) mz_inflateEnd(&zs_);
         if (f_) fclose(f_);
     }
-    bool needs_trailer() const { return xz_ || bz_; }
+    bool needs_trailer() const { return gz_ || xz_ || bz_; }
     int64_t position() const { return _ftelli64(f_)-int64_t(xz_ ? lz_.avail_in : bz_ ? bzstream_.avail_in : gz_ ? zs_.avail_in : 0); }
     // legge esattamente n byte (meno solo a fine file)
     size_t read(char* out, size_t n) {
@@ -576,14 +582,22 @@ private:
         zs_.avail_in--;
         return *zs_.next_in++;
     }
+    uint32_t crc_=0, length_=0;
+    uint32_t word(){
+        uint32_t v=0;
+        for(int i=0;i<4;i++){int b=getb();if(b<0)throw std::runtime_error("Truncated gzip");v|=uint32_t(b)<<(8*i);}
+        return v;
+    }
     bool start_member() {
+        crc_=length_=0;
         if (init_) { mz_inflateEnd(&zs_); init_ = false; }
         int a = getb(), b = getb();
         if (a != 0x1f || b != 0x8b) return false;
-        getb();  // metodo
+        if(getb()!=8)throw std::runtime_error("Invalid gzip");
         int flg = getb();
+        if(flg & 224)throw std::runtime_error("Invalid gzip flags");
         for (int i = 0; i < 6; i++) getb();
-        if (flg & 4) { int xl = getb(); xl |= getb() << 8; for (int i = 0; i < xl; i++) getb(); }
+        if (flg & 4) { int lo=getb(),hi=getb(); if(hi<0)throw std::runtime_error("Truncated gzip"); for (int i=0;i<lo+hi*256;i++)getb(); }
         if (flg & 8) while (getb() > 0) {}
         if (flg & 16) while (getb() > 0) {}
         if (flg & 2) { getb(); getb(); }
@@ -598,10 +612,12 @@ private:
             zs_.avail_out = (unsigned)std::min<size_t>(n, 1 << 30);
             int r = mz_inflate(&zs_, MZ_NO_FLUSH);
             size_t produced = std::min<size_t>(n, 1 << 30) - zs_.avail_out;
+            crc_=mz_crc32(crc_,reinterpret_cast<const unsigned char*>(out),produced);
+            length_+=uint32_t(produced);
             if (r == MZ_STREAM_END) {
-                for (int i = 0; i < 8; i++) getb();  // CRC + dimensione
+                if(word()!=crc_ || word()!=length_)throw std::runtime_error("Invalid gzip CRC or size");
                 fill();
-                if (!zs_.avail_in || !start_member()) eof_ = true;
+                if(!zs_.avail_in)eof_=true;else if(!start_member())throw std::runtime_error("Invalid gzip trailer");
                 if (produced) return produced;
                 continue;
             }
@@ -807,12 +823,17 @@ void stream_tar(Importer& imp,const fs::path& file,const std::string& root) {
     std::optional<size_t> extendedSize;
     for (;;) {
         auto bytes=rd.read(h,sizeof h);
-        if (!bytes) break;
+        if (!bytes) throw std::runtime_error("Missing TAR trailer");
         if (bytes!=sizeof h) throw std::runtime_error("Archivio TAR incompleto");
         if (std::all_of(h,h+512,[](char c){ return c==0; })) {
+            if(rd.read(h,512)!=512 || !std::all_of(h,h+512,[](char c){return !c;}))
+                throw std::runtime_error("Invalid TAR trailer");
             if(rd.needs_trailer()) {
                 char padding[65536];
-                while(rd.read(padding,sizeof padding)) if(imp.ctx) imp.ctx->check_cancel();
+                while(auto n=rd.read(padding,sizeof padding)){
+                    if(imp.ctx)imp.ctx->check_cancel();
+                    if(!std::all_of(padding,padding+n,[](char c){return !c;}))throw std::runtime_error("Invalid TAR padding");
+                }
             }
             break;
         }
@@ -995,7 +1016,7 @@ void import_file(Importer& imp, const fs::path& fp, const std::string& vfolder) 
         throw;
     } catch (const std::exception& e) {
         if (imp.ctx && imp.archive_depth==0 && imp.ctx->params.value("path","")==src &&
-            (util::iends(low,".tgz") || extra_tar(low) || util::iends(low,".tar.gz") || util::iends(low,".tar"))) throw;
+            (util::iends(low,".tgz") || extra_tar(low) || util::iends(low,".tar.gz") || util::iends(low,".tar") || util::iends(low,".zip") || util::iends(low,".mbox.gz") || util::iends(low,".mbx.gz"))) throw;
         imp.n_err++;
         if (imp.ctx) imp.ctx->log("ERRORE " + src + ": " + e.what());
     }

@@ -336,6 +336,13 @@ json preview_batch(int64_t job,bool en) {
 // snapshot the rule order before waiting for attachment extraction.
 void queue_automatic(int64_t job,json params,const json& result,const std::string& message) {
     auto rules=db::rows("SELECT id,name,criteria,actions FROM filters WHERE enabled=1 ORDER BY position,id");
+    auto limit=jobs::protection().at("limit").get<int64_t>();
+    if(db::scalar("SELECT count(*) FROM sync_members WHERE job_id=?",job)>limit){
+        for(auto& rule:rules)for(auto& a:rule["actions"])if(a["type"]=="del"||a["type"]=="adel"){
+            db::run("UPDATE jobs SET status='waiting',result=?,message='STOP · Automatic deletion limit' WHERE id=?",result.dump(),job);
+            return;
+        }
+    }
     bool indexing=false;
     for (auto& f:rules) indexing |= uses_content(f["criteria"]);
     if (indexing)

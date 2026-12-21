@@ -9,6 +9,9 @@
 #include "db.h"
 
 namespace jobs {
+json protection();
+bool low_space();
+void space_check();
 
 std::unique_ptr<db::Tx> begin_import_batch();
 int clean_history(bool errors);

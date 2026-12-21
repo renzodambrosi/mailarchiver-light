@@ -521,3 +521,15 @@ For an original MBOX with a portable checkpoint, the application verifies the pr
 Fast recovery for compressed archives is optional. Reserve local space for all decompressed messages. Once preparation is complete, restarting on the same installation can skip committed records. Interrupted preparation must run again. Direct streaming remains the default.
 
 Check services tests Tika Server and the LibreOffice container. Allow space for a temporary EML when viewing large messages. Previews are partial above 8 MiB of encoded body. Download the original to read it in full.
+
+## 1.7.0 – Data protection and schedules
+
+In Export open Data protection and schedules. Set intervals in hours for backups and SHA-256 checks of messages and attachments. Both default to disabled (0). The scheduler queues one maintenance task at a time. Leave the program running. Intervals count from the last scheduled start.
+
+Each SQLite backup is reopened to check its structure and references. Schedule separate SHA-256 checks for message and attachment data. Automatic backups exclude credentials. Only registered automatic copies beyond the configured count (default 3) are removed after a new copy passes verification. Keep an independent copy on another device.
+
+Below the free space reserve (default 256 MiB) operations may stop with an error. Indexing waits until space is available. The threshold is checked periodically and does not allocate space. Allow additional temporary space for large transfers.
+
+The default limit of 100 messages applies per IMAP cleanup and per automatic batch with deletion rules. The preliminary count can include messages that would later be excluded. If blocked, review the jobs before proceeding manually. Manual operations remain under your control.
+
+After a crash during filtering, check the held batch and any remote actions already performed before confirming further actions. An import with CRC or truncation errors may have committed some messages. Repair the source and retry. In-app alerts refresh every minute and list up to ten jobs. No external messages are sent.

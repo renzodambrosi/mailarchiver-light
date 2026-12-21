@@ -608,3 +608,15 @@ Per un MBOX originale con punto di ripresa portabile, il programma verifica il p
 Ripresa rapida archivi compressi è facoltativa. Riserva spazio locale per tutti i messaggi decompressi. Dopo la preparazione, un riavvio sulla stessa installazione può saltare i blocchi già acquisiti. Se la preparazione si interrompe va ripetuta. Senza questa opzione il programma legge direttamente il flusso.
 
 Verifica servizi prova Tika Server e il contenitore LibreOffice. Per messaggi molto grandi tieni spazio temporaneo per un EML. Oltre 8 MiB di corpo codificato l’anteprima è parziale. Scarica l’originale per leggerlo tutto.
+
+## 1.7.0 – Protezione dati e pianificazione
+
+In Esporta apri Protezione dati e pianificazione. Imposta gli intervalli in ore per backup e verifica SHA-256 di messaggi e allegati. Entrambi sono inizialmente disattivati (0). Al primo avvio della pianificazione il programma accoda una attività alla volta. Lascia il programma in esecuzione. Gli intervalli decorrono dall’ultimo avvio programmato.
+
+Ogni backup SQLite viene riaperto per controllare la struttura e i riferimenti. Questo controllo non sostituisce la verifica periodica SHA-256. I backup automatici escludono le credenziali. Dopo la verifica di una nuova copia vengono rimosse solo le copie automatiche registrate in eccesso (3 da conservare per impostazione iniziale). Conserva una copia separata su un altro supporto.
+
+Sotto la riserva di spazio (256 MiB iniziali) le operazioni controllate possono fermarsi con errore. L’indicizzazione attende che torni spazio disponibile. La riserva è una soglia di controllo, non una prenotazione. Per importare o esportare file grandi considera anche il volume temporaneo.
+
+La soglia iniziale di 100 messaggi vale per ciascuna pulizia IMAP e per i lotti con filtri di eliminazione automatica. Il conteggio preventivo può includere messaggi che verrebbero poi esclusi. Se la soglia è superata controlla le attività prima di procedere manualmente. Le operazioni manuali restano sotto il tuo controllo.
+
+Dopo un arresto durante i filtri controlla il lotto sospeso e le operazioni già effettuate sul server remoto prima di confermare altre azioni. Una importazione con errori CRC o troncamenti può aver già salvato alcuni messaggi. Correggi la sorgente e riprova. Gli avvisi nella pagina principale si aggiornano ogni minuto e mostrano fino a dieci attività. Non vengono inviati messaggi esterni.

@@ -1,4 +1,5 @@
 #include "extract.h"
+#include "jobs.h"
 #include <curl/curl.h>
 #ifndef _WIN32
 #include <unistd.h>
@@ -864,6 +865,7 @@ void worker() {
     while (true) {
         int64_t part_id = 0;
         try {
+            if(jobs::low_space()){std::this_thread::sleep_for(std::chrono::seconds(10));continue;}
             int64_t email_id = 0;
             std::string path, ct, fn, cs;
             {
