@@ -570,6 +570,59 @@ static void verify_copy(const fs::path& path,jobs::Ctx& ctx){
         throw std::runtime_error("SQLite backup integrity check failed");
     ctx.check_cancel();
 }
+static void copy_database(const fs::path& source,const fs::path& target){
+    auto open=[](const fs::path& file,int flags){
+        sqlite3* ptr=nullptr;
+        auto rc=sqlite3_open_v2(util::path_u8(file).c_str(),&ptr,flags,nullptr);
+        std::unique_ptr<sqlite3,decltype(&sqlite3_close)> handle(ptr,sqlite3_close);
+        if(rc!=SQLITE_OK)throw std::runtime_error("Cannot open SQLite snapshot");
+        return handle;
+    };
+    auto src=open(source,SQLITE_OPEN_READONLY);
+    auto dst=open(target,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE);
+    auto b=sqlite3_backup_init(dst.get(),"main",src.get(),"main");
+    if(!b)throw std::runtime_error(sqlite3_errmsg(dst.get()));
+    int rc=sqlite3_backup_step(b,-1);
+    if(sqlite3_backup_finish(b)!=SQLITE_OK||rc!=SQLITE_DONE)throw std::runtime_error("SQLite copy failed");
+}
+
+void stage_restore(const std::string& name){
+    static std::mutex guard;
+    std::lock_guard<std::mutex> lock(guard);
+    auto pending=settings.data_dir/"restore.pending";
+    auto file=settings.export_dir/util::u8path(name);
+    if(fs::exists(pending)||!fs::is_regular_file(file)||fs::is_symlink(file))throw std::runtime_error("Invalid backup or restore pending");
+    util::TempDir tmp(settings.data_dir);
+    auto copy=tmp.path/"snapshot";
+    copy_database(file,copy);
+    jobs::Ctx check(0,json::object());
+    verify_copy(copy,check);
+    {
+        sqlite3* ptr=nullptr;
+        int rc=sqlite3_open_v2(util::path_u8(copy).c_str(),&ptr,SQLITE_OPEN_READWRITE,nullptr);
+        std::unique_ptr<sqlite3,decltype(&sqlite3_close)> handle(ptr,sqlite3_close);
+        if(rc!=SQLITE_OK)throw std::runtime_error("Cannot validate backup");
+        db::Stmt(ptr,"SELECT e.raw_sha256,e.skel,e.segs,p.path,a.username FROM emails e,parts p,accounts a LIMIT 0").step();
+        db::Stmt(ptr,"SELECT rowid FROM body_fts LIMIT 0").step();
+        db::Stmt(ptr,"SELECT rowid FROM parts_fts LIMIT 0").step();
+        db::Stmt(ptr,"UPDATE jobs SET status='held' WHERE status IN ('queued','running','paused')").exec();
+    }
+    fs::rename(copy,pending);
+}
+
+void apply_restore(){
+    auto pending=settings.data_dir/"restore.pending";
+    if(!fs::exists(pending))return;
+    auto live=settings.data_dir/"archivio.sqlite";
+    auto rollback=settings.data_dir/("before-restore-"+ts_name()+".sqlite");
+    if(fs::exists(rollback))throw std::runtime_error("Safety copy already exists");
+    if(fs::exists(live))copy_database(live,rollback);
+    auto applying=settings.data_dir/("restore-"+ts_name()+".applying");
+    fs::rename(pending,applying);
+    copy_database(applying,live);
+    fs::remove(applying);
+}
+
 static void prepare_snapshot(const fs::path& file,const std::string& password,bool strip,bool pending,bool filters,int64_t current) {
     sqlite3* handle=nullptr;
     int rc=sqlite3_open_v2(util::path_u8(file).c_str(), &handle, SQLITE_OPEN_READWRITE, nullptr);
@@ -596,6 +649,7 @@ static void prepare_snapshot(const fs::path& file,const std::string& password,bo
             WHERE status NOT IN ('done','cancelled','error'))").exec();
         db::Stmt(handle,"UPDATE jobs SET status='waiting',result=json_object('new',(SELECT count(*) FROM sync_members WHERE job_id=jobs.id)) WHERE status='held' AND type IN ('deposit','import_path','imap_sync') AND json_extract(params,'$.original_status')='waiting' AND EXISTS (SELECT 1 FROM sync_members WHERE job_id=jobs.id)").exec();
     }else db::Stmt(handle,"DELETE FROM jobs WHERE status NOT IN ('done','cancelled','error')").exec();
+    db::Stmt(handle,"DELETE FROM restore_plan WHERE job_id NOT IN (SELECT id FROM jobs)").exec();
     db::Stmt(handle,"DELETE FROM sync_members WHERE job_id NOT IN (SELECT id FROM jobs)").exec();
     if(!filters)db::Stmt(handle,"UPDATE filters SET enabled=0").exec();
     if(!strip)return;

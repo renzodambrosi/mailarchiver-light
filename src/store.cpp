@@ -88,10 +88,10 @@ std::string rebuild(const std::string& skel, const json& segs, const std::functi
 }  // namespace
 
 Result store_message(const std::string& raw, const std::vector<Location>& locs, std::optional<int64_t> internal_date,
-                     bool seen, bool flagged) {
+                     bool seen, bool flagged, int64_t replacing) {
     std::string h = util::sha256_hex(raw);
     {
-        auto s = db::q("SELECT id FROM emails WHERE raw_sha256=?", h);
+        auto s = db::q("SELECT id FROM emails WHERE raw_sha256=? UNION ALL SELECT email_id FROM stripped_messages WHERE original_sha=?", h,h);
         if (s.step()) {
             int64_t id = s.i64(0);
             add_locations(id, locs);
@@ -101,7 +101,7 @@ Result store_message(const std::string& raw, const std::vector<Location>& locs, 
     mime::Part root = mime::parse(raw);
     std::string msgid_norm = mime::normalize_msgid(root.header("Message-ID"));
     std::string from_addr = mime::fmt_addrs(root.header_all("From"));
-    if (settings.dedup_mode == "message-id" && !msgid_norm.empty()) {
+    if (!replacing && settings.dedup_mode == "message-id" && !msgid_norm.empty()) {
         auto s = db::q("SELECT id FROM emails WHERE msgid_norm=? AND from_addr=? LIMIT 1", msgid_norm, from_addr);
         if (s.step()) {
             int64_t id = s.i64(0);
@@ -189,7 +189,18 @@ Result store_message(const std::string& raw, const std::vector<Location>& locs, 
     }
     auto opt = [](const std::string& s) { return s.empty() ? std::optional<std::string>() : std::optional<std::string>(s); };
     std::string mid = root.header("Message-ID") ? mime::hdecode(*root.header("Message-ID")) : "";
-    {
+    if(replacing){
+        db::run(R"(INSERT INTO hdr_fts(hdr_fts,rowid,subject,from_addr,to_addrs,cc_addrs,bcc_addrs,attachments)
+          SELECT 'delete',id,subject,from_addr,to_addrs,cc_addrs,bcc_addrs,attachments FROM emails WHERE id=?)",replacing);
+        auto u=db::q("UPDATE emails SET raw_sha256=?,raw_size=?,skel=?,segs=?,attachments=?,attachment_count=? WHERE id=?");
+        u.bind(h).bind(int64_t(raw.size())).bind_blob(skel_z);
+        u.bind(segs_j.empty()?std::optional<std::string>():std::optional<std::string>(segs_j.dump()));
+        u.bind(att_str).bind(int64_t(atts.size())).bind(replacing).exec();
+        db::run(R"(INSERT INTO hdr_fts(rowid,subject,from_addr,to_addrs,cc_addrs,bcc_addrs,attachments)
+          SELECT id,subject,from_addr,to_addrs,cc_addrs,bcc_addrs,attachments FROM emails WHERE id=?)",replacing);
+        db::run("DELETE FROM body_fts WHERE rowid=?",replacing);
+        db::run("DELETE FROM email_blobs WHERE email_id=?",replacing);
+    }else{
         auto s = db::q(R"(INSERT INTO emails (raw_sha256, raw_size, skel, segs, message_id, msgid_norm, date, date_header,
               subject, from_addr, to_addrs, cc_addrs, bcc_addrs, reply_to, in_reply_to, references_hdr, attachments,
               attachment_count, lang, preview, seen, flagged, imported_at) VALUES
@@ -201,7 +212,7 @@ Result store_message(const std::string& raw, const std::vector<Location>& locs, 
                flagged, util::now());
         s.exec();
     }
-    int64_t id = db::last_id();
+    int64_t id = replacing ? replacing : db::last_id();
     {
         auto s = db::q("INSERT OR IGNORE INTO email_blobs(email_id, sha256) VALUES (?,?)");
         for (auto& [sha, _] : blobs) { s.reset(); s.args(id, sha).exec(); }
@@ -210,6 +221,7 @@ Result store_message(const std::string& raw, const std::vector<Location>& locs, 
     auto ins_part = db::q(R"(INSERT INTO parts (email_id, path, content_type, charset, filename, disposition, content_id,
           size, is_attachment, is_body, extract_status) VALUES (?,?,?,?,?,?,?,?,?,?,?))");
     for (auto* p : leaves) {
+        if(replacing)continue;
         bool is_body = p == plain || p == html;
         size_t size = p->cte == "base64" ? (p->body_end - p->body_start) * 3 / 4 : p->body_end - p->body_start;
         if (p->cte == "base64" || p->cte == "quoted-printable") size = mime::part_bytes(raw, *p).size();
@@ -222,7 +234,7 @@ Result store_message(const std::string& raw, const std::vector<Location>& locs, 
     // indice di ricerca
     std::string hdr_text = subject + "\n" + from_addr + "\n" + to + "\n" + cc + "\n" + bcc + "\n" + reply_to + "\n" + att_str;
     db::q("INSERT INTO body_fts(rowid, hdr, body) VALUES (?,?,?)", id, hdr_text, util::truncate_utf8(body, FTS_MAX)).exec();
-    addresses::add(id,from_addr,to,cc,bcc);
+    if(!replacing)addresses::add(id,from_addr,to,cc,bcc);
     add_locations(id, locs);
     return {id, true};
 }

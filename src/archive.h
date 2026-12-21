@@ -6,6 +6,8 @@
 
 namespace archive {
 
+void stage_restore(const std::string&);
+void apply_restore();
 void init_empty_index();
 int64_t backup_request(bool,const std::string&,const std::string&,bool,bool);
 void unlock(const std::string&);

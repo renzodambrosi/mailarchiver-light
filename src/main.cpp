@@ -98,6 +98,7 @@ int main(int argc,char** argv){
     LOG("Mail Archiver Light " APP_VERSION " avviato - cartella dati " << util::path_u8(settings.data_dir));
     for (auto& [k, v] : settings.tools_status()) LOG("  " << k << ": " << (!v.empty() ? v : k == "libreoffice" ? std::string("(non trovato: facoltativo, recupero testo documenti)") : std::string("(non trovato)")));
     try {
+        archive::apply_restore();
         db::open(util::path_u8(settings.data_dir / L"archivio.sqlite"));
         db::init_schema();
         archive::init_empty_index();

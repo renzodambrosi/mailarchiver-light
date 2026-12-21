@@ -26,7 +26,7 @@ struct Result {
 
 // Va chiamata dentro una transazione (db::Tx)
 Result store_message(const std::string& raw, const std::vector<Location>& locs,
-                     std::optional<int64_t> internal_date = {}, bool seen = false, bool flagged = false);
+                     std::optional<int64_t> internal_date = {}, bool seen = false, bool flagged = false, int64_t replacing = 0);
 void add_locations(int64_t email_id, const std::vector<Location>& locs);
 std::string moved_folder(const std::string& vfolder);
 std::string norm_folder(const std::string& path);   // lancia std::invalid_argument se non valido

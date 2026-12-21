@@ -73,6 +73,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(largest)==expected and largest[0]["size"]==8192
         api("smart",{"name":"Reports","criteria":{"adv":[{"field":"extension","value":"txt"}]}})
         assert api("smart")[0]["name"]=="Reports"
+        api("smart",dict(previous=api("smart"),replace=[dict(name="Work/Reports",criteria=dict(q="Report"))]))
+        assert api("smart")[0]["criteria"]["_order"]==0
+        api("smart",dict(previous=api("smart"),replace=[dict(name="Reports",criteria={})]))
         api("smart",{"name":"Reports","remove":True})
         assert not api("smart")
         for i in range(2):
@@ -87,6 +90,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert matches("thread",str(largest[0]["email_id"]))==expected+2
         import threading,socketserver
         received=[]
+        created=[]
+        aborted=[]
+        commands=[]
         class Box(socketserver.StreamRequestHandler):
             def handle(self):
                 self.wfile.write(b"* OK ready\r\n")
@@ -94,7 +100,20 @@ with tempfile.TemporaryDirectory() as tmp:
                     tag,cmd=line.split(b" ",1)
                     if cmd.startswith(b"CAPABILITY"):self.wfile.write(b"* CAPABILITY IMAP4rev1\r\n")
                     if cmd.startswith(b"LIST"):self.wfile.write(b'* LIST () "/" "INBOX"\r\n')
+                    if cmd.startswith(b"CREATE"):created.append(cmd)
+                    if cmd.startswith(b"UID SEARCH") and received:
+                        uids=" ".join(str(i+1) for i in range(len(received)))
+                        self.wfile.write(f"* SEARCH {uids}\r\n".encode())
+                    if cmd.startswith(b"UID FETCH"):
+                        uid=int(cmd.split()[2])
+                        raw=received[uid-1]
+                        self.wfile.write(f"* {uid} FETCH (UID {uid} BODY[] {{{len(raw)}}}\r\n".encode()+raw+b")\r\n")
                     if cmd.startswith(b"APPEND"):
+                        if len(received)==1 and not aborted:
+                            aborted.append(True)
+                            self.wfile.write(tag+b" NO interruption\r\n")
+                            continue
+                        commands.append(cmd)
                         self.wfile.write(b"+ ready\r\n")
                         received.append(self.rfile.read(int(cmd.split(b"{")[-1].split(b"}")[0])))
                         assert self.rfile.read(2)==b"\r\n"
@@ -105,7 +124,15 @@ with tempfile.TemporaryDirectory() as tmp:
             a=api("accounts",dict(name="Target",username="test",password="demo",host="127.0.0.1",
                 port=box.server_address[1],security="none",auth_type="password",enabled=False))
             job=api("restore-imap",dict(search={},account_id=a["id"],folder="INBOX"))
+            for _ in range(120):
+                if api(f"jobs/{job['job_id']}")["status"]=="error":break
+                time.sleep(.1)
+            assert aborted
+            api("restore-imap",dict(resume=job["job_id"]))
             done(job["job_id"])
+            assert any(b"01-Jan-2022 12:00:00 +0000" in cmd for cmd in commands)
+            job=api("restore-imap",dict(search={},account_id=a["id"],folder="Backup",tree=True))
+            assert done(job["job_id"])["restored"]==0 and created
             box.shutdown()
             assert sorted(received)==sorted(p.read_bytes() for p in folder.glob("*.eml"))
         split=EmailMessage()
@@ -130,6 +157,23 @@ with tempfile.TemporaryDirectory() as tmp:
         assert query([size,("attachments","photo.jpg","AND",False)])==1
         assert query([size,("attachments","tiny.PDF","AND",False)])==0
         assert query([size,("part_max","1","AND",False)])==0
+        threads=api("search",dict(group_threads=True,size=1))
+        assert threads["total"]==2,threads
+        groups=api("search",dict(group_threads=True))["items"]
+        ids=max((g["members"] for g in groups),key=len)
+        assert len(ids)==expected+2
+        assert len(api("search?count=0",dict(subset=ids[1:]))["items"])==expected+1
+        api("remove-attachment",largest[0])
+        assert matches("extension","txt")==expected-1
+        assert api("overview")["messages"]==expected+3
+        backup=done(api("export",{"format":"sqlite"})["job_id"])
+        api("smart",dict(name="After backup",criteria={}))
+        assert api("exports/import",dict(name=backup["file"],confirm="RESTORE"))["restart"]
+        proc.terminate()
+        proc.wait(timeout=10)
+        start()
+        assert not api("smart") and list((root/"dati").glob("before-restore-*.sqlite"))
+        assert api("overview")["messages"]==expected+3
         print("Overview, duplicates and attachment queries OK")
     finally:
         proc.terminate()

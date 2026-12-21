@@ -1282,8 +1282,13 @@ void setup(httplib::Server& svr) {
         fs::remove(settings.export_dir / util::u8path(n), ec);
         send_json(res, {{"ok", true}});
     }));
-    svr.Post("/api/exports/import", wrap([](const httplib::Request&, httplib::Response&) {
-        throw HttpError(400, "per ripristinare una copia completa chiudi il programma e sostituisci dati\\archivio.sqlite (vedi manuale)");
+    svr.Post("/api/exports/import",wrap([](const httplib::Request& req,httplib::Response& res){
+        auto b=body(req);
+        auto n=b.at("name").get<std::string>();
+        if(!export_name_ok(n)||n.find_first_of(":")!=n.npos||n.find(char(0))!=n.npos||
+           !util::iends(n,".sqlite")||b.value("confirm","")!="RESTORE")throw HttpError(400,"Invalid restore request");
+        archive::stage_restore(n);
+        send_json(res,{{"restart",true}});
     }));
     svr.Get("/api/reindex/office", wrap([](const httplib::Request&, httplib::Response& res) {
         res.set_header("Cache-Control","no-store");

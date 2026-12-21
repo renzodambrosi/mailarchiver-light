@@ -8,6 +8,7 @@
 #include "store.h"
 #include "util.h"
 
+#include <unordered_map>
 namespace search {
 
 namespace {
@@ -255,6 +256,48 @@ int64_t count(const json& params) {
     return s.step() ? s.i64(0) : 0;
 }
 
+// Union by earliest result so the representative follows the selected sort.
+static std::vector<std::vector<int64_t>> conversations(const Where& w,const std::string& order){
+    auto q=db::q("SELECT e.id,e.msgid_norm,e.references_hdr,e.in_reply_to FROM emails e WHERE "+w.sql+order);
+    bind_all(q,w.args);
+    std::unordered_map<std::string,size_t> links;
+    std::vector<size_t> parent;
+    std::vector<int64_t> ids;
+    auto find=[&](size_t k){
+        while(parent[k]!=k){parent[k]=parent[parent[k]];k=parent[k];}
+        return k;
+    };
+    while(q.step()){
+        auto i=parent.size();
+        parent.push_back(i);ids.push_back(q.i64(0));
+        auto link=[&](std::string key){
+            if(key.empty())return;
+            auto [it,added]=links.emplace(key,i);
+            if(!added){
+                auto a=find(i),b=find(it->second);
+                parent[std::max(a,b)]=std::min(a,b);
+            }
+        };
+        link(q.str(1));
+        auto refs=q.str(2)+" "+q.str(3);
+        size_t pos=0;
+        while((pos=refs.find('<',pos))!=refs.npos){
+            auto end=refs.find('>',++pos);
+            if(end==refs.npos)break;
+            link(util::lower(util::trim(refs.substr(pos,end-pos))));
+            pos=end+1;
+        }
+    }
+    std::vector<std::vector<int64_t>> groups;
+    std::vector<size_t> index(ids.size());
+    for(size_t i=0;i<ids.size();++i){
+        auto r=find(i);
+        if(r==i){index[i]=groups.size();groups.emplace_back();}
+        groups[index[r]].push_back(ids[i]);
+    }
+    return groups;
+}
+
 json search(const json& params, bool with_count) {
     Where w = build_where(params);
     std::string sk = jstr(params, "sort");
@@ -264,18 +307,39 @@ json search(const json& params, bool with_count) {
     int64_t size = std::max<int64_t>(1, std::min<int64_t>(jint(params, "size", 50), 500));
     int64_t page = std::max<int64_t>(1, jint(params, "page", 1));
     json out = {{"page", page}, {"size", size}, {"total", nullptr}};
-    if (with_count) out["total"] = count(params);
+    std::map<int64_t,std::vector<int64_t>> members;
+    int64_t offset=(page-1)*size;
+    if(jbool(params,"group_threads")){
+        auto groups=conversations(w," ORDER BY "+sort+" "+dir+" NULLS LAST,e.id "+dir);
+        out["total"]=groups.size();
+        json heads=json::array();
+        for(int64_t i=offset;i<offset+size&&i<int64_t(groups.size());++i){
+            auto id=groups.at(i).front();
+            heads.push_back(id);
+            members[id]=std::move(groups[i]);
+        }
+        w.sql="e.id IN (SELECT value FROM json_each(?))";
+        w.args={heads.dump()};
+        offset=0;
+    }else{
+        if(with_count)out["total"]=count(params);
+        if(params.contains("subset")&&params["subset"].is_array()){
+            w.sql="("+w.sql+") AND e.id IN (SELECT value FROM json_each(?))";
+            w.args.push_back(params["subset"].dump());
+        }
+    }
     auto s = db::q("SELECT e.id, e.date, e.from_addr, e.to_addrs, e.cc_addrs, e.bcc_addrs, e.subject, e.attachments, "
-                   "e.attachment_count, e.seen, e.flagged, e.purged_at IS NOT NULL FROM emails e WHERE " + w.sql +
+                   "e.attachment_count, e.seen, e.flagged, e.purged_at IS NOT NULL,e.raw_size FROM emails e WHERE " + w.sql +
                    " ORDER BY " + sort + " " + dir + " NULLS LAST, e.id " + dir + " LIMIT ? OFFSET ?");
     bind_all(s, w.args);
-    s.args(size, (page - 1) * size);
+    s.args(size, offset);
     json items = json::array();
     while (s.step()) {
         items.push_back({{"id", s.i64(0)}, {"date", s.null(1) ? json(nullptr) : json(util::fmt_local(s.i64(1)))},
                          {"from_addr", s.str(2)}, {"to_addrs", s.str(3)}, {"cc_addrs", s.str(4)}, {"bcc_addrs", s.str(5)},
                          {"subject", s.str(6)}, {"attachments", s.str(7)}, {"attachment_count", s.i64(8)},
-                         {"seen", s.i64(9) != 0}, {"flagged", s.i64(10) != 0}, {"purged", s.i64(11) != 0}});
+                         {"seen", s.i64(9) != 0}, {"flagged", s.i64(10) != 0}, {"purged", s.i64(11) != 0},{"raw_size",s.i64(12)}});
+        if(!members.empty())items.back()["members"]=members.at(s.i64(0));
     }
     out["items"] = items;
     return out;

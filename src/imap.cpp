@@ -25,6 +25,8 @@
 
 std::string lower_unicode(const char*, int);
 
+#include "imap_server.h"
+#include <mutex>
 namespace imap {
 
 void global_init() { curl_global_init(CURL_GLOBAL_ALL); }
@@ -550,11 +552,25 @@ public:
         return out;
     }
 
-    void append(const std::string& folder,const std::string& raw,bool seen,bool flagged) {
+    void append(const std::string& folder,const std::string& raw,bool seen,bool flagged,int64_t stamp) {
         for(unsigned char c:folder) if(c<32 || c==127)throw std::runtime_error("Invalid mailbox");
         std::string flags=seen?"\\Seen":"";
         if(flagged)flags+=seen?" \\Flagged":"\\Flagged";
-        auto r=command("APPEND "+quote(folder)+" ("+flags+") ",{},nullptr,&raw);
+        std::string date;
+        if(stamp){
+            time_t t=stamp;
+            std::tm utc{};
+#ifdef _WIN32
+            if(gmtime_s(&utc,&t))throw std::runtime_error("Invalid message date");
+#else
+            if(!gmtime_r(&t,&utc))throw std::runtime_error("Invalid message date");
+#endif
+            const char* months[]={"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"};
+            char buf[64];
+            snprintf(buf,sizeof(buf),"%02d-%s-%04d %02d:%02d:%02d +0000",utc.tm_mday,months[utc.tm_mon],utc.tm_year+1900,utc.tm_hour,utc.tm_min,utc.tm_sec);
+            date=quote(buf)+" ";
+        }
+        auto r=command("APPEND "+quote(folder)+" ("+flags+") "+date,{},nullptr,&raw);
         if(!r.ok)throw std::runtime_error("APPEND: "+r.status);
     }
     bool is_gmail() const { return is_gmail_; }
@@ -826,23 +842,70 @@ std::vector<std::string> test_account(const Account& a) {
 namespace { const Folder* trash_folder(const std::vector<Folder>&); }
 
 std::pair<json,std::string> restore_job(jobs::Ctx& ctx) {
-    auto ids=search::resolve_target_ids(ctx.params);
+    static std::mutex restore_lock;
+    std::lock_guard<std::mutex> guard(restore_lock);
     auto acc=load_account(ctx.params.at("account_id").get<int64_t>());
+    auto identity=json::array({acc.host,acc.port,acc.username}).dump();
     Client c(acc);
     c.connect();
-    std::string folder;
-    for(auto& f:c.folders()) if(f.name==ctx.params.at("folder").get<std::string>())folder=f.raw;
-    if(folder.empty())throw std::runtime_error("Mailbox not found");
-    int64_t count=0;
-    ctx.update(0,ids.size(),"IMAP APPEND",true);
-    for(auto id:ids){
-        auto info=db::row("SELECT raw_sha256,seen,flagged FROM emails WHERE id=? AND purged_at IS NULL",id);
-        auto raw=store::load_raw(id);
-        if(info["raw_sha256"]!=util::sha256_hex(raw))throw std::runtime_error("SHA-256 mismatch");
-        c.append(folder,raw,info["seen"]==true || info["seen"]==1,info["flagged"]==true || info["flagged"]==1);
-        ctx.update(++count,ids.size(),"IMAP APPEND "+std::to_string(id));
+    auto folders=c.folders();
+    auto delim=folders.empty()?"/":folders.front().delim;
+    std::set<std::string> existing;
+    for(auto& f:folders)existing.insert(f.raw);
+    if(!db::scalar("SELECT count(*) FROM restore_plan WHERE job_id=?",ctx.id)){
+        auto ids=search::resolve_target_ids(ctx.params);
+        db::Tx tx;
+        for(auto id:ids){
+            if(jobs::stopping(ctx.id))throw jobs::Cancelled();
+            auto q=db::q(R"(SELECT e.raw_sha256,l.vfolder FROM emails e LEFT JOIN email_locations l
+               ON l.email_id=e.id AND NOT l.hidden WHERE e.id=? AND e.purged_at IS NULL)",id);
+            if(!q.step())throw std::runtime_error("Missing message");
+            do{
+                auto path=ctx.params.value("folder","");
+                if(ctx.params.value("tree",false)){
+                    if(!path.empty())path+=delim;
+                    path+=util::replace_all(q.str(1).empty()?"INBOX":q.str(1),"/",delim);
+                }
+                if(path.empty()||path.find_first_of("\r\n")!=path.npos)throw std::runtime_error("Invalid destination");
+                db::run("INSERT OR IGNORE INTO restore_plan(job_id,mid,sha,destination,identity_key) VALUES(?,?,?,?,?)",
+                        ctx.id,id,q.str(0),imap_server::utf7_encode(path),identity);
+            }while(q.step());
+        }
+        tx.commit();
     }
-    return {json{{"restored",count}},"IMAP APPEND: "+std::to_string(count)};
+    auto plan=db::rows("SELECT * FROM restore_plan WHERE job_id=? ORDER BY destination,mid",ctx.id);
+    int64_t count=0,i=0;
+    std::string selected;
+    for(auto& item:plan){
+        ctx.update(i++,plan.size(),"IMAP APPEND");
+        if(item["identity_key"]!=identity)throw std::runtime_error("Destination changed");
+        if(item["done"]==1)continue;
+        auto id=item["mid"].get<int64_t>();
+        auto folder=item["destination"].get<std::string>();
+        auto raw=store::load_raw(id);
+        if(item["sha"]!=util::sha256_hex(raw))throw std::runtime_error("SHA-256 mismatch");
+        if(!existing.count(folder)){
+            c.must("CREATE "+quote(folder));
+            existing.insert(folder);
+        }
+        if(folder!=selected){c.select(folder);selected=folder;}
+        bool found=false;
+        for(auto uid:c.uid_search("LARGER "+std::to_string(raw.empty()?0:raw.size()-1)+" SMALLER "+std::to_string(raw.size()+1))){
+            ctx.check_cancel();
+            auto hit=c.fetch({uid},"(UID BODY.PEEK[])");
+            if(hit.size()!=1||!hit[0].has_body)throw std::runtime_error("Cannot verify IMAP copy");
+            if(hit[0].body==raw){found=true;break;}
+        }
+        if(!found){
+            auto info=db::row(R"(SELECT seen,flagged,coalesce((SELECT min(internal_date) FROM email_locations WHERE email_id=e.id),date,0) AS stamp FROM emails e WHERE id=?)",id);
+            c.append(folder,raw,info["seen"]==true || info["seen"]==1,info["flagged"]==true || info["flagged"]==1,info.at("stamp").get<int64_t>());
+            ++count;
+        }
+        db::run("UPDATE restore_plan SET done=1 WHERE job_id=? AND mid=? AND destination=?",ctx.id,id,folder);
+    }
+    ctx.update(i,i,"IMAP APPEND",true);
+    db::run("DELETE FROM restore_plan WHERE job_id=?",ctx.id);
+    return {json{{"restored",count},{"skipped",i-count}},"IMAP APPEND: "+std::to_string(count)+" / "+std::to_string(i)};
 }
 
 std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
@@ -1258,7 +1321,7 @@ std::pair<json, std::string> delete_job(jobs::Ctx& ctx) {
     if (!dry) {
         std::vector<Target> ok;
         for (size_t i = 0; i < targets.size(); i++) {
-            if (targets[i].purged || store::verify_email(targets[i].id)) ok.push_back(targets[i]);
+            if (!db::scalar("SELECT count(*) FROM stripped_messages WHERE email_id=?",targets[i].id) && (targets[i].purged || store::verify_email(targets[i].id))) ok.push_back(targets[i]);
             else ctx.log("email " + std::to_string(targets[i].id) + " NON verificata: esclusa dalla cancellazione");
             if (i % 200 == 0) ctx.update({}, {}, "verifica integrità archivio " + std::to_string(i) + "/" + std::to_string(targets.size()));
         }

@@ -329,6 +329,12 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS jobs_status_idx ON jobs (status, id);
 
+CREATE TABLE IF NOT EXISTS stripped_messages (
+ email_id bigint REFERENCES emails(id) ON DELETE CASCADE, original_sha text PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS restore_plan(
+ job_id bigint REFERENCES jobs(id) ON DELETE CASCADE,
+ mid bigint NOT NULL, sha text NOT NULL, destination text NOT NULL, identity_key text NOT NULL,
+ done integer NOT NULL DEFAULT 0, PRIMARY KEY(job_id,destination,mid));
 CREATE TABLE IF NOT EXISTS sync_members (
   job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
   email_id INTEGER NOT NULL REFERENCES emails(id) ON DELETE CASCADE,

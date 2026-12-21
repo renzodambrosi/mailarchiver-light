@@ -18,7 +18,7 @@ LEFT JOIN emails e ON e.id=l.email_id AND e.purged_at IS NULL GROUP BY a.id,a.na
 
     svr.Get("/api/largest",wrap([](const httplib::Request& req,httplib::Response& res){
         int page=std::max(1,std::stoi(qparam(req,"page","1")));
-        send_json(res,db::rows(R"SQL(SELECT p.email_id,p.filename,p.size,e.subject FROM parts p JOIN emails e ON e.id=p.email_id
+        send_json(res,db::rows(R"SQL(SELECT p.email_id,p.path,e.raw_sha256,p.filename,p.size,e.subject FROM parts p JOIN emails e ON e.id=p.email_id
 WHERE p.is_attachment AND p.size>0 AND e.purged_at IS NULL ORDER BY p.size DESC,p.id LIMIT 51 OFFSET ?)SQL",int64_t(page-1)*50));
     }));
     svr.Get("/api/smart",wrap([](const httplib::Request&,httplib::Response& res){
@@ -26,6 +26,23 @@ WHERE p.is_attachment AND p.size>0 AND e.purged_at IS NULL ORDER BY p.size DESC,
     }));
     svr.Post("/api/smart",wrap([](const httplib::Request& req,httplib::Response& res){
         auto b=body(req);
+        if(b.contains("replace")){
+            db::Tx tx;
+            if(!b["replace"].is_array()||!b.contains("previous")||
+                db::rows("SELECT name,criteria FROM smart_folders ORDER BY name")!=b["previous"])
+                throw HttpError(409,"Reload smart folders");
+            db::run("DELETE FROM smart_folders");
+            int64_t i=0;
+            for(auto& row:b["replace"]){
+                auto key=util::trim(row.at("name").get<std::string>());
+                if(key.empty()||key.size()>300||!row["criteria"].is_object())throw HttpError(400,"Invalid smart folder");
+                row["criteria"]["_order"]=i++;
+                db::run("INSERT INTO smart_folders VALUES(?,?)",key,row["criteria"].dump());
+            }
+            tx.commit();
+            send_json(res,json::object());
+            return;
+        }
         auto name=util::trim(b.value("name",""));
         if(name.empty()||name.size()>300)throw HttpError(400,"Invalid name");
         if(b.value("remove",false))db::run("DELETE FROM smart_folders WHERE name=?",name);
@@ -35,8 +52,42 @@ WHERE p.is_attachment AND p.size>0 AND e.purged_at IS NULL ORDER BY p.size DESC,
     }));
     svr.Post("/api/restore-imap",wrap([](const httplib::Request& req,httplib::Response& res){
         auto b=body(req);
+        if(b.contains("resume")){
+            auto id=b.at("resume").get<int64_t>();
+            auto q=db::q("UPDATE jobs SET status='queued',cancel_requested=0,finished_at=NULL WHERE id=? AND type='restore_imap' AND status IN ('cancelled','error') RETURNING id",id);
+            if(!q.step())throw HttpError(409,"Cannot resume");
+            send_json(res,{{"job_id",id}});
+            return;
+        }
         if(!b["email_ids"].is_array() && !b["search"].is_object())throw HttpError(400,"Select messages");
         if(b["email_ids"].is_null())b.erase("email_ids");
         if(b["search"].is_null())b.erase("search");
         send_json(res,{{"job_id",jobs::enqueue("restore_imap",b)}});
+    }));
+
+    svr.Post("/api/remove-attachment",wrap([](const httplib::Request& req,httplib::Response& res){
+        auto b=body(req);
+        auto id=b.at("email_id").get<int64_t>();
+        auto path=b.at("path").get<std::string>();
+        db::Tx tx;
+        auto raw=store::load_raw(id);
+        auto sha=util::sha256_hex(raw);
+        if(path.empty()||b.at("raw_sha256")!=sha||!store::verify_email(id))throw HttpError(409,"Message changed");
+        auto root=mime::parse(raw);
+        const mime::Part* target=nullptr;
+        root.walk([&](auto& p){if(p.path==path&&p.is_attachment())target=&p;});
+        if(!target||!db::scalar("SELECT count(*) FROM parts WHERE email_id=? AND path=? AND is_attachment AND NOT is_body AND extract_status!='running'",id,path))
+            throw HttpError(409,"Invalid or busy part");
+        raw.replace(target->start,target->end-target->start,"Content-Type: application/x-removed\r\n\r\n");
+        db::run("INSERT INTO stripped_messages VALUES(?,?)",id,sha);
+        db::run("DELETE FROM parts_fts WHERE rowid IN (SELECT id FROM parts WHERE email_id=? AND path=? AND text_content IS NOT NULL)",id,path);
+        db::run("DELETE FROM parts WHERE email_id=? AND path=?",id,path);
+        db::run("INSERT INTO parts(email_id,path,content_type,size,extract_status) VALUES(?,?,'application/x-removed',0,'skipped')",id,path);
+        auto refs=db::rows("SELECT sha256 FROM email_blobs WHERE email_id=?",id);
+        auto result=store::store_message(raw,{}, {},false,false,id);
+        if(!result.is_new||store::load_raw(id)!=raw)throw HttpError(409,"Cannot rebuild message");
+        for(auto& ref:refs)
+            db::run("DELETE FROM blobs WHERE sha256=? AND NOT EXISTS (SELECT 1 FROM email_blobs WHERE email_blobs.sha256=blobs.sha256)",ref["sha256"].get<std::string>());
+        tx.commit();
+        send_json(res,{{"ok",true}});
     }));
