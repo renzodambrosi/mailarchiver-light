@@ -77,6 +77,20 @@ std::string free_text(Q& q, const std::string& text) {
 std::string field(Q& q, const std::string& f, std::string value) {
     value = util::trim(value);
     if (value.empty()) return "";
+    if(f=="duplicate_of"){
+        if(value.empty()||value.find_first_not_of("0123456789")!=std::string::npos)return "0";
+        return "e.id IN (SELECT d.id FROM emails d JOIN emails a ON d.msgid_norm=a.msgid_norm AND coalesce(d.from_addr,'')=coalesce(a.from_addr,'') WHERE a.id="+q.p(value)+" AND a.msgid_norm<>'' AND d.purged_at IS NULL)";
+    }
+    if(f=="extension"||f=="mime"){
+        value=util::lower(util::trim(value));
+        if(f=="extension"){
+            if(value.empty())return "0";
+            if(value.front()!='.')value="."+value;
+            auto suffix=q.p(value);
+            return "e.id IN (SELECT email_id FROM parts WHERE is_attachment=1 AND substr(lower(filename),-length("+suffix+"))="+q.p(value)+")";
+        }
+        return "e.id IN (SELECT email_id FROM parts WHERE is_attachment=1 AND lower(content_type)="+q.p(value)+")";
+    }
     const bool domain=f=="sender_domain" || f=="recipient_domain" || f=="all_domain";
     if (domain || f=="all" || f=="sender" || f=="recipient") {
         int role=(f=="all" || f=="all_domain") ? addresses::combined_role(domain) : addresses::role_id(f=="recipient" || f=="recipient_domain",domain);

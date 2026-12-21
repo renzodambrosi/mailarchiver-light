@@ -537,3 +537,11 @@ After a crash during filtering, check the held batch and any remote actions alre
 ## 1.7.1 – Address directory performance
 
 Sorting by increasing message count now uses a dedicated index with alphabetical tie breaking. After upgrading, the first startup may need additional disk space and time to create this index. See BENCHMARK.md in the repository for the synthetic workload and measurement conditions.
+
+## 1.8.0 – Dashboard and attachment search
+
+Open Dashboard for the last 12 active months by message date, original EML size, database size and IMAP account totals. A message in several folders counts once per account. Estimated savings count repeated references to shared data, excluding compression.
+
+Find duplicates groups active messages by nonempty Message-ID and sender. Review opens the group in Archive. Different SHA-256 values indicate different originals. Compare the messages and select individual copies before using local deletion. There is no automatic deletion. Copies merged during import cannot appear separately.
+
+In advanced search, enter pdf or .pdf under Extension, or an exact MIME type such as image/jpeg. Matching ignores case. Each condition applies to the message, so two conditions may match different attachments.

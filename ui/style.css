@@ -297,3 +297,9 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 #document-preview header {display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 #document-preview strong {flex:1;overflow-wrap:anywhere;min-width:8rem}
 #document-preview iframe {width:100%;height:72dvh;border:none}
+
+#tab-overview.active{display:block;overflow:auto;padding:1rem}
+.overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px}
+.overview-grid strong{display:block;font-size:1.55rem;margin-top:.5rem}
+.overview-line{display:flex;align-items:center;gap:12px;margin:9px 0;overflow-wrap:anywhere}
+.overview-line progress{width:min(60%,620px);accent-color:#248998}

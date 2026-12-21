@@ -13,6 +13,10 @@ The default limit of 100 messages applies per IMAP cleanup and per automatic bat
 After a crash during filtering, check the held batch and any remote actions already performed before confirming further actions. An import with CRC or truncation errors may have committed some messages. Repair the source and retry. In-app alerts refresh every minute and list up to ten jobs. No external messages are sent.
 =Address directory performance
 Sorting by increasing message count now uses a dedicated index with alphabetical tie breaking. After upgrading, the first startup may need additional disk space and time to create this index. See BENCHMARK.md in the repository for the synthetic workload and measurement conditions.
+=Dashboard and attachment search
+Open Dashboard for the last 12 active months by message date, original EML size, database size and IMAP account totals. A message in several folders counts once per account. Estimated savings count repeated references to shared data, excluding compression.
+Find duplicates groups active messages by nonempty Message-ID and sender. Review opens the group in Archive. Different SHA-256 values indicate different originals. Compare the messages and select individual copies before using local deletion. There is no automatic deletion. Copies merged during import cannot appear separately.
+In advanced search, enter pdf or .pdf under Extension, or an exact MIME type such as image/jpeg. Matching ignores case. Each condition applies to the message, so two conditions may match different attachments.
 =1. Overview
 Mail Archiver stores messages from your accounts and mail files in a local archive. It supports EML, MSG, MBOX, PST, Google Takeout and ZIP. You can retrieve original messages and search inside attachments, including PDFs, Word documents, Excel workbooks and images processed with OCR.
 SQLite is built in. The executable is MailArchiver.exe on Windows and MailArchiver on Linux and macOS. Open http://127.0.0.1:8765 in a browser. By default, only this computer can access the archive.

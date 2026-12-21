@@ -624,3 +624,11 @@ Dopo un arresto durante i filtri controlla il lotto sospeso e le operazioni già
 ## 1.7.1 – Prestazioni della rubrica
 
 L’ordinamento per numero di messaggi crescente usa un indice dedicato, con indirizzo in ordine alfabetico in caso di parità. Dopo l’aggiornamento la creazione dell’indice può richiedere spazio e tempo al primo avvio. Il file BENCHMARK.md nel repository descrive le prove con messaggi sintetici e le condizioni di misura.
+
+## 1.8.0 – Dashboard e ricerca allegati
+
+Apri Dashboard per consultare gli ultimi 12 mesi con messaggi per data della mail, la dimensione degli EML originali, quella del database e i totali per account IMAP. Una mail in più cartelle conta una volta per account. La stima del risparmio considera i riferimenti ripetuti a contenuti condivisi ed esclude la compressione.
+
+Cerca duplicati raggruppa i messaggi attivi con lo stesso Message-ID non vuoto e lo stesso mittente. Confronta apre il gruppo in Archivio. SHA-256 diversi indicano originali diversi. Verifica le mail e seleziona le singole copie prima di eliminarle localmente. La ricerca non cancella nulla. Le copie già unite in fase di importazione non compaiono separatamente.
+
+In ricerca avanzata inserisci pdf o .pdf in Estensione, oppure un tipo MIME esatto come image/jpeg. La ricerca ignora maiuscole e minuscole. Due condizioni sulla stessa mail possono corrispondere ad allegati diversi.

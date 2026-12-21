@@ -1206,6 +1206,7 @@ void setup(httplib::Server& svr) {
         send_json(res,{{"ok",true}});
     }));
 #include "recover.inc"
+#include "overview.inc"
     svr.Post("/api/jobs/clean", wrap([](const httplib::Request& req, httplib::Response& res) {
         std::string what = jstr(body(req), "what");
         if (what!="done" && what!="error") throw HttpError(400, "valore non valido");
