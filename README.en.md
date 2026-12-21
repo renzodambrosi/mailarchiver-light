@@ -533,3 +533,7 @@ Below the free space reserve (default 256 MiB) operations may stop with an error
 The default limit of 100 messages applies per IMAP cleanup and per automatic batch with deletion rules. The preliminary count can include messages that would later be excluded. If blocked, review the jobs before proceeding manually. Manual operations remain under your control.
 
 After a crash during filtering, check the held batch and any remote actions already performed before confirming further actions. An import with CRC or truncation errors may have committed some messages. Repair the source and retry. In-app alerts refresh every minute and list up to ten jobs. No external messages are sent.
+
+## 1.7.1 – Address directory performance
+
+Sorting by increasing message count now uses a dedicated index with alphabetical tie breaking. After upgrading, the first startup may need additional disk space and time to create this index. See BENCHMARK.md in the repository for the synthetic workload and measurement conditions.

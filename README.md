@@ -620,3 +620,7 @@ Sotto la riserva di spazio (256 MiB iniziali) le operazioni controllate possono 
 La soglia iniziale di 100 messaggi vale per ciascuna pulizia IMAP e per i lotti con filtri di eliminazione automatica. Il conteggio preventivo può includere messaggi che verrebbero poi esclusi. Se la soglia è superata controlla le attività prima di procedere manualmente. Le operazioni manuali restano sotto il tuo controllo.
 
 Dopo un arresto durante i filtri controlla il lotto sospeso e le operazioni già effettuate sul server remoto prima di confermare altre azioni. Una importazione con errori CRC o troncamenti può aver già salvato alcuni messaggi. Correggi la sorgente e riprova. Gli avvisi nella pagina principale si aggiornano ogni minuto e mostrano fino a dieci attività. Non vengono inviati messaggi esterni.
+
+## 1.7.1 – Prestazioni della rubrica
+
+L’ordinamento per numero di messaggi crescente usa un indice dedicato, con indirizzo in ordine alfabetico in caso di parità. Dopo l’aggiornamento la creazione dell’indice può richiedere spazio e tempo al primo avvio. Il file BENCHMARK.md nel repository descrive le prove con messaggi sintetici e le condizioni di misura.

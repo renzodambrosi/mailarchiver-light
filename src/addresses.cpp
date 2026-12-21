@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS address_counts(
   role INTEGER NOT NULL,address TEXT NOT NULL,n INTEGER NOT NULL,PRIMARY KEY(role,address)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS by_frequency ON address_counts(role,n DESC,address);
+CREATE INDEX IF NOT EXISTS by_frequency_asc ON address_counts(role,n,address);
 -- Use the closing quote for quoted local parts that themselves contain @.
 DROP INDEX IF EXISTS address_domain_members;
 CREATE INDEX IF NOT EXISTS address_domain_members_all ON address_counts(
