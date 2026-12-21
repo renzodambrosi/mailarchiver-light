@@ -577,3 +577,9 @@ Run python3 tools/update.py to check for a release. Schedule it with --apply usi
     sudo install -m 644 release-key.asc /etc/pki/rpm-gpg/mailarchiver.asc
     printf '%s\n' '[mailarchiver]' 'name=Mail Archiver' "baseurl=$base/rpm/" 'enabled=1' 'gpgcheck=1' 'repo_gpgcheck=1' 'gpgkey=file:///etc/pki/rpm-gpg/mailarchiver.asc' | sudo tee /etc/yum.repos.d/mailarchiver.repo
     sudo dnf install mailarchiver-light
+
+## 1.9.1 – Matching a single attachment
+
+Enable Match conditions on the same attachment in advanced search to combine extension, MIME type, size and attachment name or indexed content. The attachment rules form one group at the position of the first such rule. AND, OR and NOT within this group apply to each attachment. At least one attachment must match the group. Searching for PDF and a minimum size of 10240 KiB excludes mail with only a small PDF and a large JPEG. Leave the option off for independent matches. Filters and smart folders retain this setting.
+
+Bulk actions no longer truncate results at two million IDs. Available memory still limits very large selections. Use Server 1.14.1 or later to transfer smart folders in both directions through SQLite.

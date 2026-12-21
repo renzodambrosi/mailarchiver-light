@@ -1,6 +1,6 @@
 {\rtf1\ansi\ansicpg1252\deff0\deflang1033{\fonttbl{\f0\fswiss\fcharset0 Calibri;}{\f1\fmodern\fcharset0 Consolas;}}{\colortbl;\red138\green74\blue31;\red90\green90\blue90;}\paperw11906\paperh16838\margl1418\margr1418\margt1418\margb1418\f0\fs22
 \pard\sa120\qc\b\fs40\cf1 Mail Archiver Light \u8211? User manual\b0\fs22\cf0\par
-\pard\sa360\qc\i\cf2 Local email archive \u183? version 1.9.0\i0\cf0\par
+\pard\sa360\qc\i\cf2 Local email archive \u183? version 1.9.1\i0\cf0\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 Transferred jobs and temporary space\b0\fs22\cf0\par
 \pard\sa120 In Jobs, use Restart for held imports, syncs and integrity checks. Select the original source again in Import or enable the corresponding account. Review batch opens actions for previously imported messages. Close job keeps those messages.\par
 \pard\sa120 For an original MBOX with a portable checkpoint, the application verifies the prefix before continuing. Transferred parameters exclude absolute paths, secrets and deletion commands.\par
@@ -24,6 +24,9 @@
 \pard\sa120 In the reader choose Conversation. Search follows Message-ID, References and In-Reply-To across indirect replies. Choose Save search above the folder tree to create a smart folder. Opening it reruns the query. The \u215? removes only the saved search.\par
 \pard\sa120 Configure a destination under IMAP accounts and create the remote mailbox first. Choose Restore to IMAP for selected messages or all results, enter the account ID and mailbox name and check the destination. APPEND copies messages with seen and flagged status. The server receipt date may change. Interrupted transfers leave completed copies in place. Repeating may create duplicates.\par
 \pard\sa120 Dashboard can check GitHub daily while the application is open. This is off by default. See README for signed updates.\par
+\pard\keepn\sb300\sa120\b\fs28\cf1 Matching a single attachment\b0\fs22\cf0\par
+\pard\sa120 Enable Match conditions on the same attachment in advanced search to combine extension, MIME type, size and attachment name or indexed content. The attachment rules form one group at the position of the first such rule. AND, OR and NOT within this group apply to each attachment. At least one attachment must match the group. Searching for PDF and a minimum size of 10240 KiB excludes mail with only a small PDF and a large JPEG. Leave the option off for independent matches. Filters and smart folders retain this setting.\par
+\pard\sa120 Bulk actions no longer truncate results at two million IDs. Available memory still limits very large selections. Use Server 1.14.1 or later to transfer smart folders in both directions through SQLite.\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 1. Overview\b0\fs22\cf0\par
 \pard\sa120 Mail Archiver stores messages from your accounts and mail files in a local archive. It supports EML, MSG, MBOX, PST, Google Takeout and ZIP. You can retrieve original messages and search inside attachments, including PDFs, Word documents, Excel workbooks and images processed with OCR.\par
 \pard\sa120 SQLite is built in. The executable is MailArchiver.exe on Windows and MailArchiver on Linux and macOS. Open http://127.0.0.1:8765 in a browser. By default, only this computer can access the archive.\par

@@ -967,7 +967,7 @@ void setup(httplib::Server& svr) {
         std::string mode = b.value("mode", "trash");
         if (mode != "trash" && mode != "permanent") throw HttpError(400, "modalità non valida");
         b["account_id"] = id_param(req);
-        if (b.contains("search") && b["search"].is_object()) b["selection_count"] = search::resolve_ids(b["search"]).size();
+        if (b.contains("search") && b["search"].is_object()) b["selection_count"] = search::count(b["search"]);
         send_json(res, {{"job_id", jobs::enqueue("imap_delete", b)}});
     }));
     svr.Post(R"(/api/accounts/(\d+)/oauth/start)", wrap([](const httplib::Request& req, httplib::Response& res) {
@@ -1041,7 +1041,7 @@ void setup(httplib::Server& svr) {
         json b = body(req);
         int64_t n = 0;
         if (b.contains("email_ids") && b["email_ids"].is_array() && !b["email_ids"].empty()) n = int64_t(b["email_ids"].size());
-        else if (b.contains("search") && b["search"].is_object()) n = int64_t(search::resolve_ids(b["search"]).size());
+        else if (b.contains("search") && b["search"].is_object()) n = int64_t(search::count(b["search"]));
         send_json(res, {{"count", n}});
     }));
     svr.Post("/api/archive/delete", wrap([](const httplib::Request& req, httplib::Response& res) {

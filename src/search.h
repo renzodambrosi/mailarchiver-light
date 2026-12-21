@@ -15,7 +15,7 @@ struct Where {
 Where build_where(const json& params);
 int64_t count(const json& params);
 json search(const json& params, bool with_count = true);
-std::vector<int64_t> resolve_ids(const json& params, int64_t limit = 2000000);
+std::vector<int64_t> resolve_ids(const json& params);
 // Destinazione comune di email_ids o search (come nelle API del progetto originale)
 std::vector<int64_t> resolve_target_ids(const json& params);
 

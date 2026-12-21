@@ -148,6 +148,40 @@ bool jbool(const json& p, const char* k) {
     if (it->is_number()) return it->get<double>() != 0;
     return false;
 }
+bool part_field(const std::string& f) {
+    return f=="part_min" || f=="part_max" || f=="extension" || f=="mime" || f=="attachments";
+}
+
+// The group occupies the first attachment criterion's place in the outer expression.
+std::string matching_part(Q& q, const json& rules) {
+    std::string expr;
+    for(const auto& rule:rules){
+        auto f=jstr(rule,"field"), v=util::trim(jstr(rule,"value"));
+        if(!part_field(f) || v.empty())continue;
+        std::string sub;
+        if(f=="attachments"){
+            auto query=store::fts_query(v);
+            sub="instr(ulower(coalesce(p.filename,'')),ulower("+q.p(v)+"))>0";
+            if(!query.empty())sub+=" OR p.id IN (SELECT rowid FROM parts_fts WHERE parts_fts MATCH "+q.p(query)+")";
+        }else if(f=="mime"){
+            sub="lower(coalesce(p.content_type,''))="+q.p(util::lower(v));
+        }else if(f=="extension"){
+            v=util::lower(v);
+            if(v.front()!='.')v="."+v;
+            auto suffix=q.p(v);
+            sub="substr(lower(coalesce(p.filename,'')),-length("+suffix+"))="+q.p(v);
+        }else{
+            if(v.size()>18 || v.find_first_not_of("0123456789")!=std::string::npos || std::stoll(v)>9000000000000000LL)
+                throw std::runtime_error("Invalid size");
+            sub=std::string("p.size")+(f=="part_min"?">=":"<=")+q.p(std::stoll(v)*1024);
+        }
+        sub=(jbool(rule,"not")?"NOT (":"(")+sub+")";
+        auto op=util::lower(jstr(rule,"op"))=="or"?" OR ":" AND ";
+        expr=expr.empty()?sub:"("+expr+op+sub+")";
+    }
+    return "e.id IN (SELECT p.email_id FROM parts p WHERE p.is_attachment=1 AND ("+expr+"))";
+}
+
 int64_t jint(const json& p, const char* k, int64_t def) {
     auto it = p.find(k);
     if (it == p.end()) return def;
@@ -181,12 +215,20 @@ Where build_where(const json& params) {
     if (!util::trim(text).empty()) conds.push_back(expression(q,text,false,jbool(params,"q_regex"),legacy));
     std::string expr;
     if (params.contains("adv") && params["adv"].is_array()) {
+        bool grouped=false;
         for (auto& c : params["adv"]) {
             auto name = jstr(c,"field"), value = jstr(c,"value");
             if (util::trim(value).empty()) continue;
-            std::string sub = name == "text" ? expression(q,value,true,jbool(c,"regex"),legacy) : field(q,name,value);
-            if (sub.empty()) continue;
-            if (jbool(c, "not")) sub = "NOT " + sub;
+            std::string sub;
+            if(jbool(params,"same_attachment") && part_field(name)){
+                if(grouped)continue;
+                grouped=true;
+                sub=matching_part(q,params["adv"]);
+            }else{
+                sub=name=="text"?expression(q,value,true,jbool(c,"regex"),legacy):field(q,name,value);
+                if(sub.empty())continue;
+                if(jbool(c,"not"))sub="NOT "+sub;
+            }
             std::string op = util::lower(jstr(c, "op")) == "or" ? "OR" : "AND";
             expr = expr.empty() ? sub : "(" + expr + " " + op + " " + sub + ")";
         }
@@ -239,9 +281,9 @@ json search(const json& params, bool with_count) {
     return out;
 }
 
-std::vector<int64_t> resolve_ids(const json& params, int64_t limit) {
+std::vector<int64_t> resolve_ids(const json& params) {
     Where w = build_where(params);
-    auto s = db::q("SELECT e.id FROM emails e WHERE " + w.sql + " LIMIT " + std::to_string(limit));
+    auto s = db::q("SELECT e.id FROM emails e WHERE " + w.sql + " ORDER BY e.id");
     bind_all(s, w.args);
     std::vector<int64_t> out;
     while (s.step()) out.push_back(s.i64(0));

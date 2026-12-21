@@ -79,3 +79,8 @@ clean:
 .PHONY: release
 release:
 	python3 tools/release.py
+
+.PHONY: test-mass
+test-mass: $(filter-out $(B)/main.o,$(OBJS))
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $(B)/test-mass$(EXT) tools/test_mass_targets.cpp $^ $(LIBS)
+	$(B)/test-mass$(EXT)

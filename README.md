@@ -664,3 +664,9 @@ Esegui python3 tools/update.py per controllare le release. Pianifica lo stesso c
     sudo install -m 644 release-key.asc /etc/pki/rpm-gpg/mailarchiver.asc
     printf '%s\n' '[mailarchiver]' 'name=Mail Archiver' "baseurl=$base/rpm/" 'enabled=1' 'gpgcheck=1' 'repo_gpgcheck=1' 'gpgkey=file:///etc/pki/rpm-gpg/mailarchiver.asc' | sudo tee /etc/yum.repos.d/mailarchiver.repo
     sudo dnf install mailarchiver-light
+
+## 1.9.1 – Ricerca sullo stesso allegato
+
+In ricerca avanzata attiva Condizioni sullo stesso allegato per combinare estensione, tipo MIME, dimensione e nome o testo indicizzato. I criteri sugli allegati formano un gruppo nella posizione del primo criterio di questo tipo. AND, OR e NOT interni al gruppo si applicano a ciascun allegato. Almeno un allegato deve soddisfare il gruppo. Cercando PDF e dimensione minima 10240 KiB, una mail con un piccolo PDF e un JPEG grande viene esclusa. Lascia disattivata l’opzione per mantenere le corrispondenze indipendenti. Filtri e cartelle dinamiche conservano la scelta.
+
+Le operazioni massive non si fermano più a due milioni di ID. Per selezioni molto grandi serve memoria sufficiente a contenere gli identificativi. Per trasferire le cartelle dinamiche in entrambe le direzioni tramite SQLite usa Server 1.14.1 o successivo.

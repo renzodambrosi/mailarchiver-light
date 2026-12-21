@@ -90,6 +90,7 @@ std::string describe(const json& c, bool en) {
     if (!c.value("date_from", "").empty() || !c.value("date_to", "").empty())
         parts.push_back("date " + (c.value("date_from", "").empty() ? std::string("…") : c.value("date_from", "")) + " → " +
                         (c.value("date_to", "").empty() ? std::string("…") : c.value("date_to", "")));
+    if (c.value("same_attachment", false)) parts.push_back(en ? "same attachment" : "stesso allegato");
     if (c.value("has_attachments", false)) parts.push_back((en ? "with attachments" : "con allegati"));
     if (!c.value("vfolder", "").empty()) parts.push_back((en ? "folder " : "cartella ") + c.value("vfolder", ""));
     return parts.empty() ? (en ? "all messages" : "tutte le email") : util::join(parts, " · ");
@@ -180,7 +181,7 @@ json clean_criteria(const json& c) {
     json out = json::object();
     for (auto k : {"q", "date_from", "date_to", "vfolder"})
         if (c.contains(k) && c[k].is_string() && !c[k].get<std::string>().empty()) out[k] = c[k];
-    for (auto k : {"q_regex","legacy_search"}) if (c.contains(k) && c[k] == true) out[k] = true;
+    for (auto k : {"q_regex","legacy_search","same_attachment"}) if (c.contains(k) && c[k] == true) out[k] = true;
     if (c.contains("has_attachments") && c["has_attachments"] == true) out["has_attachments"] = true;
     json adv = json::array();
     if (c.contains("adv") && c["adv"].is_array())
