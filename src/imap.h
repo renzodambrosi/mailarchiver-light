@@ -20,6 +20,7 @@ json discover_domain(const std::string& domain);
 json discover(const std::string& host);
 Account load_account(int64_t id);
 std::vector<std::string> test_account(const Account& a);   // elenco cartelle o eccezione
+std::pair<json, std::string> restore_job(jobs::Ctx& ctx);
 std::pair<json, std::string> sync_job(jobs::Ctx& ctx);
 std::pair<json, std::string> delete_job(jobs::Ctx& ctx);   // cancellazione dal server delle email archiviate
 

@@ -13,3 +13,5 @@ credentials.key
 *.log
 
 __pycache__/
+
+!packages/rpm/repodata/*.sqlite.bz2

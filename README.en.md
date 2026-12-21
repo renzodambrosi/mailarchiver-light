@@ -545,3 +545,35 @@ Open Dashboard for the last 12 active months by message date, original EML size,
 Find duplicates groups active messages by nonempty Message-ID and sender. Review opens the group in Archive. Different SHA-256 values indicate different originals. Compare the messages and select individual copies before using local deletion. There is no automatic deletion. Copies merged during import cannot appear separately.
 
 In advanced search, enter pdf or .pdf under Extension, or an exact MIME type such as image/jpeg. Matching ignores case. Each condition applies to the message, so two conditions may match different attachments.
+
+## 1.9.0 – Storage, conversations and restore
+
+In Dashboard open Largest attachments. Inspect the message or choose Delete email and confirm the deletion mode. This removes the whole message. Shared data is reclaimable only after its last copy is removed. Database space may be reused internally.
+
+In advanced search set inclusive size limits in KiB (1 KiB = 1024 bytes). Each attachment condition checks for at least one match. Different conditions may match different attachments.
+
+In the reader choose Conversation. Search follows Message-ID, References and In-Reply-To across indirect replies. Choose Save search above the folder tree to create a smart folder. Opening it reruns the query. The × removes only the saved search.
+
+Configure a destination under IMAP accounts and create the remote mailbox first. Choose Restore to IMAP for selected messages or all results, enter the account ID and mailbox name and check the destination. APPEND copies messages with seen and flagged status. The server receipt date may change. Interrupted transfers leave completed copies in place. Repeating may create duplicates.
+
+Dashboard can check GitHub daily while the application is open. This is off by default. See README for signed updates.
+
+GPG · D4FE FC84 A0C6 428B 9466 CBE3 C4AC BDC0 E367 5DF2
+
+Run python3 tools/update.py to check for a release. Schedule it with --apply using cron or Task Scheduler to install automatically. Requires Python 3.12+, GnuPG and GitHub access. Updates verify the signed manifest with the pinned key. Back up first. For portable archives run update.py next to the executable with the program closed. The previous binary is retained. For system installations use the signed repository below. Verify the key fingerprint before trusting it.
+
+    base=https://raw.githubusercontent.com/renzodambrosi/mailarchiver-light/main/packages
+    curl -fsSLo release-key.asc "$base/release-key.asc"
+    gpg --show-keys --fingerprint release-key.asc
+
+**Debian / Ubuntu**
+
+    sudo install -m 644 release-key.asc /usr/share/keyrings/mailarchiver.asc
+    echo "deb [signed-by=/usr/share/keyrings/mailarchiver.asc] $base/apt/ ./" | sudo tee /etc/apt/sources.list.d/mailarchiver.list
+    sudo apt update && sudo apt install mailarchiver-light
+
+**Fedora / Rocky Linux**
+
+    sudo install -m 644 release-key.asc /etc/pki/rpm-gpg/mailarchiver.asc
+    printf '%s\n' '[mailarchiver]' 'name=Mail Archiver' "baseurl=$base/rpm/" 'enabled=1' 'gpgcheck=1' 'repo_gpgcheck=1' 'gpgkey=file:///etc/pki/rpm-gpg/mailarchiver.asc' | sudo tee /etc/yum.repos.d/mailarchiver.repo
+    sudo dnf install mailarchiver-light

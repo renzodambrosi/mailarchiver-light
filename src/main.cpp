@@ -117,6 +117,7 @@ int main(int argc,char** argv){
     jobs::register_handler("import_path", [](jobs::Ctx& ctx) {
         return ctx.params.contains("sync_filters") ? filters::run_batch_filters(ctx) : importer::run_import_job(ctx);
     });
+    jobs::register_handler("restore_imap",imap::restore_job);
     jobs::register_handler("imap_sync", [](jobs::Ctx& ctx) {
         return ctx.params.contains("sync_filters") ? filters::run_batch_filters(ctx) : imap::sync_job(ctx);
     });

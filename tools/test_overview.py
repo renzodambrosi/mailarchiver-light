@@ -66,6 +66,48 @@ with tempfile.TemporaryDirectory() as tmp:
             assert not api("duplicates?page=2")
         else:
             assert not groups,groups
+        for field,value,count in [("message_min","1",expected),("message_max","1",0),
+                                  ("part_min","8",expected),("part_max","7",0)]:
+            assert matches(field,value)==count,(field,value)
+        largest=api("largest")
+        assert len(largest)==expected and largest[0]["size"]==8192
+        api("smart",{"name":"Reports","criteria":{"adv":[{"field":"extension","value":"txt"}]}})
+        assert api("smart")[0]["name"]=="Reports"
+        api("smart",{"name":"Reports","remove":True})
+        assert not api("smart")
+        for i in range(2):
+            msg=EmailMessage()
+            msg["From"]="reply@example.test"
+            msg["Message-ID"]=f"<reply{i}@example.test>"
+            msg["References"]="<shared@example.test>" if not i else "<reply0@example.test>"
+            msg.set_content("Test")
+            path=folder/f"reply{i}.eml"
+            path.write_bytes(msg.as_bytes())
+            done(submit(path))
+        assert matches("thread",str(largest[0]["email_id"]))==expected+2
+        import threading,socketserver
+        received=[]
+        class Box(socketserver.StreamRequestHandler):
+            def handle(self):
+                self.wfile.write(b"* OK ready\r\n")
+                while line:=self.rfile.readline():
+                    tag,cmd=line.split(b" ",1)
+                    if cmd.startswith(b"CAPABILITY"):self.wfile.write(b"* CAPABILITY IMAP4rev1\r\n")
+                    if cmd.startswith(b"LIST"):self.wfile.write(b'* LIST () "/" "INBOX"\r\n')
+                    if cmd.startswith(b"APPEND"):
+                        self.wfile.write(b"+ ready\r\n")
+                        received.append(self.rfile.read(int(cmd.split(b"{")[-1].split(b"}")[0])))
+                        assert self.rfile.read(2)==b"\r\n"
+                    self.wfile.write(tag+b" OK done\r\n")
+                    if cmd.startswith(b"LOGOUT"):break
+        with socketserver.ThreadingTCPServer(("127.0.0.1",0),Box) as box:
+            threading.Thread(target=box.serve_forever,daemon=True).start()
+            a=api("accounts",dict(name="Target",username="test",password="demo",host="127.0.0.1",
+                port=box.server_address[1],security="none",auth_type="password",enabled=False))
+            job=api("restore-imap",dict(search={},account_id=a["id"],folder="INBOX"))
+            done(job["job_id"])
+            box.shutdown()
+            assert sorted(received)==sorted(p.read_bytes() for p in folder.glob("*.eml"))
         print("Overview, duplicates and attachment queries OK")
     finally:
         proc.terminate()

@@ -37,6 +37,8 @@ def package(version, targets):
             from linux_packages import build
             build(stage,version)
         shutil.copy2("third_party/re2/LICENSE",stage/"RE2-LICENSE.txt")
+        for filename in ("update.py","release-key.asc"):
+            shutil.copy2(Path("tools")/filename,stage/filename)
         hashes=[]
         for path in sorted(stage.rglob("*")):
             if path.is_file():

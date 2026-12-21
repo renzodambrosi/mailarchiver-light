@@ -2,3 +2,6 @@
 *.rtf -text
 *.exe binary
 **/MailArchiver binary
+
+packages/** -text
+packages/apt/Packages -diff

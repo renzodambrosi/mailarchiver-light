@@ -550,6 +550,13 @@ public:
         return out;
     }
 
+    void append(const std::string& folder,const std::string& raw,bool seen,bool flagged) {
+        for(unsigned char c:folder) if(c<32 || c==127)throw std::runtime_error("Invalid mailbox");
+        std::string flags=seen?"\\Seen":"";
+        if(flagged)flags+=seen?" \\Flagged":"\\Flagged";
+        auto r=command("APPEND "+quote(folder)+" ("+flags+") ",{},nullptr,&raw);
+        if(!r.ok)throw std::runtime_error("APPEND: "+r.status);
+    }
     bool is_gmail() const { return is_gmail_; }
 
 private:
@@ -590,7 +597,7 @@ private:
     }
 
     // Esegue un comando. Gli argomenti marcati \x02 sono inviati come letterali; sasl: risposta a "+ "
-    Result command(const std::string& cmd, const std::vector<std::string>& = {}, const std::string* sasl = nullptr) {
+    Result command(const std::string& cmd, const std::vector<std::string>& = {}, const std::string* sasl = nullptr, const std::string* payload = nullptr) {
         std::string tag = "A" + std::to_string(++tag_);
         // spezza sui letterali
         std::vector<std::string> pieces;
@@ -607,6 +614,10 @@ private:
                 continue;
             }
             cur += cmd[i++];
+        }
+        if (payload) {
+            pieces.push_back(cur+"{"+std::to_string(payload->size())+"}\r\n");
+            cur=*payload;
         }
         if (sasl) {
             cur += "\r\n";
@@ -813,6 +824,26 @@ std::vector<std::string> test_account(const Account& a) {
 }
 
 namespace { const Folder* trash_folder(const std::vector<Folder>&); }
+
+std::pair<json,std::string> restore_job(jobs::Ctx& ctx) {
+    auto ids=search::resolve_target_ids(ctx.params);
+    auto acc=load_account(ctx.params.at("account_id").get<int64_t>());
+    Client c(acc);
+    c.connect();
+    std::string folder;
+    for(auto& f:c.folders()) if(f.name==ctx.params.at("folder").get<std::string>())folder=f.raw;
+    if(folder.empty())throw std::runtime_error("Mailbox not found");
+    int64_t count=0;
+    ctx.update(0,ids.size(),"IMAP APPEND",true);
+    for(auto id:ids){
+        auto info=db::row("SELECT raw_sha256,seen,flagged FROM emails WHERE id=? AND purged_at IS NULL",id);
+        auto raw=store::load_raw(id);
+        if(info["raw_sha256"]!=util::sha256_hex(raw))throw std::runtime_error("SHA-256 mismatch");
+        c.append(folder,raw,info["seen"]==true || info["seen"]==1,info["flagged"]==true || info["flagged"]==1);
+        ctx.update(++count,ids.size(),"IMAP APPEND "+std::to_string(id));
+    }
+    return {json{{"restored",count}},"IMAP APPEND: "+std::to_string(count)};
+}
 
 std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
     Account acc = load_account(ctx.params.at("account_id").get<int64_t>());

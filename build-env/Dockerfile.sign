@@ -1,0 +1,2 @@
+FROM rockylinux/rockylinux:9
+RUN dnf install -y rpm-sign createrepo_c gnupg2 && dnf clean all

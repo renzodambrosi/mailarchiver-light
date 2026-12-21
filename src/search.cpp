@@ -77,6 +77,29 @@ std::string free_text(Q& q, const std::string& text) {
 std::string field(Q& q, const std::string& f, std::string value) {
     value = util::trim(value);
     if (value.empty()) return "";
+    if(f=="message_min" || f=="message_max" || f=="part_min" || f=="part_max" || f=="thread"){
+        if(value.size()>18 || value.find_first_not_of("0123456789")!=std::string::npos)
+            throw std::runtime_error("Expected a positive integer");
+        auto n=std::stoll(value);
+        if(f=="thread"){
+            q.p(n);
+            return R"SQL(e.id IN (WITH RECURSIVE
+            tokens(id,rest,token) AS (
+              SELECT id,lower(coalesce(references_hdr,'')||' '||coalesce(in_reply_to,'')),msgid_norm
+              FROM emails WHERE purged_at IS NULL
+              UNION ALL SELECT id,substr(rest,instr(rest,'>')+1),
+                trim(substr(rest,instr(rest,'<')+1,instr(rest,'>')-instr(rest,'<')-1))
+              FROM tokens WHERE instr(rest,'<')>0 AND instr(rest,'>')>instr(rest,'<')),
+            links AS MATERIALIZED (SELECT id,token FROM tokens WHERE token<>''),
+            chain(id) AS (SELECT ? UNION SELECT b.id FROM chain c JOIN links a ON a.id=c.id JOIN links b ON b.token=a.token)
+            SELECT id FROM chain))SQL";
+        }
+        if(n>9000000000000000LL)throw std::runtime_error("Size too large");
+        std::string op=util::iends(f,"min")?">=":"<=";
+        auto bound=q.p(n*1024);
+        if(f.rfind("message",0)==0)return "e.raw_size"+op+bound;
+        return "e.id IN (SELECT email_id FROM parts WHERE is_attachment=1 AND size"+op+bound+")";
+    }
     if(f=="duplicate_of"){
         if(value.empty()||value.find_first_not_of("0123456789")!=std::string::npos)return "0";
         return "e.id IN (SELECT d.id FROM emails d JOIN emails a ON d.msgid_norm=a.msgid_norm AND coalesce(d.from_addr,'')=coalesce(a.from_addr,'') WHERE a.id="+q.p(value)+" AND a.msgid_norm<>'' AND d.purged_at IS NULL)";

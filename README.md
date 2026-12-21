@@ -632,3 +632,35 @@ Apri Dashboard per consultare gli ultimi 12 mesi con messaggi per data della mai
 Cerca duplicati raggruppa i messaggi attivi con lo stesso Message-ID non vuoto e lo stesso mittente. Confronta apre il gruppo in Archivio. SHA-256 diversi indicano originali diversi. Verifica le mail e seleziona le singole copie prima di eliminarle localmente. La ricerca non cancella nulla. Le copie già unite in fase di importazione non compaiono separatamente.
 
 In ricerca avanzata inserisci pdf o .pdf in Estensione, oppure un tipo MIME esatto come image/jpeg. La ricerca ignora maiuscole e minuscole. Due condizioni sulla stessa mail possono corrispondere ad allegati diversi.
+
+## 1.9.0 – Spazio, conversazioni e ripristino
+
+In Dashboard apri Allegati più grandi. Apri l’email per controllarla oppure scegli Elimina email e conferma la modalità. Viene rimosso l’intero messaggio. Lo spazio dei contenuti condivisi è recuperabile solo dopo l’ultima copia e quello del database può essere riutilizzato internamente.
+
+In Ricerca avanzata imposta limiti inclusivi in KiB (1 KiB = 1024 byte). Ogni criterio sugli allegati verifica se almeno un allegato lo soddisfa. Criteri diversi possono riferirsi ad allegati diversi.
+
+Dal lettore scegli Conversazione. La ricerca segue Message-ID, References e In-Reply-To anche per risposte indirette. Con Salva ricerca sopra l’albero crei una cartella dinamica. Ogni apertura ripete la ricerca. La × elimina solo la ricerca.
+
+Per il ripristino configura l’account di destinazione in Account IMAP e crea prima la cartella sul server remoto. Da Azioni sui selezionati o su tutti i risultati scegli Ripristina su IMAP, indica l’ID account e il nome della cartella e controlla la destinazione. APPEND copia i messaggi con i flag letto e speciale. La data di ricezione sul server può cambiare. Se interrompi, le copie già caricate rimangono. Ripetere può creare duplicati.
+
+La Dashboard può controllare GitHub una volta al giorno mentre resta aperta l’applicazione. L’opzione è disattivata all’inizio. Per installare gli aggiornamenti firmati consulta il README.
+
+GPG · D4FE FC84 A0C6 428B 9466 CBE3 C4AC BDC0 E367 5DF2
+
+Esegui python3 tools/update.py per controllare le release. Pianifica lo stesso comando con --apply tramite cron o Utilità di pianificazione per installare automaticamente. Servono Python 3.12+, GnuPG e accesso a GitHub. Gli aggiornamenti verificano la firma del manifesto con la chiave prevista. Prima esegui un backup. Per gli archivi portabili esegui update.py accanto all’eseguibile a programma chiuso. Il binario precedente viene conservato. Per le installazioni di sistema usa il repository firmato seguente. Verifica l’impronta prima di considerare attendibile la chiave.
+
+    base=https://raw.githubusercontent.com/renzodambrosi/mailarchiver-light/main/packages
+    curl -fsSLo release-key.asc "$base/release-key.asc"
+    gpg --show-keys --fingerprint release-key.asc
+
+**Debian / Ubuntu**
+
+    sudo install -m 644 release-key.asc /usr/share/keyrings/mailarchiver.asc
+    echo "deb [signed-by=/usr/share/keyrings/mailarchiver.asc] $base/apt/ ./" | sudo tee /etc/apt/sources.list.d/mailarchiver.list
+    sudo apt update && sudo apt install mailarchiver-light
+
+**Fedora / Rocky Linux**
+
+    sudo install -m 644 release-key.asc /etc/pki/rpm-gpg/mailarchiver.asc
+    printf '%s\n' '[mailarchiver]' 'name=Mail Archiver' "baseurl=$base/rpm/" 'enabled=1' 'gpgcheck=1' 'repo_gpgcheck=1' 'gpgkey=file:///etc/pki/rpm-gpg/mailarchiver.asc' | sudo tee /etc/yum.repos.d/mailarchiver.repo
+    sudo dnf install mailarchiver-light

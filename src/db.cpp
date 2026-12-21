@@ -207,6 +207,7 @@ CREATE INDEX IF NOT EXISTS emails_msgid_idx ON emails (msgid_norm);
 CREATE INDEX IF NOT EXISTS emails_purged_idx ON emails (purged_at) WHERE purged_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS emails_filters_idx ON emails (id) WHERE filters_applied = 0;
 
+CREATE TABLE IF NOT EXISTS smart_folders (name TEXT PRIMARY KEY, criteria TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS email_blobs (
   email_id INTEGER NOT NULL REFERENCES emails(id) ON DELETE CASCADE,
   sha256   TEXT NOT NULL,

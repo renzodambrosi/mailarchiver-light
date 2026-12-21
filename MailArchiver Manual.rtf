@@ -1,6 +1,6 @@
 {\rtf1\ansi\ansicpg1252\deff0\deflang1033{\fonttbl{\f0\fswiss\fcharset0 Calibri;}{\f1\fmodern\fcharset0 Consolas;}}{\colortbl;\red138\green74\blue31;\red90\green90\blue90;}\paperw11906\paperh16838\margl1418\margr1418\margt1418\margb1418\f0\fs22
 \pard\sa120\qc\b\fs40\cf1 Mail Archiver Light \u8211? User manual\b0\fs22\cf0\par
-\pard\sa360\qc\i\cf2 Local email archive \u183? version 1.8.0\i0\cf0\par
+\pard\sa360\qc\i\cf2 Local email archive \u183? version 1.9.0\i0\cf0\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 Transferred jobs and temporary space\b0\fs22\cf0\par
 \pard\sa120 In Jobs, use Restart for held imports, syncs and integrity checks. Select the original source again in Import or enable the corresponding account. Review batch opens actions for previously imported messages. Close job keeps those messages.\par
 \pard\sa120 For an original MBOX with a portable checkpoint, the application verifies the prefix before continuing. Transferred parameters exclude absolute paths, secrets and deletion commands.\par
@@ -18,6 +18,12 @@
 \pard\sa120 Open Dashboard for the last 12 active months by message date, original EML size, database size and IMAP account totals. A message in several folders counts once per account. Estimated savings count repeated references to shared data, excluding compression.\par
 \pard\sa120 Find duplicates groups active messages by nonempty Message-ID and sender. Review opens the group in Archive. Different SHA-256 values indicate different originals. Compare the messages and select individual copies before using local deletion. There is no automatic deletion. Copies merged during import cannot appear separately.\par
 \pard\sa120 In advanced search, enter pdf or .pdf under Extension, or an exact MIME type such as image/jpeg. Matching ignores case. Each condition applies to the message, so two conditions may match different attachments.\par
+\pard\keepn\sb300\sa120\b\fs28\cf1 Storage, conversations and restore\b0\fs22\cf0\par
+\pard\sa120 In Dashboard open Largest attachments. Inspect the message or choose Delete email and confirm the deletion mode. This removes the whole message. Shared data is reclaimable only after its last copy is removed. Database space may be reused internally.\par
+\pard\sa120 In advanced search set inclusive size limits in KiB (1 KiB = 1024 bytes). Each attachment condition checks for at least one match. Different conditions may match different attachments.\par
+\pard\sa120 In the reader choose Conversation. Search follows Message-ID, References and In-Reply-To across indirect replies. Choose Save search above the folder tree to create a smart folder. Opening it reruns the query. The \u215? removes only the saved search.\par
+\pard\sa120 Configure a destination under IMAP accounts and create the remote mailbox first. Choose Restore to IMAP for selected messages or all results, enter the account ID and mailbox name and check the destination. APPEND copies messages with seen and flagged status. The server receipt date may change. Interrupted transfers leave completed copies in place. Repeating may create duplicates.\par
+\pard\sa120 Dashboard can check GitHub daily while the application is open. This is off by default. See README for signed updates.\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 1. Overview\b0\fs22\cf0\par
 \pard\sa120 Mail Archiver stores messages from your accounts and mail files in a local archive. It supports EML, MSG, MBOX, PST, Google Takeout and ZIP. You can retrieve original messages and search inside attachments, including PDFs, Word documents, Excel workbooks and images processed with OCR.\par
 \pard\sa120 SQLite is built in. The executable is MailArchiver.exe on Windows and MailArchiver on Linux and macOS. Open http://127.0.0.1:8765 in a browser. By default, only this computer can access the archive.\par
