@@ -31,6 +31,7 @@
 #include "mime.h"
 #include "search.h"
 #include "store.h"
+#include "mail_view.h"
 #include "ui_data.h"
 #include "util.h"
 
@@ -189,6 +190,8 @@ json headers_list(const std::vector<mime::Header>& hs) {
     return out;
 }
 
+#include "stream.inc"
+
 json email_detail(int64_t id) {
     json e = db::row("SELECT id, message_id, date, subject, from_addr, to_addrs, cc_addrs, bcc_addrs, reply_to, attachments, "
                      "raw_size, raw_sha256, lang, seen, flagged, imported_at, purged_at, preview FROM emails WHERE id=?", id);
@@ -211,7 +214,7 @@ json email_detail(int64_t id) {
         if (l["folder"].is_string()) l["folder"] = imap::utf7_decode(l["folder"].get<std::string>());
     }
     if (!e["purged"].get<bool>()) {
-        std::string raw = store::load_raw(id);
+        MailView original(id); auto raw=original.view;
         mime::Part root = mime::parse(raw);
         e["headers"] = headers_list(root.headers);
         // il corpo è indicizzato direttamente: per le parti corpo si mostra il testo
@@ -220,7 +223,8 @@ json email_detail(int64_t id) {
                 std::string path = p["path"].get<std::string>();
                 root.walk([&](const mime::Part& x) {
                     if (x.kind == mime::Part::Leaf && x.path == path && x.content_type.rfind("text/", 0) == 0) {
-                        std::string t = mime::part_text(raw, x);
+                        auto excerpt=x; excerpt.body_end=std::min(x.body_end,x.body_start+1024*1024);
+                        std::string t = mime::part_text(raw, excerpt);
                         if (x.content_type == "text/html") t = util::html_to_text(t);
                         p["text"] = util::truncate_utf8(util::sanitize_utf8(t), 200000);
                     }
@@ -372,10 +376,18 @@ void email_html(int64_t id, bool remote, bool it, httplib::Response& res) {
                         "text/html; charset=utf-8");
         return;
     }
-    std::string raw = store::load_raw(id);
+    MailView original(id); auto raw=original.view;
     mime::Part root = mime::parse(raw);
     auto [plain, html] = mime::body_parts(root);
     std::string out;
+    bool clipped=false;
+    auto preview=[&](mime::Part part){
+        if(part.body_end-part.body_start>8*1024*1024){
+            part.body_end=part.body_start+8*1024*1024;
+            clipped=true;
+        }
+        return mime::part_text(raw,part);
+    };
     if (html) {
         std::map<std::string, std::string> cmap;
         root.walk([&](const mime::Part& n) {
@@ -384,12 +396,13 @@ void email_html(int64_t id, bool remote, bool it, httplib::Response& res) {
             if (!n.content_id.empty()) cmap["cid:" + n.content_id] = url;
             if (!n.content_location.empty()) cmap[n.content_location] = url;
         });
-        out = replace_cids(util::sanitize_utf8(mime::part_text(raw, *html)), cmap);
+        out = replace_cids(util::sanitize_utf8(preview(*html)), cmap);
         if (util::lower(out.substr(0, 4096)).find("<meta charset") == std::string::npos) out = "<meta charset=\"utf-8\">" + out;
-    } else if (auto text = plain ? mime::part_text(raw, *plain) : std::string{}; text.find_first_not_of(" \t\r\n") != std::string::npos) {
+    } else if (auto text = plain ? preview(*plain) : std::string{}; text.find_first_not_of(" \t\r\n") != std::string::npos) {
         out = "<meta charset=\"utf-8\"><pre style=\"white-space:pre-wrap;font-family:system-ui,sans-serif;font-size:14px\">" +
               linkify(util::html_escape(util::sanitize_utf8(text))) + "</pre>";
     }
+    if(clipped) out=std::string(it?"<p>Anteprima parziale. Scarica il file EML per leggere tutto.</p>":"<p>Partial preview. Download the EML for the full message.</p>")+out;
     append_image_preview(out,id,root,it);
     if(out.empty()) out=it ? "<p>(nessun corpo testuale)</p>" : "<p>(no text body)</p>";
     std::string img = remote ? "* data: blob:" : "'self' data:";
@@ -399,7 +412,7 @@ void email_html(int64_t id, bool remote, bool it, httplib::Response& res) {
     res.set_content(out, "text/html; charset=utf-8");
 }
 
-#include "stream.inc"
+
 
 void email_part(int64_t id, const std::string& path, bool inline_, httplib::Response& res, bool preview=false) {
     auto mapped=std::make_shared<MailView>(id);
@@ -432,8 +445,9 @@ void email_part(int64_t id, const std::string& path, bool inline_, httplib::Resp
                    "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'");
     auto body=raw.substr(found->body_start,found->body_end-found->body_start);
     auto type=safe ? ct : "application/octet-stream";
-    if(!body.empty() && found->cte=="base64"){
-        auto decoded=std::make_shared<MailView>(body);
+    if(!body.empty() && (found->cte=="base64" || found->cte=="quoted-printable" ||
+       found->cte=="uuencode" || found->cte=="x-uuencode" || found->cte=="x-uue")){
+        auto decoded=std::make_shared<MailView>(body,found->cte);
         mapped_reply(res,decoded,decoded->view,type);
     }else if(!body.empty() && (found->cte.empty() || found->cte=="7bit" || found->cte=="8bit" || found->cte=="binary"))
         mapped_reply(res,mapped,body,type);
@@ -745,9 +759,9 @@ void setup(httplib::Server& svr) {
         mapped_reply(res,mapped,mapped->view,"message/rfc822");
     }));
     svr.Get(R"(/api/emails/(\d+)/source)", wrap([](const httplib::Request& req, httplib::Response& res) {
-        std::string raw = store::load_raw(id_param(req));
+        auto raw=std::make_shared<MailView>(id_param(req));
         res.set_header("X-Content-Type-Options", "nosniff");
-        res.set_content(util::valid_utf8(raw) ? raw : util::to_utf8(raw, "windows-1252"), "text/plain; charset=utf-8");
+        mapped_reply(res,raw,raw->view,util::valid_utf8(raw->view)?"text/plain; charset=utf-8":"text/plain; charset=windows-1252");
     }));
     svr.Get(R"(/api/emails/(\d+)/parts/([^/]+))", wrap([](const httplib::Request& req, httplib::Response& res) {
         email_part(id_param(req), util::url_decode(req.matches[2].str()), qparam(req, "inline", "0") == "1", res, qparam(req,"preview","0")=="1");
@@ -815,7 +829,7 @@ void setup(httplib::Server& svr) {
         std::string vf = jstr(b, "vfolder");
         bool explicit_ = !util::trim(vf).empty();
         vf = explicit_ ? store::norm_folder(vf) : "Import/" + (base.empty() ? std::string("file") : base);
-        json params={{"path",util::path_u8(p)},{"vfolder",vf},{"explicit_vfolder",explicit_},{"display",label+"/"+clean}};
+        json params={{"cache_stream",b.value("cache_stream",false)},{"path",util::path_u8(p)},{"vfolder",vf},{"explicit_vfolder",explicit_},{"display",label+"/"+clean}};
         db::Tx tx;
         if (b.contains("gmail_account_id") && !b["gmail_account_id"].is_null()) {
             auto aid=b.at("gmail_account_id").get<int64_t>();
@@ -1167,10 +1181,11 @@ void setup(httplib::Server& svr) {
         res.set_header("Cache-Control","no-store");
         int64_t limit = std::max<int64_t>(1, std::min<int64_t>(std::stoll(qparam(req, "limit", "50")), 1000));
         auto rows = db::rows("SELECT id, type, params, status, progress, total, message, result, created_at, started_at, finished_at, cancel_requested "
-                                "FROM jobs WHERE status IN ('collecting','waiting','indexing','running','pausing','paused','queued') OR id IN "
+                                "FROM jobs WHERE status IN ('held','collecting','waiting','indexing','running','pausing','paused','queued') OR id IN "
                                 "(SELECT id FROM jobs ORDER BY id DESC LIMIT ?) ORDER BY id DESC", limit);
         for (auto& row : rows) {
             if (jobs::stopping(row["id"].get<int64_t>())) row["cancel_requested"]=1;
+            if(row["status"]=="held")row["members"]=db::scalar("SELECT count(*) FROM sync_members WHERE job_id=?",row["id"].get<int64_t>());
             row["pausable"]=(row["type"]=="imap_sync" || row["type"]=="import_path" || row["type"]=="integrity") &&
                               !row["params"].contains("sync_filters");
             row["params"].erase("sync_filters");
@@ -1190,6 +1205,7 @@ void setup(httplib::Server& svr) {
             throw HttpError(409,"anteprima non più valida");
         send_json(res,{{"ok",true}});
     }));
+#include "recover.inc"
     svr.Post("/api/jobs/clean", wrap([](const httplib::Request& req, httplib::Response& res) {
         std::string what = jstr(body(req), "what");
         if (what!="done" && what!="error") throw HttpError(400, "valore non valido");

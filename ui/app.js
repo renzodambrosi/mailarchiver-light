@@ -44,7 +44,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const fmtBytes = (n) => { if (n == null) return ""; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; };
 // istanti del server (ISO con fuso) mostrati nell'ora locale del browser
 const STATUS_IT = { collecting:"Raccolta messaggi", paused: "In pausa", pausing: "Pausa richiesta", waiting: "In attesa dei filtri", indexing: "Attesa indicizzazione", queued: "In coda", running: "In corso", done: "Completato", error: "Errore", cancelled: "Annullato" };
-const statusLabel = (st) => STATUS_IT[st] || st;
+const statusLabel = (st) => st==="held"?bilingual("Sospesa dopo il ripristino","Held after restore"):STATUS_IT[st] || st;
 const fmtTs = (s) => { if (!s) return ""; const d = new Date(s); if (isNaN(d)) return s.replace("T", " ").slice(0, 16); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
 async function api(path, opts = {}) {
@@ -905,9 +905,35 @@ async function loadBrowse() {
   $$("#entries [data-imp]").forEach((b) => b.addEventListener("click", () => startImport(b.dataset.imp)));
 }
 $("#import-here").addEventListener("click", () => startImport(browse.path));
+$("#cache-stream").nextElementSibling.textContent=bilingual("Ripresa rapida archivi compressi · richiede spazio temporaneo per tutti i messaggi estratti","Fast compressed archive resume · requires temporary space for all extracted messages");
+let heldSource=null;
+function heldButtons(j){
+  const button=(action,text)=>'<button data-id="'+j.id+'" data-held="'+action+'">'+text+'</button> ';
+  let html="";
+  if(["import_path","imap_sync","integrity"].includes(j.type))html+=button("restart",bilingual("Riavvia","Restart"));
+  if(j.members)html+=button("batch",bilingual("Rivedi lotto","Review batch"));
+  return html+button("close",bilingual("Chiudi attività","Close job"));
+}
+$("#recover-source button").onclick=()=>{heldSource=null;$("#recover-source").hidden=true};
+$("#check-services").textContent=bilingual("Verifica servizi","Check services");
+$("#check-services").onclick=async function(){
+  this.disabled=true;
+  const output=$("#service-state");
+  output.textContent=bilingual("Verifica in corso…","Checking…");
+  try{
+    const r=await api("/api/tools/check",{method:"POST",body:{}});
+    const state=v=>v===null?bilingual("non configurato","not configured"):v?"OK":bilingual("non disponibile","unavailable");
+    output.textContent="Tika Server · "+state(r.tika)+" / LibreOffice container · "+state(r.office);
+  }catch(e){output.textContent=e.message}finally{this.disabled=false}
+};
 async function startImport(path) {
   try {
-    const { job_id } = await api("/api/import/path", { method: "POST", body: { ...takeoutOptions(), root: browse.root, path, vfolder: $("#import-vfolder").value || null } });
+    if(heldSource){
+      if(!confirm("#"+heldSource+" · "+bilingual("Riprendere da ","Resume from ")+path+"?"))return;
+      await api("/api/jobs/"+heldSource+"/recover",{method:"POST",body:{action:"restart",root:browse.root,path,confirm:true}});
+      $("#recover-source button").click();showTab("jobs");return;
+    }
+    const { job_id } = await api("/api/import/path", { method: "POST", body: { ...takeoutOptions(), cache_stream:$("#cache-stream").checked, root: browse.root, path, vfolder: $("#import-vfolder").value || null } });
     $("#gmail-target").value=""; $("#gmail-target").onchange();
     toast(`Importazione avviata (attività #${job_id})`);
     refreshBadge();
@@ -1595,14 +1621,27 @@ function renderJobs(jobs) {
       <td>${esc(j.message || "")}${downloads}</td>
       <td>${j.status==="waiting" ? `<button class="primary" data-sync-job="${j.id}" data-choice="apply">Applica filtri</button>
         <button data-sync-job="${j.id}" data-choice="skip">Concludi senza filtri</button>` : ""}
-        ${control} <button data-log="${j.id}">Log</button>${active && !stopping ? ` <button data-cancel="${j.id}">Annulla</button>` : ""}</td></tr>`;
+        ${j.status==="held" ? heldButtons(j) : ""} ${control} <button data-log="${j.id}">Log</button>${active && !stopping ? ` <button data-cancel="${j.id}">Annulla</button>` : ""}</td></tr>`;
   }).join("");
+  $$("#jobs-table [data-held]").forEach(b=>b.onclick=async()=>{
+    const job=jobs.find(j=>j.id===Number(b.dataset.id)),action=b.dataset.held;
+    if(action==="restart" && job.type==="import_path"){
+      heldSource=job.id;
+      showTab("import");
+      $("#recover-source").hidden=false;
+      $("#recover-source span").textContent="#"+job.id+" · "+bilingual("Seleziona il file originale","Select the original file");
+      return;
+    }
+    if(!confirm("#"+job.id+" · "+b.textContent+"?"))return;
+    try{await api("/api/jobs/"+job.id+"/recover",{method:"POST",body:{action,confirm:true}});await loadJobs();}
+    catch(e){toast(e.message)}
+  });
   $$("#jobs-table [data-sync-job]").forEach(b => b.onclick = async () => {
     const id = Number(b.dataset.syncJob), action = b.dataset.choice;
     const job = jobs.find(j => j.id === id);
     if(action==="apply") return previewBatch(job);
     const question="Concludere senza applicare i filtri?";
-    if (!confirm(`#${id} · ${jobDetail(job)} · ${job.result.new} email nuove\n${question}`)) return;
+    if (!confirm(`#${id} · ${jobDetail(job)} · ${job.result?.new??job.members??0} email nuove\n${question}`)) return;
     b.disabled = true;
     try {
       await api(`/api/jobs/${id}/filters`, { method: "POST", body: {action} });

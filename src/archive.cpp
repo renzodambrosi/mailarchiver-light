@@ -13,6 +13,7 @@
 #include "miniz.h"
 #include "search.h"
 #include "store.h"
+#include "mail_view.h"
 #include "util.h"
 
 namespace archive {
@@ -207,7 +208,7 @@ std::pair<json, std::string> move_folder_job(jobs::Ctx& ctx) {
             "cartella " + src + " spostata in " + dst + " (" + std::to_string(n) + " collocazioni aggiornate)"};
 }
 
-static std::string mbox_record(const json& m, const std::string& raw, int64_t d) {
+template<class Write> static void mbox_record(const json& m, std::string_view raw, int64_t d,Write write) {
     std::string sender = "MAILER-DAEMON";
     auto addrs = mime::parse_addresses(m.value("from_addr", ""));
     if (!addrs.empty() && !addrs[0].second.empty()) sender = util::replace_all(addrs[0].second, " ", "_");
@@ -217,6 +218,7 @@ static std::string mbox_record(const json& m, const std::string& raw, int64_t d)
     char db_[64];
     strftime(db_, sizeof db_, "%a %b %d %H:%M:%S %Y", &g);
     std::string out = "From " + sender + " " + db_ + "\n";
+    write(out);
     // mboxrd: ">" davanti alle righe che iniziano con ">*From "
     size_t pos = 0;
     while (pos < raw.size()) {
@@ -224,13 +226,11 @@ static std::string mbox_record(const json& m, const std::string& raw, int64_t d)
         size_t end = e == std::string::npos ? raw.size() : e + 1;
         size_t j = pos;
         while (j < end && raw[j] == '>') j++;
-        if (raw.compare(j, 5, "From ") == 0) out += '>';
-        out.append(raw, pos, end - pos);
+        if (raw.compare(j, 5, "From ") == 0) write(">");
+        write(raw.substr(pos,end-pos));
         pos = end;
     }
-    if (raw.empty() || raw.back() != '\n') out += '\n';
-    out += '\n';
-    return out;
+    write(raw.empty() || raw.back()!='\n' ? "\n\n" : "\n");
 }
 
 bool normalize_format(std::string& fmt) {
@@ -277,7 +277,7 @@ struct Gzip {
             if (rc==MZ_STREAM_END) return;
         } while (z.avail_in || mode==MZ_FINISH);
     }
-    void add(const std::string& data) {
+    void add(std::string_view data) {
         z.next_in=reinterpret_cast<const unsigned char*>(data.data());
         size+=uint32_t(data.size());
         crc=mz_crc32(crc,z.next_in,data.size());
@@ -389,7 +389,8 @@ std::pair<json,std::string> export_messages(jobs::Ctx& ctx,const std::string& fm
             if (batch.empty()) break;
             for (auto& m:batch) {
                 cursor=m["id"].get<int64_t>();
-                auto raw=store::load_raw(cursor);
+                store::MailView source(cursor);
+                auto raw=source.view;
                 if(fmt=="tgz"){
                     std::string header(512,0);
                     auto field=[&](size_t off,const std::string& value){header.replace(off,value.size(),value);};
@@ -409,13 +410,14 @@ std::pair<json,std::string> export_messages(jobs::Ctx& ctx,const std::string& fm
                     auto fn=path+std::to_string(cursor)+" - "+safe_name(m.value("subject",""))+".eml";
                     require_write(mz_zip_writer_add_mem(&za,fn.c_str(),raw.data(),raw.size(),6));
                 } else {
-                    auto data=mbox_record(m,raw,m["date"].is_null()?0:m["date"].get<int64_t>());
+                    mbox_record(m,raw,m["date"].is_null()?0:m["date"].get<int64_t>(),[&](std::string_view data){
                     if (gz) gz->add(data);
                     else if (!zip) out.write(data.data(),data.size());
                     else {
                         if (!box) box=std::make_unique<Output>(tmp.path/"folder");
                         box->write(data.data(),data.size());
                     }
+                    });
                 }
                 { ++n; ctx.update(n,{},"esportate "+std::to_string(n)); }
             }
@@ -573,8 +575,14 @@ static void prepare_snapshot(const fs::path& file,const std::string& password,bo
     db::Stmt(handle,"DELETE FROM jobs WHERE id=?").bind(current).exec();
     if(pending){
         db::Stmt(handle,R"(UPDATE jobs SET status='held',result=NULL,cancel_requested=0,
-            params=json_object('account_id',json_extract(params,'$.account_id'),'original_status',status,'resume',json_extract(params,'$.resume'))
+            params=json_object('account_id',json_extract(params,'$.account_id'),'original_status',coalesce(json_extract(params,'$.original_status'),status),
+              'date_from',json_extract(params,'$.date_from'),'date_to',json_extract(params,'$.date_to'),
+              'vfolder',json_extract(params,'$.vfolder'),'explicit_vfolder',json_extract(params,'$.explicit_vfolder'),
+              'full',json_extract(params,'$.full'),'cache_stream',json_extract(params,'$.cache_stream'),
+              'resume',CASE WHEN NOT coalesce(json_extract(params,'$.resume.cache'),0)
+                THEN json(coalesce(json_extract(params,'$.resume'),json_extract(params,'$.portable_resume'))) END)
             WHERE status NOT IN ('done','cancelled','error'))").exec();
+        db::Stmt(handle,"UPDATE jobs SET status='waiting',result=json_object('new',(SELECT count(*) FROM sync_members WHERE job_id=jobs.id)) WHERE status='held' AND type IN ('deposit','import_path','imap_sync') AND json_extract(params,'$.original_status')='waiting' AND EXISTS (SELECT 1 FROM sync_members WHERE job_id=jobs.id)").exec();
     }else db::Stmt(handle,"DELETE FROM jobs WHERE status NOT IN ('done','cancelled','error')").exec();
     db::Stmt(handle,"DELETE FROM sync_members WHERE job_id NOT IN (SELECT id FROM jobs)").exec();
     if(!filters)db::Stmt(handle,"UPDATE filters SET enabled=0").exec();

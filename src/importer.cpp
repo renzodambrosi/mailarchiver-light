@@ -126,6 +126,8 @@ struct Importer {
         return out.empty() ? std::vector<std::string>{vfolder} : out;
     }
 
+    std::ofstream* staging=nullptr;
+    bool indexed=false;
     int64_t consumed=0,skip=0,offset=0;
     std::string chain,expected,stamp;
     void restore(const fs::path& path) {
@@ -146,6 +148,11 @@ struct Importer {
                 bool seen = false, bool flagged = false) {
         if (ctx) ctx->check_cancel();
         if (raw.empty()) return;
+        if(staging){
+            *staging<<nlohmann::json::array({raw.size(),vfolder,source_path,keep_folder,seen,flagged,util::sha256_hex(raw)}).dump()<<'\n';
+            staging->write(raw.data(),raw.size());
+            return;
+        }
         if(gmail_id){
             if(raw.find("\n\n")==raw.npos && raw.find("\r\n\r\n")==raw.npos)unknown(source_path);
             inspect_takeout(raw);
@@ -185,7 +192,7 @@ struct Importer {
     void commit() {
         if (tx) {
             if(ctx && !n_err && !missing_stores && !skip){
-                nlohmann::json point={{"stamp",stamp},{"count",consumed},{"chain",chain},{"offset",offset},
+                nlohmann::json point={{"cache",indexed},{"stamp",stamp},{"count",consumed},{"chain",chain},{"offset",offset},
                     {"new",n_new},{"dup",n_dup},{"latest",latest},{"labels",gmail_labels},{"deleted",skipped_deleted}};
                 db::run("UPDATE jobs SET params=json_set(params,'$.resume',json(?)) WHERE id=?",point.dump(),ctx->id);
             }
@@ -1075,11 +1082,83 @@ std::pair<json, std::string> run_import_job(jobs::Ctx& ctx) {
     }
     ctx.update(0, walk_size(path,&ctx), "avvio", true);
     Importer imp{&ctx, ctx.params.value("explicit_vfolder", false) ? vfolder : "Gmail"};
+    if(ctx.params.contains("portable_resume") && !ctx.params.contains("resume")){
+        auto point=ctx.params.at("portable_resume");
+        auto offset=point.at("offset").get<int64_t>();
+        auto count=point.at("count").get<int64_t>();
+        auto stamp=point.at("stamp").get<std::string>();
+        if(!single || offset<=0 || uint64_t(offset)>fs::file_size(path) ||
+           std::to_string(fs::file_size(path))!=stamp.substr(0,stamp.find(':')))
+            throw std::runtime_error("Import source changed");
+        std::ifstream input(path,std::ios::binary);
+        int64_t next=0,n=0;
+        std::string digest;
+        struct Verified {};
+        try{
+            iter_mbox(input,[&](const std::string& raw){
+                ctx.check_cancel();
+                digest=util::sha256_hex(digest+util::sha256_hex(raw));
+                if(++n==count)throw Verified{};
+            },[](int64_t){},false,&next);
+        }catch(const Verified&){}
+        if(!next && input.eof())next=fs::file_size(path);
+        if(n!=count || next!=offset || digest!=point.at("chain"))
+            throw std::runtime_error("Import prefix changed");
+        point["stamp"]=std::to_string(fs::file_size(path))+":"+std::to_string(fs::last_write_time(path).time_since_epoch().count());
+        for(auto k:{"new","dup","latest","deleted"})point[k]=0;
+        point["labels"]=false;
+        ctx.params["resume"]=point;
+        ctx.log("Resume MBOX · "+std::to_string(offset));
+    }
     imp.restore(path);
+    auto lower=util::lower(util::path_u8(path.filename()));
+    imp.indexed=single && ctx.params.value("cache_stream",false) &&
+        (extra_tar(lower) || util::iends(lower,".tgz") || util::iends(lower,".tar.gz") ||
+         util::iends(lower,".zip") || util::iends(lower,".mbox.gz") || util::iends(lower,".mbx.gz"));
+    auto cache=settings.work_dir/("resume-"+std::to_string(ctx.id)+"-"+util::sha256_hex(imp.stamp+util::path_u8(path)));
+    auto partial=cache; partial+=".part";
+    struct Cleanup{
+        fs::path file,partial;
+        bool active;
+        ~Cleanup(){if(active){std::error_code ec;fs::remove(file,ec);fs::remove(partial,ec);}}
+    } cleanup{cache,partial,imp.indexed};
     imp.gmail_id=ctx.params.value("gmail_account_id",int64_t(0));
     if(imp.gmail_id)imp.volumes(path);
     try {
-        if (direct_bucket && single) maildir_message(imp,path,vfolder);
+        if(imp.indexed){
+            if(!fs::exists(cache)){
+                ctx.update(0,{}, "1/2 · Cache",true);
+                std::ofstream out(partial,std::ios::binary|std::ios::trunc);
+                out.exceptions(std::ios::badbit|std::ios::failbit);
+#ifndef _WIN32
+                fs::permissions(partial,fs::perms::owner_all,fs::perm_options::replace);
+#endif
+                imp.staging=&out;
+                import_path(imp,path,vfolder);
+                imp.staging=nullptr;
+                if(imp.n_err || imp.missing_stores)throw std::runtime_error("Incomplete cache");
+                out.close();
+                fs::rename(partial,cache);
+            }
+            auto length=fs::file_size(cache);
+            if(uint64_t(imp.offset)>length)throw std::runtime_error("Invalid cache offset");
+            ctx.update(imp.offset,int64_t(length),"2/2 · Import",true);
+            std::ifstream in(cache,std::ios::binary);
+            if(!in.seekg(imp.offset))throw std::runtime_error("Cache unavailable");
+            std::string header;
+            while(std::getline(in,header)){
+                ctx.check_cancel();
+                auto row=nlohmann::json::parse(header);
+                auto size=row.at(0).get<size_t>();
+                if(size>length-uint64_t(in.tellg()))throw std::runtime_error("Truncated cache");
+                std::string raw(size,'\0');
+                if(!in.read(raw.data(),size)||util::sha256_hex(raw)!=row.at(6))
+                    throw std::runtime_error("Invalid cache");
+                imp.bytes_done=imp.offset=int64_t(in.tellg());
+                imp.ingest(raw,row.at(1),row.at(2),row.at(3),row.at(4),row.at(5));
+            }
+            if(in.bad())throw std::runtime_error("Cache read failed");
+        }else if (direct_bucket && single) maildir_message(imp,path,vfolder);
         else if (direct_bucket) read_bucket(imp,path,vfolder);
         else import_path(imp, path, vfolder);
         if(imp.skip)throw std::runtime_error("Incomplete import prefix");

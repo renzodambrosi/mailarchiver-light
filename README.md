@@ -598,3 +598,13 @@ Importa direttamente mbox.gz e mbx.gz. Il limite OCR vale per ogni pagina PDF ed
 Deposito IMAPS con TLS diretto, esportazioni EML in TAR.GZ, download EML e allegati a blocchi. Supporto facoltativo per Tika Server locale e conversioni isolate con Docker o Podman.
 
 In [imap_deposito] configura certificato e chiave PEM e porta_tls = 1993 per affiancare IMAPS a STARTTLS. In [strumenti] usa tika_porta = 9998 per Tika Server già in ascolto su 127.0.0.1. Per isolare LibreOffice esegui dalla radice dei sorgenti docker build -f build-env/Dockerfile.office -t mailarchiver-office:1 . e imposta office_container = docker (oppure usa podman per entrambi). Il container non ha rete e vede solo il documento e la destinazione temporanea. In caso di errore non ripiega su LibreOffice locale. Lascia spazio per la copia temporanea dei download.
+
+## 1.6.1 – Attività trasferite e spazio temporaneo
+
+In Attività usa Riavvia per le importazioni, le sincronizzazioni e le verifiche di integrità sospese. Seleziona di nuovo la sorgente in Importa o abilita l’account corrispondente. Rivedi lotto apre le azioni sui messaggi già acquisiti. Chiudi attività conserva i messaggi.
+
+Per un MBOX originale con punto di ripresa portabile, il programma verifica il prefisso prima di ripartire. I parametri trasferiti escludono percorsi assoluti, segreti e comandi di cancellazione.
+
+Ripresa rapida archivi compressi è facoltativa. Riserva spazio locale per tutti i messaggi decompressi. Dopo la preparazione, un riavvio sulla stessa installazione può saltare i blocchi già acquisiti. Se la preparazione si interrompe va ripetuta. Senza questa opzione il programma legge direttamente il flusso.
+
+Verifica servizi prova Tika Server e il contenitore LibreOffice. Per messaggi molto grandi tieni spazio temporaneo per un EML. Oltre 8 MiB di corpo codificato l’anteprima è parziale. Scarica l’originale per leggerlo tutto.

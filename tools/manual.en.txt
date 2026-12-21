@@ -1,5 +1,10 @@
 #Mail Archiver Light – User manual
 !Local email archive · version @VERSION@
+=Transferred jobs and temporary space
+In Jobs, use Restart for held imports, syncs and integrity checks. Select the original source again in Import or enable the corresponding account. Review batch opens actions for previously imported messages. Close job keeps those messages.
+For an original MBOX with a portable checkpoint, the application verifies the prefix before continuing. Transferred parameters exclude absolute paths, secrets and deletion commands.
+Fast recovery for compressed archives is optional. Reserve local space for all decompressed messages. Once preparation is complete, restarting on the same installation can skip committed records. Interrupted preparation must run again. Direct streaming remains the default.
+Check services tests Tika Server and the LibreOffice container. Allow space for a temporary EML when viewing large messages. Previews are partial above 8 MiB of encoded body. Download the original to read it in full.
 =1. Overview
 Mail Archiver stores messages from your accounts and mail files in a local archive. It supports EML, MSG, MBOX, PST, Google Takeout and ZIP. You can retrieve original messages and search inside attachments, including PDFs, Word documents, Excel workbooks and images processed with OCR.
 SQLite is built in. The executable is MailArchiver.exe on Windows and MailArchiver on Linux and macOS. Open http://127.0.0.1:8765 in a browser. By default, only this computer can access the archive.

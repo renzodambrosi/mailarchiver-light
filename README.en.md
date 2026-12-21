@@ -511,3 +511,13 @@ Import mbox.gz and mbx.gz directly. PDF and EPS OCR now uses a per-page time bud
 Implicit TLS for IMAP deposit, TAR.GZ exports and streamed EML and attachment downloads. Optional local Tika Server and isolated Office conversions with Docker or Podman.
 
 Set certificato, chiave and porta_tls = 1993 under [imap_deposito] to add IMAPS alongside STARTTLS. Under [strumenti] set tika_porta = 9998 for an existing Tika Server on 127.0.0.1. For isolated Office conversion run docker build -f build-env/Dockerfile.office -t mailarchiver-office:1 . from the source root and set office_container = docker (or use podman for both). The offline container sees only the document and its temporary output. There is no local fallback on failure. Allow temporary disk space for downloads.
+
+## 1.6.1 – Transferred jobs and temporary space
+
+In Jobs, use Restart for held imports, syncs and integrity checks. Select the original source again in Import or enable the corresponding account. Review batch opens actions for previously imported messages. Close job keeps those messages.
+
+For an original MBOX with a portable checkpoint, the application verifies the prefix before continuing. Transferred parameters exclude absolute paths, secrets and deletion commands.
+
+Fast recovery for compressed archives is optional. Reserve local space for all decompressed messages. Once preparation is complete, restarting on the same installation can skip committed records. Interrupted preparation must run again. Direct streaming remains the default.
+
+Check services tests Tika Server and the LibreOffice container. Allow space for a temporary EML when viewing large messages. Previews are partial above 8 MiB of encoded body. Download the original to read it in full.

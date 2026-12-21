@@ -4,6 +4,11 @@ out = sys.argv[1]
 DOC = r"""
 #Mail Archiver Light – Manuale
 !Archivio di posta locale · versione @VERSION@
+=Attività trasferite e spazio temporaneo
+In Attività usa Riavvia per le importazioni, le sincronizzazioni e le verifiche di integrità sospese. Seleziona di nuovo la sorgente in Importa o abilita l’account corrispondente. Rivedi lotto apre le azioni sui messaggi già acquisiti. Chiudi attività conserva i messaggi.
+Per un MBOX originale con punto di ripresa portabile, il programma verifica il prefisso prima di ripartire. I parametri trasferiti escludono percorsi assoluti, segreti e comandi di cancellazione.
+Ripresa rapida archivi compressi è facoltativa. Riserva spazio locale per tutti i messaggi decompressi. Dopo la preparazione, un riavvio sulla stessa installazione può saltare i blocchi già acquisiti. Se la preparazione si interrompe va ripetuta. Senza questa opzione il programma legge direttamente il flusso.
+Verifica servizi prova Tika Server e il contenitore LibreOffice. Per messaggi molto grandi tieni spazio temporaneo per un EML. Oltre 8 MiB di corpo codificato l’anteprima è parziale. Scarica l’originale per leggerlo tutto.
 =1. Che cos'è
 Mail Archiver conserva in un archivio locale le email dei tuoi account e dei file di posta (EML, MSG, MBOX, PST, Google Takeout, archivi ZIP). Ogni email è conservata identica all'originale e si ritrova con una ricerca anche nel testo degli allegati (PDF, Word, Excel, immagini con OCR…).
 SQLite è integrato. Il programma si chiama MailArchiver.exe su Windows e MailArchiver su Linux e macOS. Si usa dal browser all'indirizzo http://127.0.0.1:8765, solo da questo computer (a meno che tu non cambi l'impostazione).
