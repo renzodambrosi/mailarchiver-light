@@ -331,6 +331,8 @@ CREATE INDEX IF NOT EXISTS jobs_status_idx ON jobs (status, id);
 
 CREATE TABLE IF NOT EXISTS stripped_messages (
  email_id bigint REFERENCES emails(id) ON DELETE CASCADE, original_sha text PRIMARY KEY);
+
+CREATE INDEX IF NOT EXISTS stripped_email ON stripped_messages(email_id);
 CREATE TABLE IF NOT EXISTS restore_plan(
  job_id bigint REFERENCES jobs(id) ON DELETE CASCADE,
  mid bigint NOT NULL, sha text NOT NULL, destination text NOT NULL, identity_key text NOT NULL,

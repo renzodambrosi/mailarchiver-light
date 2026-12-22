@@ -841,6 +841,25 @@ std::vector<std::string> test_account(const Account& a) {
 
 namespace { const Folder* trash_folder(const std::vector<Folder>&); }
 
+// Used only for optional restore reconciliation, never for deletion.
+static std::string transport_normalized(const std::string& raw){
+    auto wire=util::replace_all(raw,"\r\n","\n");
+    auto end=wire.find("\n\n");
+    if(end==wire.npos)return raw;
+    bool skip=false;
+    std::string out;
+    for(const auto& line:util::split(wire.substr(0,end),'\n')){
+        if(line.empty()||(line[0]!=' '&&line[0]!='\t')){
+            auto key=util::lower(line.substr(0,line.find(':')));
+            skip=key=="received"||key=="return-path"||key=="delivered-to"||key=="x-original-to";
+        }
+        if(!skip)out+=line+"\n";
+    }
+    out+=wire.substr(end+1);
+    if(out.back()!='\n')out+='\n';
+    return out;
+}
+
 std::pair<json,std::string> restore_job(jobs::Ctx& ctx) {
     static std::mutex restore_lock;
     std::lock_guard<std::mutex> guard(restore_lock);
@@ -857,14 +876,20 @@ std::pair<json,std::string> restore_job(jobs::Ctx& ctx) {
         db::Tx tx;
         for(auto id:ids){
             if(jobs::stopping(ctx.id))throw jobs::Cancelled();
-            auto q=db::q(R"(SELECT e.raw_sha256,l.vfolder FROM emails e LEFT JOIN email_locations l
-               ON l.email_id=e.id AND NOT l.hidden WHERE e.id=? AND e.purged_at IS NULL)",id);
+            bool original=ctx.params.value("original",false);
+            auto q=db::q(R"(SELECT e.raw_sha256,l.vfolder,l.folder,l.source_path FROM emails e LEFT JOIN email_locations l
+               ON l.email_id=e.id AND CASE WHEN ? AND EXISTS(SELECT 1 FROM email_locations x WHERE x.email_id=e.id
+                  AND x.source_type='imap' AND x.folder IS NOT NULL) THEN l.source_type='imap' AND l.folder IS NOT NULL
+                  ELSE NOT l.hidden END WHERE e.id=? AND e.purged_at IS NULL)",original,id);
             if(!q.step())throw std::runtime_error("Missing message");
             do{
                 auto path=ctx.params.value("folder","");
                 if(ctx.params.value("tree",false)){
                     if(!path.empty())path+=delim;
-                    path+=util::replace_all(q.str(1).empty()?"INBOX":q.str(1),"/",delim);
+                    auto source=q.str(1);
+                    if(original&&!q.str(2).empty())
+                        source=q.str(3).rfind("imap-path:",0)==0?q.str(3).substr(10):utf7_decode(q.str(2));
+                    path+=util::replace_all(source.empty()?"INBOX":source,"/",delim);
                 }
                 if(path.empty()||path.find_first_of("\r\n")!=path.npos)throw std::runtime_error("Invalid destination");
                 db::run("INSERT OR IGNORE INTO restore_plan(job_id,mid,sha,destination,identity_key) VALUES(?,?,?,?,?)",
@@ -890,11 +915,20 @@ std::pair<json,std::string> restore_job(jobs::Ctx& ctx) {
         }
         if(folder!=selected){c.select(folder);selected=folder;}
         bool found=false;
-        for(auto uid:c.uid_search("LARGER "+std::to_string(raw.empty()?0:raw.size()-1)+" SMALLER "+std::to_string(raw.size()+1))){
+        std::string criteria="LARGER "+std::to_string(raw.empty()?0:raw.size()-1)+" SMALLER "+std::to_string(raw.size()+1);
+        std::string normalized;
+        if(ctx.params.value("tolerant",false)){
+            auto mid=db::row("SELECT coalesce(msgid_norm,'') AS mid FROM emails WHERE id=?",id)["mid"].get<std::string>();
+            if(!mid.empty()&&mid.size()<512&&std::all_of(mid.begin(),mid.end(),[](unsigned char x){return x>32&&x<127;})){
+                criteria="OR ("+criteria+") HEADER Message-ID "+quote(mid);
+                normalized=transport_normalized(raw);
+            }
+        }
+        for(auto uid:c.uid_search(criteria)){
             ctx.check_cancel();
             auto hit=c.fetch({uid},"(UID BODY.PEEK[])");
             if(hit.size()!=1||!hit[0].has_body)throw std::runtime_error("Cannot verify IMAP copy");
-            if(hit[0].body==raw){found=true;break;}
+            if(hit[0].body==raw||(!normalized.empty()&&transport_normalized(hit[0].body)==normalized)){found=true;break;}
         }
         if(!found){
             auto info=db::row(R"(SELECT seen,flagged,coalesce((SELECT min(internal_date) FROM email_locations WHERE email_id=e.id),date,0) AS stamp FROM emails e WHERE id=?)",id);
@@ -1091,6 +1125,7 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                         l.source_type = "imap";
                         l.account_id = acc.id;
                         l.folder = p.f.raw;
+                        l.source_path = "imap-path:"+v.substr(acc.name.size()+1);
                         l.uidvalidity = p.uv;
                         l.uid = it.uid;
                         l.internal_date = it.internal_date;

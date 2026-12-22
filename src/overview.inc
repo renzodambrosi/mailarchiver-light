@@ -68,21 +68,27 @@ WHERE p.is_attachment AND p.size>0 AND e.purged_at IS NULL ORDER BY p.size DESC,
     svr.Post("/api/remove-attachment",wrap([](const httplib::Request& req,httplib::Response& res){
         auto b=body(req);
         auto id=b.at("email_id").get<int64_t>();
-        auto path=b.at("path").get<std::string>();
+        auto paths=b.contains("paths")?b.at("paths"):json::array({b.at("path")});
+        if(!paths.is_array()||paths.empty())throw HttpError(400,"Select attachments");
         db::Tx tx;
         auto raw=store::load_raw(id);
         auto sha=util::sha256_hex(raw);
-        if(path.empty()||b.at("raw_sha256")!=sha||!store::verify_email(id))throw HttpError(409,"Message changed");
+        if(b.at("raw_sha256")!=sha||!store::verify_email(id))throw HttpError(409,"Message changed");
         auto root=mime::parse(raw);
-        const mime::Part* target=nullptr;
-        root.walk([&](auto& p){if(p.path==path&&p.is_attachment())target=&p;});
-        if(!target||!db::scalar("SELECT count(*) FROM parts WHERE email_id=? AND path=? AND is_attachment AND NOT is_body AND extract_status!='running'",id,path))
-            throw HttpError(409,"Invalid or busy part");
-        raw.replace(target->start,target->end-target->start,"Content-Type: application/x-removed\r\n\r\n");
+        std::map<size_t,size_t,std::greater<size_t>> ranges;
+        for(auto& value:paths){
+            auto path=value.get<std::string>();
+            const mime::Part* target=nullptr;
+            root.walk([&](auto& p){if(p.path==path&&p.is_attachment())target=&p;});
+            if(path.empty()||!target||!db::scalar("SELECT count(*) FROM parts WHERE email_id=? AND path=? AND is_attachment AND NOT is_body AND extract_status!='running'",id,path))
+                throw HttpError(409,"Invalid or busy part");
+            ranges[target->start]=target->end-target->start;
+            db::run("DELETE FROM parts_fts WHERE rowid IN (SELECT id FROM parts WHERE email_id=? AND path=? AND text_content IS NOT NULL)",id,path);
+            db::run("DELETE FROM parts WHERE email_id=? AND path=?",id,path);
+            db::run("INSERT INTO parts(email_id,path,content_type,size,extract_status) VALUES(?,?,'application/x-removed',0,'skipped')",id,path);
+        }
+        for(auto& range:ranges)raw.replace(range.first,range.second,"Content-Type: application/x-removed\r\n\r\n");
         db::run("INSERT INTO stripped_messages VALUES(?,?)",id,sha);
-        db::run("DELETE FROM parts_fts WHERE rowid IN (SELECT id FROM parts WHERE email_id=? AND path=? AND text_content IS NOT NULL)",id,path);
-        db::run("DELETE FROM parts WHERE email_id=? AND path=?",id,path);
-        db::run("INSERT INTO parts(email_id,path,content_type,size,extract_status) VALUES(?,?,'application/x-removed',0,'skipped')",id,path);
         auto refs=db::rows("SELECT sha256 FROM email_blobs WHERE email_id=?",id);
         auto result=store::store_message(raw,{}, {},false,false,id);
         if(!result.is_new||store::load_raw(id)!=raw)throw HttpError(409,"Cannot rebuild message");
@@ -90,4 +96,25 @@ WHERE p.is_attachment AND p.size>0 AND e.purged_at IS NULL ORDER BY p.size DESC,
             db::run("DELETE FROM blobs WHERE sha256=? AND NOT EXISTS (SELECT 1 FROM email_blobs WHERE email_blobs.sha256=blobs.sha256)",ref["sha256"].get<std::string>());
         tx.commit();
         send_json(res,{{"ok",true}});
+    }));
+
+    svr.Post("/api/duplicate-plan",wrap([](const httplib::Request& req,httplib::Response& res){
+        const std::vector<std::string> orders={"raw_size DESC","attachment_count DESC,raw_size DESC","date DESC NULLS LAST","date ASC NULLS LAST"};
+        auto mode=body(req).at("mode").get<int>();
+        send_json(res,db::rows(util::replace_all(R"SQL(WITH ranked AS (
+ SELECT id,subject,raw_size,
+ first_value(id) OVER (PARTITION BY msgid_norm,coalesce(from_addr,'') ORDER BY SORT_KEY,id DESC) AS keeper
+ FROM emails WHERE purged_at IS NULL AND msgid_norm IS NOT NULL AND msgid_norm<>''
+) SELECT * FROM ranked WHERE id<>keeper ORDER BY keeper,id)SQL","SORT_KEY",orders.at(mode-1))));
+    }));
+
+    svr.Post("/api/update-request",wrap([](const httplib::Request& req,httplib::Response& res){
+        if(req.get_header_value("Content-Type").find("application/json")!=0||
+           req.get_header_value("Sec-Fetch-Site")=="cross-site")throw HttpError(403,"Forbidden");
+        auto v=body(req).at("version").get<std::string>();
+        auto path=settings.data_dir/"update.request";
+        if(v.empty()||v.size()>32||v.find_first_not_of("0123456789.")!=v.npos||fs::is_symlink(path))
+            throw HttpError(400,"Invalid version");
+        if(!util::write_file(path,v+"\n"))throw HttpError(500,"Update request failed");
+        send_json(res,{{"path",util::path_u8(path)}});
     }));

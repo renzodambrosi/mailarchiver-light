@@ -107,6 +107,8 @@ with tempfile.TemporaryDirectory() as tmp:
                     if cmd.startswith(b"UID FETCH"):
                         uid=int(cmd.split()[2])
                         raw=received[uid-1]
+                        if created:
+                            raw=b"Received: by relay\r\n"+raw.replace(b"\r\n",b"\n").replace(b"\n",b"\r\n")
                         self.wfile.write(f"* {uid} FETCH (UID {uid} BODY[] {{{len(raw)}}}\r\n".encode()+raw+b")\r\n")
                     if cmd.startswith(b"APPEND"):
                         if len(received)==1 and not aborted:
@@ -131,7 +133,7 @@ with tempfile.TemporaryDirectory() as tmp:
             api("restore-imap",dict(resume=job["job_id"]))
             done(job["job_id"])
             assert any(b"01-Jan-2022 12:00:00 +0000" in cmd for cmd in commands)
-            job=api("restore-imap",dict(search={},account_id=a["id"],folder="Backup",tree=True))
+            job=api("restore-imap",dict(search={},account_id=a["id"],folder="Backup",tree=True,original=True,tolerant=True))
             assert done(job["job_id"])["restored"]==0 and created
             box.shutdown()
             assert sorted(received)==sorted(p.read_bytes() for p in folder.glob("*.eml"))
@@ -163,9 +165,22 @@ with tempfile.TemporaryDirectory() as tmp:
         ids=max((g["members"] for g in groups),key=len)
         assert len(ids)==expected+2
         assert len(api("search?count=0",dict(subset=ids[1:]))["items"])==expected+1
+        duplicates=api("duplicate-plan",{"mode":1})
+        assert len(duplicates)==expected-2
+        assert all(r["keeper"]!=r["id"] for r in duplicates)
+        preview=api("search?count=0",dict(attachment_preview=True,size=250))
+        multi=next(r for r in preview["items"] if len(r["parts"])==2)
+        assert len({p["path"] for p in multi["parts"]})==2
+        for _ in range(120):
+            parts=api("emails/"+str(largest[0]["email_id"]))["parts"]
+            if not any(p.get("extract_status") in ("running","pending") for p in parts):
+                break
+            time.sleep(.25)
         api("remove-attachment",largest[0])
         assert matches("extension","txt")==expected-1
         assert api("overview")["messages"]==expected+3
+        request=api("update-request",dict(version="1.11.0"))
+        assert Path(request["path"]).read_text().strip()=="1.11.0"
         backup=done(api("export",{"format":"sqlite"})["job_id"])
         api("smart",dict(name="After backup",criteria={}))
         assert api("exports/import",dict(name=backup["file"],confirm="RESTORE"))["restart"]
@@ -173,6 +188,17 @@ with tempfile.TemporaryDirectory() as tmp:
         proc.wait(timeout=10)
         start()
         assert not api("smart") and list((root/"dati").glob("before-restore-*.sqlite"))
+        assert api("overview")["messages"]==expected+3
+        for _ in range(120):
+            parts=api("emails/"+str(multi["id"]))["parts"]
+            if not any(p["extract_status"] in ("running","pending") for p in parts):
+                break
+            time.sleep(.25)
+        else:
+            raise AssertionError("Indexing still busy")
+        api("remove-attachment",dict(email_id=multi["id"],paths=[p["path"] for p in multi["parts"]],
+                                     raw_sha256=multi["parts"][0]["raw_sha256"]))
+        assert not matches("extension","pdf") and not matches("extension","jpg")
         assert api("overview")["messages"]==expected+3
         print("Overview, duplicates and attachment queries OK")
     finally:

@@ -8,7 +8,7 @@
 #include "store.h"
 #include "util.h"
 
-#include <unordered_map>
+#include <memory>
 namespace search {
 
 namespace {
@@ -256,27 +256,44 @@ int64_t count(const json& params) {
     return s.step() ? s.i64(0) : 0;
 }
 
-// Union by earliest result so the representative follows the selected sort.
-static std::vector<std::vector<int64_t>> conversations(const Where& w,const std::string& order){
+// Disk-backed connected components. Keep only the requested page in memory.
+static int64_t conversations(const Where& w,const std::string& order,int64_t offset,int64_t size,
+    std::map<int64_t,std::vector<int64_t>>& members){
+    sqlite3* ptr=nullptr;
+    auto rc=sqlite3_open("",&ptr);
+    std::unique_ptr<sqlite3,decltype(&sqlite3_close)> temp(ptr,sqlite3_close);
+    if(rc!=SQLITE_OK||sqlite3_exec(ptr,R"(
+        PRAGMA temp_store=FILE; PRAGMA cache_size=-4096; PRAGMA journal_mode=OFF;
+        CREATE TABLE links(token TEXT PRIMARY KEY,g INTEGER) WITHOUT ROWID;
+        CREATE INDEX lg ON links(g);
+        CREATE TABLE msgs(id INTEGER,g INTEGER);
+        CREATE INDEX mg ON msgs(g);
+        BEGIN;
+    )",nullptr,nullptr,nullptr)!=SQLITE_OK)throw std::runtime_error("Cannot create thread index");
     auto q=db::q("SELECT e.id,e.msgid_norm,e.references_hdr,e.in_reply_to FROM emails e WHERE "+w.sql+order);
     bind_all(q,w.args);
-    std::unordered_map<std::string,size_t> links;
-    std::vector<size_t> parent;
-    std::vector<int64_t> ids;
-    auto find=[&](size_t k){
-        while(parent[k]!=k){parent[k]=parent[parent[k]];k=parent[k];}
-        return k;
-    };
+    db::Stmt lookup(ptr,"SELECT g FROM links WHERE token=?");
+    db::Stmt put(ptr,"INSERT INTO links VALUES(?,?)");
+    db::Stmt moveLinks(ptr,"UPDATE links SET g=? WHERE g=?");
+    db::Stmt moveMsgs(ptr,"UPDATE msgs SET g=? WHERE g=?");
+    db::Stmt insert(ptr,"INSERT INTO msgs VALUES(?,?)");
+    int64_t seq=0;
     while(q.step()){
-        auto i=parent.size();
-        parent.push_back(i);ids.push_back(q.i64(0));
-        auto link=[&](std::string key){
+        auto group=++seq;
+        auto link=[&](const std::string& key){
             if(key.empty())return;
-            auto [it,added]=links.emplace(key,i);
-            if(!added){
-                auto a=find(i),b=find(it->second);
-                parent[std::max(a,b)]=std::min(a,b);
+            lookup.reset();
+            if(!lookup.bind(key).step()){
+                put.reset();put.args(key,group).exec();
+                return;
             }
+            auto other=lookup.i64(0);
+            lookup.reset();
+            if(other==group)return;
+            auto first=std::min(other,group),last=std::max(other,group);
+            moveLinks.reset();moveLinks.args(first,last).exec();
+            moveMsgs.reset();moveMsgs.args(first,last).exec();
+            group=first;
         };
         link(q.str(1));
         auto refs=q.str(2)+" "+q.str(3);
@@ -287,15 +304,19 @@ static std::vector<std::vector<int64_t>> conversations(const Where& w,const std:
             link(util::lower(util::trim(refs.substr(pos,end-pos))));
             pos=end+1;
         }
+        insert.reset();insert.args(q.i64(0),group).exec();
     }
-    std::vector<std::vector<int64_t>> groups;
-    std::vector<size_t> index(ids.size());
-    for(size_t i=0;i<ids.size();++i){
-        auto r=find(i);
-        if(r==i){index[i]=groups.size();groups.emplace_back();}
-        groups[index[r]].push_back(ids[i]);
+    db::Stmt total(ptr,"SELECT count(DISTINCT g) FROM msgs");
+    total.step();
+    db::Stmt heads(ptr,"SELECT g,id FROM msgs WHERE rowid=g ORDER BY rowid LIMIT ? OFFSET ?");
+    heads.args(size,offset);
+    db::Stmt children(ptr,"SELECT id FROM msgs WHERE g=? ORDER BY rowid");
+    while(heads.step()){
+        auto& page=members[heads.i64(1)];
+        children.reset();children.bind(heads.i64(0));
+        while(children.step())page.push_back(children.i64(0));
     }
-    return groups;
+    return total.i64(0);
 }
 
 json search(const json& params, bool with_count) {
@@ -310,14 +331,9 @@ json search(const json& params, bool with_count) {
     std::map<int64_t,std::vector<int64_t>> members;
     int64_t offset=(page-1)*size;
     if(jbool(params,"group_threads")){
-        auto groups=conversations(w," ORDER BY "+sort+" "+dir+" NULLS LAST,e.id "+dir);
-        out["total"]=groups.size();
+        out["total"]=conversations(w," ORDER BY "+sort+" "+dir+" NULLS LAST,e.id "+dir,offset,size,members);
         json heads=json::array();
-        for(int64_t i=offset;i<offset+size&&i<int64_t(groups.size());++i){
-            auto id=groups.at(i).front();
-            heads.push_back(id);
-            members[id]=std::move(groups[i]);
-        }
+        for(auto& pair:members)heads.push_back(pair.first);
         w.sql="e.id IN (SELECT value FROM json_each(?))";
         w.args={heads.dump()};
         offset=0;
@@ -342,6 +358,12 @@ json search(const json& params, bool with_count) {
         if(!members.empty())items.back()["members"]=members.at(s.i64(0));
     }
     out["items"] = items;
+    if(jbool(params,"attachment_preview")){
+        for(auto& item:out["items"]){
+            item["parts"]=db::rows(R"(SELECT p.path,p.filename,p.size,e.raw_sha256 FROM parts p
+                JOIN emails e ON e.id=p.email_id WHERE e.id=? AND p.is_attachment AND p.path<>'' AND NOT p.is_body)",item.at("id").get<int64_t>());
+        }
+    }
     return out;
 }
 
