@@ -16,7 +16,7 @@ def check(directory):
     def examples(name):
         content = read(name)
         for link in re.findall(r'\]\(([^):]+)\)', content):
-            if link != "dist":
+            if link != "dist" and not link.startswith("#"):
                 assert (directory/link.replace("%20"," ")).is_file(), link
         return [re.sub(r'\s+# .*$', '', line).strip()
                 for block in re.findall(r'(?ms)^ *```[^\n]*\n(.*?)^ *```', content)
