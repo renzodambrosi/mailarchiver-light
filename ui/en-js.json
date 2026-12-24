@@ -341,5 +341,7 @@
   "Parti con OCR": "Parts with OCR",
   "Metodo e data": "Method and date",
   "Motivo": "Reason",
-  "Nessuna parte trovata": "No parts found"
+  "Nessuna parte trovata": "No parts found",
+  "Pulizia automatica attiva · ": "Automatic cleanup on · ",
+  "Pulizia automatica disattivata": "Automatic cleanup off"
 }

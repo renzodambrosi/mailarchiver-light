@@ -1,6 +1,7 @@
 #include "platform.h"
 #include "jobs.h"
 
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <thread>
@@ -28,6 +29,19 @@ int clean_history(bool errors) {
     std::lock_guard<std::mutex> gate(history_gate);
     db::run(errors ? "DELETE FROM jobs WHERE status='error'"
                    : "DELETE FROM jobs WHERE status IN ('done','cancelled')");
+    return db::changes();
+}
+// Days after which completed and cancelled jobs leave the list automatically (0 = never).
+int history_days() {
+    try { return std::clamp(std::stoi(db::meta_get("jobs_retention","0")),0,3650); } catch (...) { return 0; }
+}
+void set_history_days(int days) { db::meta_set("jobs_retention",std::to_string(days)); }
+int clean_old_history() {
+    int days=history_days();
+    if (!days) return 0;
+    std::lock_guard<std::mutex> gate(history_gate);
+    db::run("DELETE FROM jobs WHERE status IN ('done','cancelled') AND finished_at IS NOT NULL AND finished_at<?",
+            int64_t(util::now()-days*int64_t(86400)));
     return db::changes();
 }
 
@@ -280,8 +294,14 @@ int64_t queue_sync(json params, bool automatic) {
 }
 
 static void scheduler() {
+    int64_t last_cleanup=0;
     for (;;) {
         try {schedule_checks();}catch(const std::exception& e){LOG("Maintenance: "<<e.what());}
+        if (util::now()-last_cleanup>=600) {
+            last_cleanup=util::now();
+            try { if (int n=clean_old_history()) LOG("Attività vecchie tolte dall'elenco: "<<n); }
+            catch (const std::exception& e) { LOG("Pulizia attività: "<<e.what()); }
+        }
         try {
             auto due=db::rows("SELECT id FROM accounts WHERE enabled=1 AND sync_minutes>0 AND next_check<=? "
                               "AND (CASE WHEN auth_type='oauth2_ms' THEN oauth_enc IS NOT NULL WHEN auth_type='external' THEN cert_path<>'' "

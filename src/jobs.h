@@ -15,6 +15,9 @@ void space_check();
 
 std::unique_ptr<db::Tx> begin_import_batch();
 int clean_history(bool errors);
+int history_days();
+void set_history_days(int days);
+int clean_old_history();
 bool request_stop(int64_t id);
 bool stopping(int64_t id);
 

@@ -336,5 +336,12 @@
   "Nessuna associazione": "Do not link",
   "Inizio esportazione Google (facoltativo)": "Google export start (optional)",
   "Confermo che il Takeout è completo e appartiene a questo account.": "I confirm that this Takeout is complete and belongs to this account.",
-  "Se hai più parti, importale insieme in una cartella. Senza data si usa la ricezione Google più recente meno 48 ore. I messaggi precedenti non saranno controllati nella sincronizzazione incrementale. Usa Tutto per verificarli.": "Import all volumes together in one folder. Without a date we use the latest Google delivery time minus 48 hours. Incremental sync skips earlier messages. Use All to check them."
+  "Se hai più parti, importale insieme in una cartella. Senza data si usa la ricezione Google più recente meno 48 ore. I messaggi precedenti non saranno controllati nella sincronizzazione incrementale. Usa Tutto per verificarli.": "Import all volumes together in one folder. Without a date we use the latest Google delivery time minus 48 hours. Incremental sync skips earlier messages. Use All to check them.",
+  "Pulizia automatica delle completate": "Automatically clear completed",
+  "Mai": "Never",
+  "Dopo 1 giorno": "After 1 day",
+  "Dopo 7 giorni": "After 7 days",
+  "Dopo 30 giorni": "After 30 days",
+  "Dopo 90 giorni": "After 90 days",
+  "Toglie dall'elenco le attività completate o annullate più vecchie del periodo scelto. Quelle in errore restano finché non le pulisci.": "Removes completed or cancelled jobs older than the chosen period from this list. Failed jobs stay until you clear them."
 }

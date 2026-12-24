@@ -1212,6 +1212,15 @@ void setup(httplib::Server& svr) {
         if (what!="done" && what!="error") throw HttpError(400, "valore non valido");
         send_json(res, {{"deleted", jobs::clean_history(what=="error")}});
     }));
+    svr.Get("/api/jobs/retention", wrap([](const httplib::Request&, httplib::Response& res) {
+        send_json(res, {{"days", jobs::history_days()}});
+    }));
+    svr.Post("/api/jobs/retention", wrap([](const httplib::Request& req, httplib::Response& res) {
+        auto v = body(req)["days"];
+        if (!v.is_number_integer() || v < 0 || v > 3650) throw HttpError(400, "valore non valido");
+        jobs::set_history_days(v.get<int>());
+        send_json(res, {{"days", jobs::history_days()}, {"deleted", jobs::clean_old_history()}});
+    }));
     svr.Get(R"(/api/jobs/(\d+))", wrap([](const httplib::Request& req, httplib::Response& res) {
         json j = db::row("SELECT * FROM jobs WHERE id=?", id_param(req));
         if (j.is_null()) throw HttpError(404, "lavoro inesistente");
