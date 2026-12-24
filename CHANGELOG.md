@@ -3,7 +3,7 @@
 Novità di ogni versione. Le istruzioni d’uso sono in [README.md](README.md) e [README.en.md](README.en.md).
 Changes in each version. Usage instructions are in the READMEs.
 
-## Non ancora rilasciato / Unreleased
+## 1.11.1
 
 - Attività: pulizia automatica delle attività completate o annullate più vecchie di 1, 7, 30 o 90 giorni. Quelle in errore restano finché non le pulisci.
 - Jobs: automatically clear completed or cancelled jobs older than 1, 7, 30 or 90 days. Failed jobs stay until you clear them.
@@ -51,7 +51,7 @@ Changes in each version. Usage instructions are in the READMEs.
 
 ## 1.7.1
 
-- Indice dedicato per ordinare la rubrica per numero di messaggi, benchmark e prove di guasto ([BENCHMARK.md](BENCHMARK.md)).
+- Indice dedicato per ordinare la rubrica per numero di messaggi, benchmark e prove di guasto (`BENCHMARK.md` nel repository).
 - Dedicated index for sorting the address directory by message count, benchmarks and failure tests.
 
 ## 1.7.0

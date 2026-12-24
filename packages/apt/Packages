@@ -1,13 +1,13 @@
 Package: mailarchiver-light
-Version: 1.11.0-1
+Version: 1.11.1-1
 Architecture: amd64
 Maintainer: Mail Archiver Light <noreply@localhost>
 Depends: libc6 (>= 2.34), libgcc-s1, libcurl4t64 | libcurl4, ca-certificates, libssl3 | libssl3t64, libbz2-1.0, liblzma5, imagemagick, xdg-utils, x-terminal-emulator, poppler-utils, ghostscript, pst-utils, tesseract-ocr, tesseract-ocr-ita, tesseract-ocr-eng, tesseract-ocr-fra, tesseract-ocr-deu, libsodium23, libstdc++6
-Filename: ./mailarchiver-light_1.11.0-1_amd64.deb
-Size: 1878864
-MD5sum: a0f459b725667afc5c6e65e1c522904a
-SHA1: 236e27fd75a7a223d49e487e83b75bd6db59ce58
-SHA256: a4ec4c5f47a3c1bdb236bef547782839385afdd82d12ecd7570df5b855101dd9
+Filename: ./mailarchiver-light_1.11.1-1_amd64.deb
+Size: 1872896
+MD5sum: df0d5943f3d7669b2e978584cf4b8ca9
+SHA1: f2f3bfa20cb0815b37e668cc2ce6681d4119fd95
+SHA256: cbb528103b067a0cc8a67db13140b398f160edc8ba34f3a9396dbc553a102922
 Section: mail
 Priority: optional
 Description: Archivio locale di posta con ricerca e OCR

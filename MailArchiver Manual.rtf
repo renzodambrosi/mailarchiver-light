@@ -1,6 +1,6 @@
 {\rtf1\ansi\ansicpg1252\deff0\deflang1033{\fonttbl{\f0\fswiss\fcharset0 Calibri;}{\f1\fmodern\fcharset0 Consolas;}}{\colortbl;\red138\green74\blue31;\red90\green90\blue90;}\paperw11906\paperh16838\margl1418\margr1418\margt1418\margb1418\f0\fs22
 \pard\sa120\qc\b\fs40\cf1 Mail Archiver Light \u8211? User manual\b0\fs22\cf0\par
-\pard\sa360\qc\i\cf2 Local email archive \u183? version 1.11.0\i0\cf0\par
+\pard\sa360\qc\i\cf2 Local email archive \u183? version 1.11.1\i0\cf0\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 Transferred jobs and temporary space\b0\fs22\cf0\par
 \pard\sa120 In Jobs, use Restart for held imports, syncs and integrity checks. Select the original source again in Import or enable the corresponding account. Review batch opens actions for previously imported messages. Close job keeps those messages.\par
 \pard\sa120 For an original MBOX with a portable checkpoint, the application verifies the prefix before continuing. Transferred parameters exclude absolute paths, secrets and deletion commands.\par
@@ -39,6 +39,8 @@
 \pard\sa120 In Dashboard choose All groups to rank duplicates by size, attachment count or date, review the proposed IDs and uncheck exceptions before local deletion. Copies may differ. The viewer can remove individual attachments. The selection and results menus preview all eligible attachments of matching messages, including those unrelated to the search term. Uncheck files to keep. Each message is committed separately. Keep the tab open. Cancellation or an error does not undo prior changes. Original EMLs and signatures are affected permanently. Back up first. Original message hashes now survive migration in both directions so the same originals are recognized on reimport.\par
 \pard\sa120 Dashboard offers release files and checksums from GitHub. Request signed upgrade records only the selected version. Configure the external updater on the host if desired. It checks the latest version, signature and checksum before installation. If the latest version changes, confirm again. Back up before upgrading.\par
 \pard\sa120 Portable copies only. Stop the application first. Use the actual data path, for example python3 update.py --requested ./dati/update.request. For packages use apt or dnf.\par
+\pard\keepn\sb300\sa120\b\fs28\cf1 Job list cleanup\b0\fs22\cf0\par
+\pard\sa120 In Jobs choose Automatically clear completed to remove completed or cancelled jobs from the list after 1, 7, 30 or 90 days. This helps with frequent automatic syncs. The check runs at startup and every ten minutes. Failed jobs stay until you clear them. Messages, exports and indexes are not affected. The message body in the viewer no longer adds browser history entries.\par
 \pard\keepn\sb300\sa120\b\fs28\cf1 1. Overview\b0\fs22\cf0\par
 \pard\sa120 Mail Archiver stores messages from your accounts and mail files in a local archive. It supports EML, MSG, MBOX, PST, Google Takeout and ZIP. You can retrieve original messages and search inside attachments, including PDFs, Word documents, Excel workbooks and images processed with OCR.\par
 \pard\sa120 SQLite is built in. The executable is MailArchiver.exe on Windows and MailArchiver on Linux and macOS. Open http://127.0.0.1:8765 in a browser. By default, only this computer can access the archive.\par

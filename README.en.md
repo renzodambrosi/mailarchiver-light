@@ -359,7 +359,7 @@ In the reader choose **Conversation**: search follows Message-ID, References and
 
 **All** combines senders and recipients and counts a message once even if the same address appears in both roles; recipients include To, CC and BCC. Click an address to search for that exact mailbox. **Group by domain** works independently in each tab: click a domain to search it in the selected role (subdomains are separate) or expand it to see addresses and counts, 50 per page. Click Address or Email to sort, then again to reverse.
 
-**Export CSV** downloads all matching pages in the selected order with message counts (UTF-8, comma-separated); **Export domain CSV** downloads all addresses in the expanded domain. Each message counts once per role and address, excluding local trash. A leading apostrophe protects addresses starting with a spreadsheet formula character. SQLite builds the index in the background and resumes on restart: counts are partial until it finishes, and imports and deletions update them automatically. Performance tests are described in [BENCHMARK.md](BENCHMARK.md).
+**Export CSV** downloads all matching pages in the selected order with message counts (UTF-8, comma-separated); **Export domain CSV** downloads all addresses in the expanded domain. Each message counts once per role and address, excluding local trash. A leading apostrophe protects addresses starting with a spreadsheet formula character. SQLite builds the index in the background and resumes on restart: counts are partial until it finishes, and imports and deletions update them automatically. Performance tests are described in `BENCHMARK.md` in the repository.
 
 ## Filters and jobs
 

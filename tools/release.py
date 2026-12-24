@@ -28,7 +28,7 @@ def package(version, targets):
             folder=stage/(target+"-"+arch)
             folder.mkdir()
             shutil.copy2(source,folder/exe)
-        for item in ["MailArchiver.esempio.ini","MailArchiver.example.ini","README.md","LICENSE","THIRD-PARTY.txt","README.en.md","VERSION","LIBSODIUM-LICENSE.txt"]:
+        for item in ["MailArchiver.esempio.ini","MailArchiver.example.ini","README.md","LICENSE","THIRD-PARTY.txt","README.en.md","CHANGELOG.md","VERSION","LIBSODIUM-LICENSE.txt"]:
             shutil.copy2(item,stage/item)
         run(sys.executable,"tools/manuale.py",str(stage/"Manuale MailArchiver.rtf"))
         run(sys.executable,"tools/manuale.py",str(stage/"MailArchiver Manual.rtf"),"--en")
