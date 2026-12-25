@@ -36,6 +36,8 @@ public:
     int64_t processed_mail=0;
     void reserve_for_filters(int64_t email_id);
     void log(const std::string& line);
+    void note(const std::string& line);  // come log, ma senza scrivere subito: non lancia mai Cancelled
+    std::string unsaved() const { return logbuf_; }
     void update(std::optional<int64_t> progress, std::optional<int64_t> total = {}, std::optional<std::string> message = {},
                 bool force = false);
     void flush(bool force = false);  // scrive su DB; lancia Cancelled se richiesto

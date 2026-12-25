@@ -86,7 +86,7 @@ void Ctx::reserve_for_filters(int64_t email_id) {
     db::run("INSERT INTO sync_members(job_id,email_id) VALUES(?,?)",id,email_id);
 }
 
-void Ctx::log(const std::string& line) {
+void Ctx::note(const std::string& line) {
     time_t t = time(nullptr);
     struct tm lt;
     localtime_s(&lt, &t);
@@ -94,6 +94,10 @@ void Ctx::log(const std::string& line) {
     strftime(b, sizeof b, "%Y-%m-%d %H:%M:%S ", &lt);
     logbuf_ += b + line + "\n";
     logn_++;
+}
+
+void Ctx::log(const std::string& line) {
+    note(line);
     flush(logn_ > 50);
 }
 
@@ -188,6 +192,8 @@ static void loop() {
         std::string type;
         json params;
         std::optional<StopRegistration> active;
+        std::optional<Ctx> running;
+        auto unsaved = [&] { return running ? running->unsaved() : std::string(); };
         try {
             {
                 std::lock_guard<std::mutex> g(g_claim);
@@ -208,7 +214,7 @@ static void loop() {
             auto it = g_handlers.find(type);
             if (it == g_handlers.end()) throw std::runtime_error("tipo di lavoro sconosciuto: " + type);
             LOG("avvio lavoro " << id << " " << type);
-            Ctx ctx(id, params.is_discarded() ? json::object() : params);
+            Ctx& ctx = running.emplace(id, params.is_discarded() ? json::object() : params);
             active.emplace((type=="import_path" || type=="imap_sync" || type=="integrity") && !params.contains("sync_filters") ? id : 0);
             space_check();
             auto [result, msg] = it->second(ctx);
@@ -239,12 +245,12 @@ static void loop() {
             } else finish(id, "done", msg, result);
             LOG("lavoro " << id << " completato: " << msg);
         } catch (const Cancelled&) {
-            finish(id, "cancelled", "annullato dall'utente");
+            finish(id, "cancelled", "annullato dall'utente", nullptr, unsaved());
             LOG("lavoro " << id << " annullato");
         } catch (const std::exception& e) {
             LOG("lavoro " << id << " in errore: " << e.what());
             if (id) {
-                try { finish(id, "error", e.what(), nullptr, std::string("ERRORE: ") + e.what() + "\n"); } catch (...) {}
+                try { finish(id, "error", e.what(), nullptr, unsaved() + "ERRORE: " + e.what() + "\n"); } catch (...) {}
             } else {
                 std::this_thread::sleep_for(std::chrono::seconds(3));
             }

@@ -1202,18 +1202,25 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                 ctx.log("Pulizia IMAP: "+std::to_string(old)+" email più vecchie di "+std::to_string(days)+" giorni da controllare");
                 report(true);
             }
-            // Always say why messages were left on the server, even if interrupted.
+            // Say why messages are left on the server: as it happens, then totals even if interrupted.
             struct Reasons {
                 jobs::Ctx& ctx;
                 std::map<std::string,std::vector<std::string>> all;
                 int64_t adopted=0;
-                void add(const char* why,const json& id) { all[why].push_back(id.dump()); }
+                static bool milestone(size_t n) { while (n && n%10==0) n/=10; return n==1; }  // 1, 10, 100...
+                void explain(const std::string& why,const std::vector<std::string>& ids) {
+                    ctx.note("Pulizia IMAP: "+std::to_string(ids.size())+" saltate, "+why+". ID archivio: "+
+                             util::join(std::vector<std::string>(ids.begin(),ids.begin()+std::min<size_t>(5,ids.size())),", "));
+                }
+                void add(const char* why,const json& id) {
+                    auto& ids=all[why];
+                    ids.push_back(id.dump());
+                    if (milestone(ids.size())) explain(why,ids);
+                }
                 void write() {
-                    if (adopted) ctx.log("Pulizia IMAP: "+std::to_string(adopted)+" copie Takeout sostituite in archivio con l’originale del server");
+                    if (adopted) ctx.note("Pulizia IMAP: "+std::to_string(adopted)+" copie Takeout sostituite in archivio con l’originale del server");
                     adopted=0;
-                    for (auto& [why,ids]:all)
-                        ctx.log("Pulizia IMAP: "+std::to_string(ids.size())+" saltate, "+why+". ID archivio: "+
-                                util::join(std::vector<std::string>(ids.begin(),ids.begin()+std::min<size_t>(5,ids.size())),", "));
+                    for (auto& [why,ids]:all) if (!milestone(ids.size())) explain(why,ids);
                     all.clear();
                 }
             } reasons{ctx,{},0};
