@@ -342,7 +342,7 @@ void queue_automatic(int64_t job,json params,const json& result,const std::strin
     if(members>limit){
         for(auto& rule:rules)for(auto& a:rule["actions"])if(a["type"]=="del"||a["type"]=="adel"){
             db::run("UPDATE jobs SET status='waiting',result=?,message=? WHERE id=?",result.dump(),
-                    "STOP · "+std::to_string(members)+" nuove email con filtri di eliminazione attivi, soglia "+std::to_string(limit)+". Controlla con Applica filtri oppure alza la soglia in Esporta → Protezione dati e pianificazione",job);
+                    "STOP · "+std::to_string(members)+" nuove email con filtri di eliminazione attivi, soglia "+std::to_string(limit)+". Controlla con Applica filtri oppure alza la soglia in Account IMAP",job);
             return;
         }
     }

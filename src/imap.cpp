@@ -1166,7 +1166,7 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                 throw std::runtime_error("IMAP MOVE / Trash unavailable");
             const int64_t cutoff=sync_start-int64_t(days)*86400;
             const auto maximum=jobs::protection().at("limit").get<int64_t>();
-            const std::string how=" Per procedere alza «Soglia cancellazioni automatiche per lotto» in Esporta → Protezione dati e pianificazione";
+            const std::string how=" Per procedere alza «Massimo email da cancellare per volta» in Account IMAP";
             const auto old=db::scalar("SELECT count(*) FROM (SELECT DISTINCT l.folder,l.uidvalidity,l.uid FROM email_locations l JOIN emails e ON e.id=l.email_id WHERE l.account_id=? AND l.internal_date<? AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL)",acc.id,cutoff);
             if(old>maximum)
                 throw std::runtime_error(std::to_string(old)+" email più vecchie di "+std::to_string(days)+" giorni da togliere, soglia "+std::to_string(maximum)+". Nessuna tolta."+how);

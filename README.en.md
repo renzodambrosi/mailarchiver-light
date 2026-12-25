@@ -290,7 +290,7 @@ The original Date header stays in the message. Mail Archiver stores UTC timestam
 
 Off by default. Choose manual, scheduled or both, and an age in days (90 suggested). After a successful sync, before filters, the app checks archived messages in synced folders even outside the sync range, uses server arrival time, downloads older candidates again and compares SHA-256 with the intact local copy.
 
-The default moves messages to trash and requires MOVE and a detectable trash folder. Permanent deletion is irreversible, runs without further confirmation and requires UIDPLUS. Gmail also requires MOVE and a second check in trash; if it fails, the message stays in trash. Cleanup keeps local copies, but filters may delete them and your provider may empty the trash. For safety each cleanup stops above the message limit set in [Data protection](#data-protection-and-schedules) (100 by default).
+The default moves messages to trash and requires MOVE and a detectable trash folder. Permanent deletion is irreversible, runs without further confirmation and requires UIDPLUS. Gmail also requires MOVE and a second check in trash; if it fails, the message stays in trash. Cleanup keeps local copies, but filters may delete them and your provider may empty the trash. For safety cleanup stops if the messages to remove exceed **Maximum messages deleted at a time** (100 by default), in IMAP accounts below the account list. The job log shows how many there are: raise the value to proceed, then lower it again. The limit applies to all accounts and to automatic filters that delete. The preliminary count can include messages that would later be excluded.
 
 ## Import
 
@@ -365,7 +365,7 @@ In the reader choose **Conversation**: search follows Message-ID, References and
 
 By default, when an IMAP sync or a file or folder import adds messages and at least one enabled filter has actions, the job waits for confirmation, even across restarts. In Jobs click **Apply filters**: the preview counts each new message only in its first matching enabled filter in priority order, including exceptions without actions, and excludes duplicates. Content searches wait for indexing. Review counts and ordered actions: **Confirm and apply** runs the queue, deletions included; Cancel keeps the job waiting. If rules or matches change, open the preview again. Each export action creates one file per filter and job in Export / Maintenance. **Finish without filters** keeps the messages without actions. **Apply now** on the Filters page searches the entire archive instead.
 
-**Filters without confirmation** — In IMAP accounts, with automatic sync enabled, select **Automatically apply filters in bulk after each scheduled sync** (off by default). Enabled rules apply only to new messages from that scheduled sync, without preview or confirmation, local and server deletions included. Existing waiting jobs, manual syncs and file imports still require confirmation. For safety a batch with deletions stops above the [Data protection](#data-protection-and-schedules) message limit.
+**Filters without confirmation** — In IMAP accounts, with automatic sync enabled, select **Automatically apply filters in bulk after each scheduled sync** (off by default). Enabled rules apply only to new messages from that scheduled sync, without preview or confirmation, local and server deletions included. Existing waiting jobs, manual syncs and file imports still require confirmation. For safety a batch with deletions waits for your confirmation above **Maximum messages deleted at a time**, set in IMAP accounts.
 
 After a crash during filtering, check the held batch and any remote actions already performed before confirming further actions. In-app alerts refresh every minute and list up to ten jobs; no external messages are sent.
 
@@ -403,7 +403,6 @@ Under **Export → Data protection and schedules**:
 
 - **Backups and SHA-256 checks** of messages and attachments: intervals in hours, disabled (0) by default. The scheduler queues one maintenance task at a time and the program must stay open; intervals count from the last scheduled start. Each SQLite backup is reopened to check its structure and references, which does not replace the SHA-256 check. Automatic backups exclude credentials. Only registered automatic copies beyond the configured count (3 by default) are removed after a new copy passes verification. Keep an independent copy on another device.
 - **Free space reserve** (256 MiB by default): below it, operations may stop with an error and indexing waits. It is a threshold, not an allocation: allow additional temporary space for large transfers.
-- **Message limit** (100 by default) per IMAP cleanup and per automatic batch with deletion rules. The preliminary count can include messages that would later be excluded. If blocked, review the jobs before proceeding manually.
 
 An import with CRC or truncation errors may have committed some messages: repair the source and retry.
 
