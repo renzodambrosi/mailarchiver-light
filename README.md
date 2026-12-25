@@ -294,6 +294,8 @@ La scelta predefinita sposta nel cestino e richiede MOVE e un cestino riconoscib
 
 Se la copia in archivio arriva da Google Takeout e differisce da quella sul server solo per fine riga, intestazioni X-GM-THRID e X-Gmail-Labels e marcatura mbox, oppure perché Takeout ha sostituito con � i caratteri non UTF-8 (per esempio le lettere accentate di vecchie email), prima della cancellazione viene sostituita con l’originale esatto del server; testi estratti, OCR e cartelle restano. Con qualsiasi altra differenza l’email resta sul server.
 
+La cancellazione manuale dal server segue le stesse regole: il Message-ID serve solo a trovare le email, che vengono cancellate se il contenuto coincide con la copia in archivio. Fanno eccezione quelle nel cestino locale, il cui contenuto è già stato eliminato dall’archivio.
+
 ## Importazione
 
 Metti file e cartelle in `importa` (o in un percorso di `[importazione]`), apri **Importa**, scegli la cartella e avvia l’importazione. Gli archivi TAR, TAR.GZ, TGZ, TAR.BZ2, TBZ2 e TAR.XZ e gli mbox, anche `mbox.gz` e `mbx.gz`, vengono letti in sequenza un messaggio alla volta, senza scrivere una copia estratta; EML, EMLX, MSG, Maildir ed etichette Takeout sono letti direttamente. La memoria dipende dal messaggio più grande. PST, OST, ZIP e archivi annidati possono richiedere spazio temporaneo. In caso di errore i messaggi già registrati restano: ripeti l’importazione per saltare i duplicati. I corpi RTF compressi dei file `.msg` salvati solo in RTF non vengono decodificati.

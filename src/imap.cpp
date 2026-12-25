@@ -1436,9 +1436,11 @@ std::pair<json, std::string> delete_job(jobs::Ctx& ctx) {
         }
         targets = ok;
     }
-    std::map<std::string, int64_t> by_msgid, by_sha;
+    std::map<std::string, std::vector<Target*>> by_msgid;
+    std::map<std::string, int64_t> by_sha;
+    std::set<int64_t> different, adopted;
     for (auto& t : targets) {
-        if (!t.msgid.empty()) by_msgid.emplace(t.msgid, t.id);
+        if (!t.msgid.empty()) by_msgid[t.msgid].push_back(&t);
         else by_sha[t.sha] = t.id;
     }
     struct Known { int64_t email_id; std::string folder; int64_t uv, uid; };
@@ -1522,7 +1524,25 @@ std::pair<json, std::string> delete_job(jobs::Ctx& ctx) {
                     for (auto& h : hs) if (util::iequals(h.name, "Message-ID")) { mid = mime::normalize_msgid(&h.value); break; }
                     if (!mid.empty()) {
                         auto m = by_msgid.find(mid);
-                        if (m != by_msgid.end()) matches.push_back({it.uid, m->second, it.gm_msgid});
+                        if (m == by_msgid.end()) continue;
+                        // Message-ID only finds candidates. It is enough by itself just when the
+                        // contents were already deleted from the archive on purpose (local trash).
+                        std::vector<Target*> active;
+                        for (auto* t : m->second) if (!t->purged) active.push_back(t);
+                        if (active.empty()) { matches.push_back({it.uid, m->second.front()->id, it.gm_msgid}); continue; }
+                        auto full = cl.fetch({it.uid}, "(UID BODY.PEEK[])");
+                        if (full.size() != 1 || full[0].uid != it.uid || !full[0].has_body) continue;
+                        const auto sha = util::sha256_hex(full[0].body);
+                        Target* same = nullptr;
+                        for (auto* t : active) if (t->sha == sha) { same = t; break; }
+                        for (size_t k = 0; !same && k < active.size(); k++)
+                            if (store::adopt_original(active[k]->id, full[0].body, !dry)) {
+                                same = active[k];
+                                same->sha = sha;
+                                adopted.insert(same->id);
+                            }
+                        if (same) matches.push_back({it.uid, same->id, it.gm_msgid});
+                        else for (auto* t : active) different.insert(t->id);
                     } else if (!by_sha.empty()) {
                         auto full = cl.fetch({it.uid}, "(UID BODY.PEEK[])");
                         if (!full.empty() && full[0].has_body) {
@@ -1538,7 +1558,7 @@ std::pair<json, std::string> delete_job(jobs::Ctx& ctx) {
             for (auto& m : matches) matched_emails.insert(m.email_id);
             ctx.log(f.name + ": " + std::to_string(matches.size()) + " messaggi corrispondenti all'archivio");
             if (!dry) {
-                cl.select_rw(f.raw);
+                if (cl.select_rw(f.raw) != uv) throw std::runtime_error("UIDVALIDITY cambiata");
                 std::vector<int64_t> uids;
                 for (auto& m : matches) uids.push_back(m.uid);
                 size_t done = 0;
@@ -1587,7 +1607,17 @@ std::pair<json, std::string> delete_job(jobs::Ctx& ctx) {
     result["matched"] = matched_total;
     result["deleted"] = deleted_total;
     int64_t found = int64_t(matched_emails.size());
-    int64_t not_found = int64_t(targets.size()) - found;
+    for (auto id : matched_emails) different.erase(id);
+    int64_t not_found = int64_t(targets.size()) - found - int64_t(different.size());
+    if (!adopted.empty() && !dry)
+        ctx.log(std::to_string(adopted.size()) + " copie Takeout sostituite in archivio con l’originale del server");
+    if (!different.empty()) {
+        std::vector<std::string> sample;
+        for (auto id : different) if (sample.size() < 5) sample.push_back(std::to_string(id));
+        ctx.log(std::to_string(different.size()) + " email lasciate sul server, contenuto diverso dalla copia in archivio. ID archivio: " +
+                util::join(sample, ", "));
+    }
+    result["emails_different"] = different.size();
     result["emails_found"] = found;
     result["emails_not_found"] = not_found;
     int64_t local_deleted = 0;
@@ -1601,6 +1631,7 @@ std::pair<json, std::string> delete_job(jobs::Ctx& ctx) {
     }
     std::string msg = std::string(dry ? "Simulazione: " : "") + std::to_string(matched_total) + " messaggi sul server corrispondono a " +
                       std::to_string(found) + " email archiviate; " + std::to_string(not_found) + " non trovate sul server";
+    if (!different.empty()) msg += "; " + std::to_string(different.size()) + " con contenuto diverso";
     if (!dry) {
         msg += "; cancellati " + std::to_string(deleted_total);
         if (delete_local) msg += "; eliminate dall'archivio locale " + std::to_string(local_deleted) + " (le non trovate sul server restano)";

@@ -3,6 +3,11 @@
 Novità di ogni versione. Le istruzioni d’uso sono in [README.md](README.md) e [README.en.md](README.en.md).
 Changes in each version. Usage instructions are in the READMEs.
 
+## 1.11.7
+
+- La cancellazione manuale dal server IMAP confronta il contenuto prima di cancellare, non più solo il Message-ID. Le copie rovinate da Google Takeout vengono prima sostituite con l’originale; le email diverse restano sul server e sono indicate nel registro.
+- Manual deletion from the IMAP server compares the content before deleting, no longer just the Message-ID. Copies damaged by Google Takeout are first replaced with the original; differing messages stay on the server and are listed in the job log.
+
 ## 1.11.6
 
 - La pulizia IMAP recupera dal server le lettere accentate che Google Takeout ha sostituito con � nelle vecchie email: prima salva l’originale e aggiorna testo e ricerca, poi cancella. Finora queste email venivano saltate.

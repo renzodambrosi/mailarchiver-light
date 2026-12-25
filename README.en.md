@@ -294,6 +294,8 @@ The default moves messages to trash and requires MOVE and a detectable trash fol
 
 If the archived copy comes from Google Takeout and differs from the server copy only in line endings, the X-GM-THRID and X-Gmail-Labels headers and mbox quoting, or because Takeout replaced non-UTF-8 characters with � (for example accented letters in old messages), it is replaced with the exact server original before deletion; extracted text, OCR and folders are kept. With any other difference the message stays on the server.
 
+Manual deletion from the server follows the same rules: Message-ID only finds the messages, which are deleted if the content matches the archived copy. The exception is messages in local trash, whose contents were already removed from the archive.
+
 ## Import
 
 Put files and folders in `importa` (or a path from `[importazione]`), open **Import**, choose the folder and start the import. TAR, TAR.GZ, TGZ, TAR.BZ2, TBZ2 and TAR.XZ archives and mbox files, including `mbox.gz` and `mbx.gz`, are read sequentially one message at a time without writing an extracted copy; EML, EMLX, MSG, Maildir and Takeout labels are read directly. Memory depends on the largest message. PST, OST, ZIP and nested archives may require temporary storage. If reading fails, committed messages remain: repeat the import to skip duplicates. Compressed RTF bodies in RTF-only `.msg` files are not decoded.

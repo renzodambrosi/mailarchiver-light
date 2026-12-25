@@ -321,7 +321,7 @@ static std::string takeout_lossy(std::string_view raw) {
     return out;
 }
 
-bool adopt_original(int64_t id, const std::string& raw) {
+bool adopt_original(int64_t id, const std::string& raw, bool save) {
     db::Tx tx;   // rolled back unless the exact original is stored and verified
     if (!db::scalar("SELECT count(*) FROM emails WHERE id=? AND purged_at IS NULL", id) || !verify_email(id)) return false;
     const auto old = load_raw(id);
@@ -350,7 +350,7 @@ bool adopt_original(int64_t id, const std::string& raw) {
     for (auto& ref : refs)
         db::run("DELETE FROM blobs WHERE sha256=? AND NOT EXISTS (SELECT 1 FROM email_blobs WHERE email_blobs.sha256=blobs.sha256)",
                 ref["sha256"].get<std::string>());
-    tx.commit();
+    if (save) tx.commit();
     return true;
 }
 

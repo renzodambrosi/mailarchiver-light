@@ -1,3 +1,5 @@
+    {" email lasciate sul server, contenuto diverso dalla copia in archivio. ID archivio: ", " messages left on the server, content differs from the archived copy. Archive IDs: "},
+    {" con contenuto diverso", " with different content"},
     {" copie Takeout sostituite in archivio con l’originale del server", " archived Takeout copies replaced with the server original"},
     {" email archiviate non visibili sul server, ignorate", " archived messages not visible on the server, ignored"},
     {" saltate, il server non ha restituito il messaggio. ID archivio: ", " skipped, the server did not return the message. Archive IDs: "},

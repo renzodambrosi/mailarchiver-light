@@ -35,8 +35,9 @@ std::string norm_folder(const std::string& path);   // lancia std::invalid_argum
 std::string load_raw(int64_t email_id, bool body_only = false);
 // true se l'originale si ricostruisce esattamente (hash identico)
 bool verify_email(int64_t email_id);
-// Sostituisce una copia Takeout con i byte esatti del server, solo se non c'è altra differenza
-bool adopt_original(int64_t email_id, const std::string& raw);
+// Sostituisce una copia Takeout con i byte esatti del server, solo se non c'è altra differenza.
+// Con save=false controlla soltanto, senza modificare l'archivio
+bool adopt_original(int64_t email_id, const std::string& raw, bool save = true);
 
 // Testo per la ricerca libera dell'email (oggetto, indirizzi, nomi allegati) -> colonna hdr di body_fts
 std::string fts_query(const std::string& user_query);   // sintassi "parole", "frase", -escludi, or -> FTS5
