@@ -3,6 +3,13 @@
 Novità di ogni versione. Le istruzioni d’uso sono in [README.md](README.md) e [README.en.md](README.en.md).
 Changes in each version. Usage instructions are in the READMEs.
 
+## Non ancora rilasciato / Unreleased
+
+- Attività mostra l’avanzamento reale quando pulisce o cancella email dal server IMAP: email controllate, email tolte e percentuale. Prima la barra restava ferma fino alla fine.
+- Jobs shows real progress while cleaning or deleting messages on the IMAP server: messages checked, messages removed and percentage. The bar used to stand still until the end.
+- Se annulli una cancellazione a metà, l’archivio ricorda le email già tolte dal server.
+- If you cancel a deletion halfway, the archive remembers the messages already removed from the server.
+
 ## 1.11.2
 
 - Quando la pulizia IMAP o un filtro automatico supera la soglia di cancellazioni, il messaggio indica quante email ha trovato, la soglia e dove cambiarla. Un’email con più etichette Gmail conta una volta sola.

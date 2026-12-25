@@ -1171,6 +1171,14 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
             if(old>maximum)
                 throw std::runtime_error(std::to_string(old)+" email più vecchie di "+std::to_string(days)+" giorni da togliere, soglia "+std::to_string(maximum)+". Nessuna tolta."+how);
             int64_t candidates=0;
+            auto report=[&](bool force=false) {
+                ctx.update(std::min(candidates,old),old,"Pulizia IMAP: "+std::to_string(candidates)+"/"+std::to_string(old)+
+                           " email controllate, "+std::to_string(moved+removed)+" tolte dal server",force);
+            };
+            if (old) {
+                ctx.log("Pulizia IMAP: "+std::to_string(old)+" email più vecchie di "+std::to_string(days)+" giorni da controllare");
+                report(true);
+            }
             for (const auto& p:plan) {
                 const auto& folder=p.f.raw;
                 if (p.uv<=0 || (trash && folder==trash->raw) || p.f.flags.count("\\trash") ||
@@ -1204,7 +1212,7 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                         }
                     }
                     skipped+=int(ids.size())-int(valid.size());
-                    if (valid.empty()) continue;
+                    if (valid.empty()) { report(); continue; }
                     ctx.check_cancel();
                     auto checkPolicy=[&] {
                         ctx.check_cancel();
@@ -1246,8 +1254,10 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                     for (auto& uid:valid)
                         db::run("UPDATE email_locations SET remote_deleted_at=? WHERE account_id=? AND folder=? "
                                 "AND uidvalidity=? AND uid=?",util::now(),acc.id,folder,p.uv,int64_t(std::stoll(uid)));
+                    report();
                 }
             }
+            if (old) { report(true); ctx.update(old); }
         } catch (const jobs::Cancelled&) { throw; }
           catch (const std::exception& e) { ++skipped; ctx.log(std::string("Pulizia IMAP interrotta: ")+e.what()); }
         if (n_exch > 20) ctx.log("... e altri " + std::to_string(n_exch - 20) + " messaggi che Exchange non ha fornito");
@@ -1399,9 +1409,12 @@ std::pair<json, std::string> delete_job(jobs::Ctx& ctx) {
                     scan.push_back(f);
         if (!dry && (mode == "trash" || cl.is_gmail()) && !trash)
             throw std::runtime_error("cartella Cestino non trovata sul server: usa la modalità 'definitiva'");
-        ctx.update(0, int64_t(scan.size()), {}, true);
         for (size_t fi = 0; fi < scan.size(); fi++) {
-            ctx.check_cancel();
+            const std::string step = "Cartella " + std::to_string(fi + 1) + "/" + std::to_string(scan.size()) + ": ";
+            auto report = [&](size_t n, size_t of, const char* what, bool force = false) {
+                ctx.update(int64_t(std::min(n, of)), int64_t(of), step + std::to_string(n) + "/" + std::to_string(of) + what, force);
+            };
+            ctx.update(int64_t(fi), int64_t(scan.size()), step + "ricerca delle email sul server", true);
             const Folder& f = scan[fi];
             int64_t uv = cl.select(f.raw);
             std::set<int64_t> cand;
@@ -1433,14 +1446,16 @@ std::pair<json, std::string> delete_job(jobs::Ctx& ctx) {
                 }
             }
             for (auto& k : known) if (k.folder == f.raw && k.uv == uv) cand.insert(k.uid);
-            if (cand.empty()) { ctx.update(int64_t(fi + 1)); continue; }
+            if (cand.empty()) continue;
             struct Match { int64_t uid, email_id, gm; };
             std::vector<Match> matches;
             std::vector<int64_t> cl_uids(cand.begin(), cand.end());
             std::string items = std::string("(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]") + (cl.is_gmail() ? " X-GM-MSGID)" : ")");
+            size_t seen = 0;
             for (size_t i = 0; i < cl_uids.size(); i += 500) {
                 std::vector<int64_t> chunk(cl_uids.begin() + i, cl_uids.begin() + std::min(cl_uids.size(), i + 500));
                 for (auto& it : cl.fetch(chunk, items)) {
+                    report(seen++, cl_uids.size(), " email confrontate con l’archivio");
                     std::string mid;
                     auto hs = mime::parse_headers(it.body);
                     for (auto& h : hs) if (util::iequals(h.name, "Message-ID")) { mid = mime::normalize_msgid(&h.value); break; }
@@ -1456,7 +1471,7 @@ std::pair<json, std::string> delete_job(jobs::Ctx& ctx) {
                     }
                 }
             }
-            if (matches.empty()) { ctx.update(int64_t(fi + 1)); continue; }
+            if (matches.empty()) continue;
             result["folders"][f.name] = matches.size();
             matched_total += int64_t(matches.size());
             for (auto& m : matches) matched_emails.insert(m.email_id);
@@ -1466,6 +1481,7 @@ std::pair<json, std::string> delete_job(jobs::Ctx& ctx) {
                 std::vector<int64_t> uids;
                 for (auto& m : matches) uids.push_back(m.uid);
                 size_t done = 0;
+                report(0, uids.size(), " email tolte dal server", true);
                 for (size_t i = 0; i < uids.size(); i += 200) {
                     std::string set = uidset(uids, i, i + 200);
                     if (mode == "trash" || cl.is_gmail()) {
@@ -1478,24 +1494,34 @@ std::pair<json, std::string> delete_job(jobs::Ctx& ctx) {
                         cl.expunge_uids(set);
                     }
                     done += std::min<size_t>(200, uids.size() - i);
+                    {
+                        // Record each batch at once, so cancelling keeps what was already removed.
+                        db::Tx tx;
+                        auto up = db::q("UPDATE email_locations SET remote_deleted_at=? WHERE account_id=? AND folder=? AND uid=?");
+                        for (size_t k = i; k < std::min(uids.size(), i + 200); k++) { up.reset(); up.args(util::now(), acc.id, f.raw, uids[k]).exec(); }
+                        tx.commit();
+                    }
                     ctx.log(f.name + ": rimossi " + std::to_string(done) + "/" + std::to_string(uids.size()));
+                    report(done, uids.size(), " email tolte dal server", true);
                 }
                 if (cl.is_gmail() && mode == "permanent" && trash) {
                     cl.select_rw(trash->raw);
                     std::vector<int64_t> tuids;
-                    for (auto& m : matches)
+                    size_t looked = 0;
+                    for (auto& m : matches) {
+                        report(looked++, matches.size(), " email cercate nel cestino");
                         if (m.gm) for (auto u : cl.uid_search("X-GM-MSGID " + std::to_string(m.gm))) tuids.push_back(u);
-                    for (size_t i = 0; i < tuids.size(); i += 200) cl.expunge_uids(uidset(tuids, i, i + 200));
+                    }
+                    for (size_t i = 0; i < tuids.size(); i += 200) {
+                        report(i, tuids.size(), " email eliminate dal cestino", true);
+                        cl.expunge_uids(uidset(tuids, i, i + 200));
+                    }
                     ctx.log("Gmail: svuotati " + std::to_string(tuids.size()) + " messaggi dal Cestino");
                 }
                 deleted_total += int64_t(done);
-                db::Tx tx;
-                auto up = db::q("UPDATE email_locations SET remote_deleted_at=? WHERE account_id=? AND folder=? AND uid=?");
-                for (auto u : uids) { up.reset(); up.args(util::now(), acc.id, f.raw, u).exec(); }
-                tx.commit();
             }
-            ctx.update(int64_t(fi + 1));
         }
+        ctx.update(int64_t(scan.size()), int64_t(scan.size()), {}, true);
     }
     result["matched"] = matched_total;
     result["deleted"] = deleted_total;
