@@ -3,7 +3,7 @@
 Novità di ogni versione. Le istruzioni d’uso sono in [README.md](README.md) e [README.en.md](README.en.md).
 Changes in each version. Usage instructions are in the READMEs.
 
-## Non ancora rilasciato / Unreleased
+## 1.11.2
 
 - Quando la pulizia IMAP o un filtro automatico supera la soglia di cancellazioni, il messaggio indica quante email ha trovato, la soglia e dove cambiarla. Un’email con più etichette Gmail conta una volta sola.
 - When IMAP cleanup or an automatic filter exceeds the deletion limit, the message shows how many messages were found, the limit and where to change it. A message with several Gmail labels counts once.
