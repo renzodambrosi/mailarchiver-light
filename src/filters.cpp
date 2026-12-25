@@ -338,9 +338,11 @@ json preview_batch(int64_t job,bool en) {
 void queue_automatic(int64_t job,json params,const json& result,const std::string& message) {
     auto rules=db::rows("SELECT id,name,criteria,actions FROM filters WHERE enabled=1 ORDER BY position,id");
     auto limit=jobs::protection().at("limit").get<int64_t>();
-    if(db::scalar("SELECT count(*) FROM sync_members WHERE job_id=?",job)>limit){
+    const auto members=db::scalar("SELECT count(*) FROM sync_members WHERE job_id=?",job);
+    if(members>limit){
         for(auto& rule:rules)for(auto& a:rule["actions"])if(a["type"]=="del"||a["type"]=="adel"){
-            db::run("UPDATE jobs SET status='waiting',result=?,message='STOP · Automatic deletion limit' WHERE id=?",result.dump(),job);
+            db::run("UPDATE jobs SET status='waiting',result=?,message=? WHERE id=?",result.dump(),
+                    "STOP · "+std::to_string(members)+" nuove email con filtri di eliminazione attivi, soglia "+std::to_string(limit)+". Controlla con Applica filtri oppure alza la soglia in Esporta → Protezione dati e pianificazione",job);
             return;
         }
     }

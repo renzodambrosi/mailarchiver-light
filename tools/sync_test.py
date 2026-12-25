@@ -177,6 +177,19 @@ def test_batch(api, wait, restart, count=2005,dbpath=None,base=None):
                 api(f"jobs/{jid}/filters",dict(action="skip"))
             print("Scheduled batch OK, manual and previous jobs preserved")
             assert not server.moves
+            protection={k:v for k,v in api("protection").items() if k in ("reserve","keep","backup","verify","limit")}
+            api("protection",dict(protection,limit=1))
+            blocked=finished(timer(True,90))
+            logs={}
+            for lang in ("it","en"):
+                req=urllib.request.Request(base+f"jobs/{blocked['id']}",headers={"Accept-Language":lang})
+                with urllib.request.urlopen(req,timeout=5) as response:
+                    logs[lang]=json.load(response)["log"]
+            assert "email più vecchie di 90 giorni da togliere, soglia 1. Nessuna tolta. Per procedere alza" in logs["it"],logs
+            assert "messages older than 90 days to remove, limit 1. None removed. To proceed raise" in logs["en"],logs
+            assert not server.moves
+            api("protection",protection)
+            print("Cleanup limit message OK")
             server.changed=True
             report=finished(timer(True,90))
             assert report["result"]["moved_to_trash"]==1,report

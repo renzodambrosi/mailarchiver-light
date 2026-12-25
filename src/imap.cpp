@@ -1166,8 +1166,10 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                 throw std::runtime_error("IMAP MOVE / Trash unavailable");
             const int64_t cutoff=sync_start-int64_t(days)*86400;
             const auto maximum=jobs::protection().at("limit").get<int64_t>();
-            if(db::scalar("SELECT count(*) FROM email_locations l JOIN emails e ON e.id=l.email_id WHERE l.account_id=? AND l.internal_date<? AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL",acc.id,cutoff)>maximum)
-                throw std::runtime_error("Automatic deletion limit");
+            const std::string how=" Per procedere alza «Soglia cancellazioni automatiche per lotto» in Esporta → Protezione dati e pianificazione";
+            const auto old=db::scalar("SELECT count(*) FROM (SELECT DISTINCT l.folder,l.uidvalidity,l.uid FROM email_locations l JOIN emails e ON e.id=l.email_id WHERE l.account_id=? AND l.internal_date<? AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL)",acc.id,cutoff);
+            if(old>maximum)
+                throw std::runtime_error(std::to_string(old)+" email più vecchie di "+std::to_string(days)+" giorni da togliere, soglia "+std::to_string(maximum)+". Nessuna tolta."+how);
             int64_t candidates=0;
             for (const auto& p:plan) {
                 const auto& folder=p.f.raw;
@@ -1181,7 +1183,8 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                         "AND l.uid>? AND l.internal_date<? AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL "
                         "AND e.skel IS NOT NULL ORDER BY l.uid LIMIT 8",acc.id,folder,p.uv,last,cutoff);
                     if (page.empty()) break;
-                    if((candidates+=page.size())>maximum)throw std::runtime_error("Automatic deletion limit");
+                    if((candidates+=page.size())>maximum)
+                        throw std::runtime_error("soglia "+std::to_string(maximum)+" raggiunta, email già tolte: "+std::to_string(moved+removed)+"."+how);
                     if (!last && cl->select_rw(folder)!=p.uv) { ++skipped; break; }
                     std::vector<int64_t> ids;
                     for (auto& r:page) ids.push_back(r["uid"].get<int64_t>());
@@ -1246,7 +1249,7 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                 }
             }
         } catch (const jobs::Cancelled&) { throw; }
-          catch (const std::exception& e) { ++skipped; ctx.log(std::string("IMAP cleanup: ")+e.what()); }
+          catch (const std::exception& e) { ++skipped; ctx.log(std::string("Pulizia IMAP interrotta: ")+e.what()); }
         if (n_exch > 20) ctx.log("... e altri " + std::to_string(n_exch - 20) + " messaggi che Exchange non ha fornito");
         if (n_exch)
             db::run("UPDATE accounts SET last_sync_at=?, last_error=? WHERE id=?", util::now(),
