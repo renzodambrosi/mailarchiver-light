@@ -1167,30 +1167,70 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
             const int64_t cutoff=sync_start-int64_t(days)*86400;
             const auto maximum=jobs::protection().at("limit").get<int64_t>();
             const std::string how=" Per procedere alza «Massimo email da cancellare per volta» in Account IMAP";
-            const auto old=db::scalar("SELECT count(*) FROM (SELECT DISTINCT l.folder,l.uidvalidity,l.uid FROM email_locations l JOIN emails e ON e.id=l.email_id WHERE l.account_id=? AND l.internal_date<? AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL)",acc.id,cutoff);
+            // Archived positions can be stale: ask the server which messages it still has.
+            std::map<std::string,std::vector<int64_t>> pending;
+            int64_t old=0,gone=0;
+            for (const auto& p:plan) {
+                const auto& folder=p.f.raw;
+                if (p.uv<=0 || (trash && folder==trash->raw) || p.f.flags.count("\\trash") ||
+                    p.f.flags.count("\\drafts")) continue;
+                checkpoint();
+                auto known=db::rows("SELECT DISTINCT l.uid FROM email_locations l JOIN emails e ON e.id=l.email_id WHERE l.account_id=? AND l.folder=? "
+                    "AND l.uidvalidity=? AND l.internal_date<? AND l.uid IS NOT NULL AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL "
+                    "AND e.skel IS NOT NULL ORDER BY l.uid",acc.id,folder,p.uv,cutoff);
+                if (known.empty()) continue;
+                if (cl->select(folder)!=p.uv) { ++skipped; continue; }
+                // Two days of margin: SEARCH compares whole days in the server time zone.
+                auto found=cl->uid_search("BEFORE "+imap_date(cutoff+2*86400));
+                const std::set<int64_t> live(found.begin(),found.end());
+                auto& uids=pending[folder];
+                for (auto& r:known) {
+                    if (live.count(r["uid"].get<int64_t>())) uids.push_back(r["uid"].get<int64_t>());
+                    else ++gone;
+                }
+                old+=int64_t(uids.size());
+            }
+            if (gone) ctx.log("Pulizia IMAP: "+std::to_string(gone)+" email archiviate non visibili sul server, ignorate");
             if(old>maximum)
                 throw std::runtime_error(std::to_string(old)+" email più vecchie di "+std::to_string(days)+" giorni da togliere, soglia "+std::to_string(maximum)+". Nessuna tolta."+how);
             int64_t candidates=0;
             auto report=[&](bool force=false) {
                 ctx.update(std::min(candidates,old),old,"Pulizia IMAP: "+std::to_string(candidates)+"/"+std::to_string(old)+
-                           " email controllate, "+std::to_string(moved+removed)+" tolte dal server",force);
+                           " email controllate, "+std::to_string(moved+removed)+" tolte dal server, "+std::to_string(skipped)+" saltate",force);
             };
             if (old) {
                 ctx.log("Pulizia IMAP: "+std::to_string(old)+" email più vecchie di "+std::to_string(days)+" giorni da controllare");
                 report(true);
             }
+            // Always say why messages were left on the server, even if interrupted.
+            struct Reasons {
+                jobs::Ctx& ctx;
+                std::map<std::string,std::vector<std::string>> all;
+                int64_t adopted=0;
+                void add(const char* why,const json& id) { all[why].push_back(id.dump()); }
+                void write() {
+                    if (adopted) ctx.log("Pulizia IMAP: "+std::to_string(adopted)+" copie Takeout sostituite in archivio con l’originale del server");
+                    adopted=0;
+                    for (auto& [why,ids]:all)
+                        ctx.log("Pulizia IMAP: "+std::to_string(ids.size())+" saltate, "+why+". ID archivio: "+
+                                util::join(std::vector<std::string>(ids.begin(),ids.begin()+std::min<size_t>(5,ids.size())),", "));
+                    all.clear();
+                }
+            } reasons{ctx,{},0};
+            try {
             for (const auto& p:plan) {
                 const auto& folder=p.f.raw;
-                if (p.uv<=0 || (trash && folder==trash->raw) || p.f.flags.count("\\trash") ||
-                    p.f.flags.count("\\drafts")) continue;
+                const auto& todo=pending[folder];
                 int64_t last=0;
-                for (;;) {
+                for (size_t at=0;at<todo.size();at+=8) {
+                    std::vector<std::string> chunk;
+                    for (size_t k=at;k<std::min(todo.size(),at+8);++k) chunk.push_back(std::to_string(todo[k]));
                     checkpoint(folder,p.uv,true);
                     auto page=db::rows("SELECT DISTINCT l.uid,l.email_id,e.raw_sha256 FROM email_locations l "
                         "JOIN emails e ON e.id=l.email_id WHERE l.account_id=? AND l.folder=? AND l.uidvalidity=? "
-                        "AND l.uid>? AND l.internal_date<? AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL "
-                        "AND e.skel IS NOT NULL ORDER BY l.uid LIMIT 8",acc.id,folder,p.uv,last,cutoff);
-                    if (page.empty()) break;
+                        "AND l.uid IN ("+util::join(chunk,",")+") AND l.internal_date<? AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL "
+                        "AND e.skel IS NOT NULL ORDER BY l.uid",acc.id,folder,p.uv,cutoff);
+                    if (page.empty()) continue;
                     if((candidates+=page.size())>maximum)
                         throw std::runtime_error("soglia "+std::to_string(maximum)+" raggiunta, email già tolte: "+std::to_string(moved+removed)+"."+how);
                     if (!last && cl->select_rw(folder)!=p.uv) { ++skipped; break; }
@@ -1200,17 +1240,29 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                     std::vector<std::string> valid;
                     std::map<int64_t,std::string> gmailHashes;
                     const bool gmailPurge=permanent && cl->is_gmail();
+                    std::set<int64_t> answered;
                     for (auto& item:cl->fetch(ids,gmailPurge ? "(UID INTERNALDATE X-GM-MSGID BODY.PEEK[])" :
                                                        "(UID INTERNALDATE BODY.PEEK[])")) {
-                        if (gmailPurge && item.gm_msgid<=0) continue;
-                        if (!item.has_body || !item.internal_date || *item.internal_date>=cutoff) continue;
-                        for (auto& r:page) if (r["uid"]==item.uid && r["raw_sha256"]==util::sha256_hex(item.body)
-                            && store::verify_email(r["email_id"].get<int64_t>())) {
-                            if (gmailPurge) gmailHashes[item.gm_msgid]=r["raw_sha256"].get<std::string>();
+                        if (!item.has_body || !item.internal_date) continue;
+                        for (auto& r:page) if (r["uid"]==item.uid) {
+                            const char* why=nullptr;
+                            const auto digest=util::sha256_hex(item.body);
+                            if (*item.internal_date>=cutoff) why="più recenti secondo il server";
+                            else if (gmailPurge && item.gm_msgid<=0) why="identificativo Gmail mancante";
+                            else if (r["raw_sha256"]!=digest) {
+                                // A Takeout copy is never enough: store the exact original before deleting it.
+                                if (store::adopt_original(r["email_id"].get<int64_t>(),item.body)) ++reasons.adopted;
+                                else why="contenuto diverso dalla copia in archivio";
+                            }
+                            else if (!store::verify_email(r["email_id"].get<int64_t>())) why="copia in archivio non integra";
+                            answered.insert(item.uid);
+                            if (why) { reasons.add(why,r["email_id"]); break; }
+                            if (gmailPurge) gmailHashes[item.gm_msgid]=digest;
                             valid.push_back(std::to_string(item.uid));
                             break;
                         }
                     }
+                    for (auto& r:page) if (!answered.count(r["uid"].get<int64_t>())) reasons.add("il server non ha restituito il messaggio",r["email_id"]);
                     skipped+=int(ids.size())-int(valid.size());
                     if (valid.empty()) { report(); continue; }
                     ctx.check_cancel();
@@ -1257,6 +1309,8 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                     report();
                 }
             }
+            } catch (...) { reasons.write(); throw; }
+            reasons.write();
             if (old) { report(true); ctx.update(old); }
         } catch (const jobs::Cancelled&) { throw; }
           catch (const std::exception& e) { ++skipped; ctx.log(std::string("Pulizia IMAP interrotta: ")+e.what()); }

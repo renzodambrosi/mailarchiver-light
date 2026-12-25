@@ -278,6 +278,54 @@ bool verify_email(int64_t email_id) {
     }
 }
 
+// Message without what Google Takeout alters: line endings, its two headers and mbox quoting.
+static std::string takeout_canonical(const std::string& raw) {
+    const std::string s = util::replace_all(raw, "\r\n", "\n");
+    std::string out;
+    out.reserve(s.size());
+    bool head = true, skip = false;
+    for (size_t pos = 0; pos < s.size();) {
+        size_t end = s.find('\n', pos);
+        end = end == std::string::npos ? s.size() : end + 1;
+        std::string_view line(s.data() + pos, end - pos);
+        pos = end;
+        if (head) {
+            if (line == "\n") { head = false; skip = false; }
+            else if (line[0] != ' ' && line[0] != '\t') {
+                auto name = util::lower(util::trim(std::string(line.substr(0, line.find(':')))));
+                skip = name == "x-gm-thrid" || name == "x-gmail-labels";
+            }
+            if (skip) continue;
+        } else if (line[0] == '>') {
+            auto quote = line.find_first_not_of('>');
+            if (quote != line.npos && line.substr(quote, 5) == "From ") line.remove_prefix(quote);
+        }
+        out += line;
+    }
+    while (!out.empty() && out.back() == '\n') out.pop_back();
+    return out;
+}
+
+bool adopt_original(int64_t id, const std::string& raw) {
+    db::Tx tx;   // rolled back unless the exact original is stored and verified
+    if (!db::scalar("SELECT count(*) FROM emails WHERE id=? AND purged_at IS NULL", id) || !verify_email(id)) return false;
+    const auto old = load_raw(id);
+    if (takeout_canonical(old) != takeout_canonical(raw)) return false;
+    auto paths = [](const std::string& text) {
+        std::string s;
+        mime::parse(text).walk([&](const mime::Part& p) { s += p.path + ":" + std::to_string(int(p.kind)) + ";"; });
+        return s;
+    };
+    if (paths(old) != paths(raw)) return false;
+    auto refs = db::rows("SELECT sha256 FROM email_blobs WHERE email_id=?", id);
+    if (!store_message(raw, {}, {}, false, false, id).is_new || load_raw(id) != raw || !verify_email(id)) return false;
+    for (auto& ref : refs)
+        db::run("DELETE FROM blobs WHERE sha256=? AND NOT EXISTS (SELECT 1 FROM email_blobs WHERE email_blobs.sha256=blobs.sha256)",
+                ref["sha256"].get<std::string>());
+    tx.commit();
+    return true;
+}
+
 // "fattura marzo", "frase esatta", -escludi, or  ->  espressione FTS5
 std::string fts_query(const std::string& user) {
     struct Term { std::string text; bool neg; bool is_or; };
