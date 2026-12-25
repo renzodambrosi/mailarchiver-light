@@ -292,7 +292,7 @@ Off by default. Choose manual, scheduled or both, and an age in days (90 suggest
 
 The default moves messages to trash and requires MOVE and a detectable trash folder. Permanent deletion is irreversible, runs without further confirmation and requires UIDPLUS. Gmail also requires MOVE and a second check in trash; if it fails, the message stays in trash. Cleanup keeps local copies, but filters may delete them and your provider may empty the trash. For safety cleanup stops if the messages to remove exceed **Maximum messages deleted at a time** (100 by default), in IMAP accounts below the account list. The job log shows how many there are: raise the value to proceed, then lower it again. The limit applies to all accounts and to automatic filters that delete. The preliminary count can include messages that would later be excluded.
 
-If the archived copy comes from Google Takeout and differs from the server copy only in line endings, the X-GM-THRID and X-Gmail-Labels headers and mbox quoting, it is replaced with the exact server original before deletion; extracted text, OCR and folders are kept. With any other difference the message stays on the server.
+If the archived copy comes from Google Takeout and differs from the server copy only in line endings, the X-GM-THRID and X-Gmail-Labels headers and mbox quoting, or because Takeout replaced non-UTF-8 characters with � (for example accented letters in old messages), it is replaced with the exact server original before deletion; extracted text, OCR and folders are kept. With any other difference the message stays on the server.
 
 ## Import
 

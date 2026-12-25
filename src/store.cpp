@@ -192,10 +192,12 @@ Result store_message(const std::string& raw, const std::vector<Location>& locs, 
     if(replacing){
         db::run(R"(INSERT INTO hdr_fts(hdr_fts,rowid,subject,from_addr,to_addrs,cc_addrs,bcc_addrs,attachments)
           SELECT 'delete',id,subject,from_addr,to_addrs,cc_addrs,bcc_addrs,attachments FROM emails WHERE id=?)",replacing);
-        auto u=db::q("UPDATE emails SET raw_sha256=?,raw_size=?,skel=?,segs=?,attachments=?,attachment_count=? WHERE id=?");
+        auto u=db::q("UPDATE emails SET raw_sha256=?,raw_size=?,skel=?,segs=?,attachments=?,attachment_count=?,"
+                    "subject=?,from_addr=?,to_addrs=?,cc_addrs=?,bcc_addrs=?,reply_to=?,preview=? WHERE id=?");
         u.bind(h).bind(int64_t(raw.size())).bind_blob(skel_z);
         u.bind(segs_j.empty()?std::optional<std::string>():std::optional<std::string>(segs_j.dump()));
-        u.bind(att_str).bind(int64_t(atts.size())).bind(replacing).exec();
+        u.bind(att_str).bind(int64_t(atts.size())).bind(subject).bind(from_addr).bind(to).bind(cc).bind(bcc).bind(reply_to);
+        u.bind(preview).bind(replacing).exec();
         db::run(R"(INSERT INTO hdr_fts(rowid,subject,from_addr,to_addrs,cc_addrs,bcc_addrs,attachments)
           SELECT id,subject,from_addr,to_addrs,cc_addrs,bcc_addrs,attachments FROM emails WHERE id=?)",replacing);
         db::run("DELETE FROM body_fts WHERE rowid=?",replacing);
@@ -306,11 +308,26 @@ static std::string takeout_canonical(const std::string& raw) {
     return out;
 }
 
+// What Takeout exports for bytes that are not valid UTF-8: U+FFFD, however many per sequence.
+static std::string takeout_lossy(std::string_view raw) {
+    const std::string s = util::sanitize_utf8(raw), mark = "\xEF\xBF\xBD";
+    std::string out;
+    out.reserve(s.size());
+    for (size_t pos = 0; pos < s.size();) {
+        if (s.compare(pos, 3, mark)) { out += s[pos++]; continue; }
+        out += mark;
+        while (!s.compare(pos, 3, mark)) pos += 3;
+    }
+    return out;
+}
+
 bool adopt_original(int64_t id, const std::string& raw) {
     db::Tx tx;   // rolled back unless the exact original is stored and verified
     if (!db::scalar("SELECT count(*) FROM emails WHERE id=? AND purged_at IS NULL", id) || !verify_email(id)) return false;
     const auto old = load_raw(id);
-    if (takeout_canonical(old) != takeout_canonical(raw)) return false;
+    const auto ours = takeout_canonical(old), theirs = takeout_canonical(raw);
+    const bool lossy = ours != theirs;   // the original gets back the characters Takeout destroyed
+    if (lossy && (takeout_lossy(theirs) == theirs || takeout_lossy(ours) != takeout_lossy(theirs))) return false;
     auto paths = [](const std::string& text) {
         std::string s;
         mime::parse(text).walk([&](const mime::Part& p) { s += p.path + ":" + std::to_string(int(p.kind)) + ";"; });
@@ -319,6 +336,17 @@ bool adopt_original(int64_t id, const std::string& raw) {
     if (paths(old) != paths(raw)) return false;
     auto refs = db::rows("SELECT sha256 FROM email_blobs WHERE email_id=?", id);
     if (!store_message(raw, {}, {}, false, false, id).is_new || load_raw(id) != raw || !verify_email(id)) return false;
+    if (lossy) mime::parse(raw).walk([&](const mime::Part& p) {
+        if (p.kind != mime::Part::Leaf) return;
+        db::run("UPDATE parts SET filename=? WHERE email_id=? AND path=?",
+                p.filename.empty() ? std::optional<std::string>() : std::optional<std::string>(p.filename), id, p.path);
+        const auto wire = std::string_view(raw).substr(p.body_start, p.body_end - p.body_start);
+        if (takeout_lossy(wire) == wire) return;
+        db::run("DELETE FROM parts_fts WHERE rowid IN (SELECT id FROM parts WHERE email_id=? AND path=? AND NOT is_body "
+                "AND extract_status='done' AND text_content IS NOT NULL)", id, p.path);
+        db::run("UPDATE parts SET extract_status='pending',text_content=NULL,extracted_at=NULL WHERE email_id=? AND path=? "
+                "AND NOT is_body AND extract_status='done'", id, p.path);
+    });
     for (auto& ref : refs)
         db::run("DELETE FROM blobs WHERE sha256=? AND NOT EXISTS (SELECT 1 FROM email_blobs WHERE email_blobs.sha256=blobs.sha256)",
                 ref["sha256"].get<std::string>());

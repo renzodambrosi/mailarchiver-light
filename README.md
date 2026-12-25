@@ -292,7 +292,7 @@ Disattivata per impostazione iniziale. Scegli le sincronizzazioni manuali, autom
 
 La scelta predefinita sposta nel cestino e richiede MOVE e un cestino riconoscibile. L’eliminazione definitiva è irreversibile, avviene senza ulteriori conferme e richiede UIDPLUS. Su Gmail servono anche MOVE e una seconda verifica nel cestino; se fallisce il messaggio resta nel cestino. La pulizia conserva le copie locali, ma i filtri possono cancellarle e il provider può svuotare il cestino. Per sicurezza la pulizia si ferma se le email da togliere superano **Massimo email da cancellare per volta** (100 iniziali), in Account IMAP sotto l’elenco degli account. Il registro dell’attività indica quante sono: per procedere alza il valore e poi riportalo basso. Il limite vale per tutti gli account e per i filtri automatici che cancellano. Il conteggio preventivo può includere messaggi poi esclusi.
 
-Se la copia in archivio arriva da Google Takeout e differisce da quella sul server solo per fine riga, intestazioni X-GM-THRID e X-Gmail-Labels e marcatura mbox, prima della cancellazione viene sostituita con l’originale esatto del server; testi estratti, OCR e cartelle restano. Con qualsiasi altra differenza l’email resta sul server.
+Se la copia in archivio arriva da Google Takeout e differisce da quella sul server solo per fine riga, intestazioni X-GM-THRID e X-Gmail-Labels e marcatura mbox, oppure perché Takeout ha sostituito con � i caratteri non UTF-8 (per esempio le lettere accentate di vecchie email), prima della cancellazione viene sostituita con l’originale esatto del server; testi estratti, OCR e cartelle restano. Con qualsiasi altra differenza l’email resta sul server.
 
 ## Importazione
 

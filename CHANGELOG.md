@@ -3,6 +3,11 @@
 Novità di ogni versione. Le istruzioni d’uso sono in [README.md](README.md) e [README.en.md](README.en.md).
 Changes in each version. Usage instructions are in the READMEs.
 
+## 1.11.6
+
+- La pulizia IMAP recupera dal server le lettere accentate che Google Takeout ha sostituito con � nelle vecchie email: prima salva l’originale e aggiorna testo e ricerca, poi cancella. Finora queste email venivano saltate.
+- IMAP cleanup recovers from the server the accented letters Google Takeout replaced with � in old messages: it first stores the original and updates text and search, then deletes. Until now these messages were skipped.
+
 ## 1.11.5
 
 - Il registro spiega perché la pulizia IMAP salta un’email già mentre lavora, e i totali restano anche se annulli l’attività.
