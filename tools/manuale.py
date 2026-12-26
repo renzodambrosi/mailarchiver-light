@@ -78,6 +78,7 @@ Le righe che iniziano con punto e virgola sono commenti; un commento deve stare 
 *[indicizzazione] processi@quanti allegati elaborare in parallelo (2 va bene; di più su PC potenti).
 *[indicizzazione] timeout@secondi massimi per un allegato.
 *[imap] escludi_cartelle@cartelle da non sincronizzare (per esempio \Trash,\Junk o nomi di cartella).
+*[imap] riconnessione_minuti@minuti dopo cui sincronizzazione e pulizia rinnovano la connessione (30; 0 = mai).
 *[strumenti]@percorsi dei programmi aggiuntivi (capitolo 5); vuoto = ricerca automatica.
 *[microsoft] client_id@per gli account Microsoft 365 / Outlook.com (capitolo 7).
 =5. Programmi aggiuntivi da scaricare

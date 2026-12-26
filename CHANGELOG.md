@@ -3,6 +3,15 @@
 Novità di ogni versione. Le istruzioni d’uso sono in [README.md](README.md) e [README.en.md](README.en.md).
 Changes in each version. Usage instructions are in the READMEs.
 
+## 1.11.8
+
+- Sincronizzazione e pulizia IMAP riprendono da sole se il server rifiuta un comando o chiude la connessione, con attese crescenti e per circa un giorno. Il registro riporta la risposta del server.
+- IMAP sync and cleanup resume by themselves if the server refuses a command or closes the connection, with increasing waits and for about a day. The job log shows the server response.
+- La connessione IMAP viene rinnovata ogni 30 minuti per evitare interruzioni. Il valore si cambia con `riconnessione_minuti`.
+- The IMAP connection is renewed every 30 minutes to avoid interruptions. Change the value with `riconnessione_minuti`.
+- Interfaccia inglese: tradotte alcune parole rimaste in italiano nei messaggi delle attività.
+- English interface: some words left in Italian in job messages are now translated.
+
 ## 1.11.7
 
 - La cancellazione manuale dal server IMAP confronta il contenuto prima di cancellare, non più solo il Message-ID. Le copie rovinate da Google Takeout vengono prima sostituite con l’originale; le email diverse restano sul server e sono indicate nel registro.

@@ -43,6 +43,7 @@ struct Settings {
 
     // [imap]
     std::vector<std::string> imap_exclude_folders = {"\\Trash", "\\Junk"};
+    int imap_reconnect_minutes = 30;  // 0 = mai
 
     // [imap_deposito] server IMAP locale per depositare email dal client di posta
     int imap_server_port = 1143, imaps_port=0, tika_port=0;

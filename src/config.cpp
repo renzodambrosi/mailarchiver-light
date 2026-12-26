@@ -78,6 +78,8 @@ pdf_min_caratteri_pagina = 40
 [imap]
 ; cartelle da non sincronizzare (attributi speciali o nomi), separate da virgola
 escludi_cartelle = \Trash,\Junk
+; minuti dopo cui sincronizzazione e pulizia rinnovano la connessione, 0 = mai
+riconnessione_minuti = 30
 
 [imap_deposito]
 ; PEM: per richiedere STARTTLS impostare entrambi i percorsi
@@ -359,6 +361,7 @@ void Settings::load() {
     ocr_enabled = truthy(get("indicizzazione", "ocr"), true);
     extract_workers = std::max(1, std::min(16, geti("indicizzazione", "processi", 2)));
     extract_timeout = std::max(30, geti("indicizzazione", "timeout", 600));
+    imap_reconnect_minutes = std::clamp(geti("imap", "riconnessione_minuti", 30), 0, 1440);
     ocr_image_timeout = std::clamp(geti("indicizzazione", "ocr_timeout_immagine", 30), 1, 3600);
     ocr_min_image_bytes = geti("indicizzazione", "ocr_min_byte", 15000);
     ocr_office_limit = std::max(0,geti("indicizzazione","ocr_max_immagini_office",100));

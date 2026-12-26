@@ -8,9 +8,12 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
+#include <thread>
 
 #include <curl/curl.h>
 
@@ -339,6 +342,9 @@ std::string salted_password(const std::string& password,const std::string& salt,
     return out;
 }
 
+// The server answered NO or BAD: often temporary, as with Gmail during long jobs.
+struct Refused : std::runtime_error { using std::runtime_error::runtime_error; };
+
 class Client {
 public:
     explicit Client(Account a) : acc_(std::move(a)) {
@@ -447,14 +453,17 @@ public:
         }
         capabilities();
         authenticated_=true;
+        since_=std::chrono::steady_clock::now();
     }
+
+    std::chrono::steady_clock::duration age() const { return std::chrono::steady_clock::now()-since_; }
 
     bool has_cap(const std::string& c) const { return caps_.count(util::lower(c)) > 0; }
 
     // SELECT in lettura/scrittura
     int64_t select_rw(const std::string& raw) {
         auto r = command("SELECT " + quote(raw));
-        if (!r.ok) throw std::runtime_error("selezione di " + raw + " fallita: " + r.status);
+        if (!r.ok) throw Refused("selezione di " + raw + " fallita: " + r.status);
         selected_ = true;
         int64_t uv = 0;
         for (auto& u : r.untagged) {
@@ -467,7 +476,7 @@ public:
     // comando che deve riuscire
     void must(const std::string& cmd) {
         auto r = command(cmd);
-        if (!r.ok) throw std::runtime_error(cmd.substr(0, cmd.find(' ', 4)) + " fallita: " + r.status);
+        if (!r.ok) throw Refused(cmd.substr(0, cmd.find(' ', 4)) + " fallita: " + r.status);
     }
 
     void expunge_uids(const std::string& uidset) {
@@ -477,6 +486,7 @@ public:
     }
 
     bool authenticated_=false;
+    std::chrono::steady_clock::time_point since_{};
     ~Client() {
         if (!authenticated_) return;
         try { command("LOGOUT"); } catch (...) {}
@@ -503,7 +513,7 @@ public:
 
     int64_t select(const std::string& raw) {
         auto r = command("EXAMINE " + quote(raw));
-        if (!r.ok) throw std::runtime_error("selezione di " + raw + " fallita: " + r.status);
+        if (!r.ok) throw Refused("selezione di " + raw + " fallita: " + r.status);
         selected_ = true;
         int64_t uv = 0;
         for (auto& u : r.untagged) {
@@ -515,7 +525,7 @@ public:
 
     std::vector<int64_t> uid_search(const std::string& criteria) {
         auto r = command("UID SEARCH " + criteria);
-        if (!r.ok) throw std::runtime_error("SEARCH fallita: " + r.status);
+        if (!r.ok) throw Refused("SEARCH fallita: " + r.status);
         std::vector<int64_t> out;
         for (auto& u : r.untagged) {
             if (u.text.rfind("* SEARCH", 0) != 0) continue;
@@ -530,7 +540,7 @@ public:
         std::string set;
         for (size_t i = 0; i < uids.size(); i++) { if (i) set += ','; set += std::to_string(uids[i]); }
         auto r = command("UID FETCH " + set + " " + items);
-        if (!r.ok) throw std::runtime_error("FETCH fallita: " + r.status);
+        if (!r.ok) throw Refused("FETCH fallita: " + r.status);
         for (auto& u : r.untagged) {
             size_t p = u.text.find(" FETCH (");
             if (u.text.rfind("* ", 0) != 0 || p == std::string::npos) continue;
@@ -965,17 +975,65 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
     try {
         auto cl=std::make_unique<Client>(acc);
         cl->connect();
-        // An idle IMAP session may time out. Reconnect and verify the UID namespace.
-        auto checkpoint=[&](const std::string& folder="", int64_t uv=0, bool writable=false) {
-            if (!ctx.checkpoint()) return;
-            cl.reset();
+        // Servers such as Gmail refuse commands or drop the connection during long jobs. Wait longer
+        // after each consecutive failure, then restore the connection and the folder.
+        struct Stop : std::runtime_error { using std::runtime_error::runtime_error; };  // never retried
+        static const std::vector<int> waits=[]{ std::vector<int> v{5,60,300,900,1800}; v.insert(v.end(),24,3600); return v; }();
+        size_t failures=0;  // consecutive: reset when work really advances
+        std::string phase="Sincronizzazione";
+        std::function<std::string()> status=[&]{
+            return "nuove "+std::to_string(n_new)+", già presenti "+std::to_string(n_dup)+", errori "+std::to_string(n_err); };
+        auto reopen=[&](const std::string& folder,int64_t uv,bool writable) {
             auto current=load_account(acc.id);
-            if (current.host!=acc.host || current.port!=acc.port || current.username!=acc.username ||
-                current.provider!=acc.provider) throw std::runtime_error("IMAP configuration changed");
+            if (current.host!=acc.host || current.port!=acc.port || current.username!=acc.username || current.provider!=acc.provider)
+                throw Stop("IMAP configuration changed");
+            cl.reset();  // log out first: servers limit simultaneous connections
             cl=std::make_unique<Client>(current);
             cl->connect();
             if (!folder.empty() && (!uv || (writable ? cl->select_rw(folder) : cl->select(folder))!=uv))
-                throw std::runtime_error("UIDVALIDITY changed");
+                throw Stop("UIDVALIDITY changed");
+        };
+        auto reconnect=[&](std::string why,const std::string& folder,int64_t uv,bool writable) {
+            for (;;) {
+                if (failures>=waits.size()) throw Stop(why);
+                const int delay=waits[failures++];
+                const auto when=delay<60 ? std::to_string(delay)+" secondi" : std::to_string(delay/60)+" minuti";
+                ctx.log(phase+": "+why+". Nuovo tentativo tra "+when);
+                ctx.update({},{},status()+", in attesa del server, nuovo tentativo tra "+when,true);
+                for (int s=0;s<delay;++s) { ctx.check_cancel(); std::this_thread::sleep_for(std::chrono::seconds(1)); }
+                ctx.check_cancel();
+                try {
+                    reopen(folder,uv,writable);
+                    ctx.log(phase+": collegamento ripristinato");
+                    return;
+                } catch (const jobs::Cancelled&) { throw; }
+                  catch (const Stop&) { throw; }
+                  catch (const std::exception& e) { why=e.what(); }
+            }
+        };
+        // Only for operations that talk to the server and can be repeated. With refusals, give up
+        // when a working connection keeps refusing the same operation.
+        auto retry=[&](const std::string& folder,int64_t uv,bool writable,int refusals,auto op) {
+            for (int refused=0;;) {
+                std::string why;
+                try { return op(); }
+                catch (const jobs::Cancelled&) { throw; }
+                catch (const Stop&) { throw; }
+                catch (const Refused& e) { if (++refused==refusals) throw; why=e.what(); }
+                catch (const std::exception& e) { why=e.what(); }
+                reconnect(why,folder,uv,writable);
+            }
+        };
+        // Renew a long-lived connection before the server drops it.
+        auto refresh=[&](const std::string& folder,int64_t uv,bool writable) {
+            if (settings.imap_reconnect_minutes<=0 || cl->age()<std::chrono::minutes(settings.imap_reconnect_minutes)) return;
+            ctx.log(phase+": rinnovo periodico della connessione IMAP");
+            retry(folder,uv,writable,0,[&]{ reopen(folder,uv,writable); return true; });
+        };
+        // An idle IMAP session may time out. Reconnect and verify the UID namespace.
+        auto checkpoint=[&](const std::string& folder="", int64_t uv=0, bool writable=false) {
+            if (!ctx.checkpoint()) return;
+            retry(folder,uv,writable,0,[&]{ reopen(folder,uv,writable); return true; });
         };
         if(ctx.params.value("reconcile",false)){
             if(acc.provider!="gmail") throw std::runtime_error("Gmail only");
@@ -1050,8 +1108,8 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
         int64_t total = 0;
         for (auto& f : targets) {
             checkpoint();
-            int64_t uv = cl->select(f.raw);
-            auto server = cl->uid_search(crit);
+            int64_t uv = 0;
+            auto server = retry("",0,false,3,[&]{ uv = cl->select(f.raw); return cl->uid_search(crit); });
             std::set<int64_t> known;
             {
                 auto s = db::q("SELECT uid FROM email_locations WHERE account_id=? AND folder=? AND uidvalidity=? AND uid IS NOT NULL",
@@ -1065,8 +1123,9 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                 std::vector<int64_t> keep;
                 for (size_t i = 0; i < uids.size(); i += 500) {
                     checkpoint(f.raw,uv);
+                    refresh(f.raw,uv,false);
                     std::vector<int64_t> chunk(uids.begin() + i, uids.begin() + std::min(uids.size(), i + 500));
-                    for (auto& it : cl->fetch(chunk, "(UID INTERNALDATE)"))
+                    for (auto& it : retry(f.raw,uv,false,6,[&]{ return cl->fetch(chunk, "(UID INTERNALDATE)"); }))
                         if (it.internal_date && (!dt_from || *it.internal_date >= *dt_from) && (!dt_to || *it.internal_date <= *dt_to))
                             keep.push_back(it.uid);
                 }
@@ -1080,12 +1139,13 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
         std::string items = std::string("(UID FLAGS INTERNALDATE BODY.PEEK[]") + (cl->is_gmail() ? " X-GM-LABELS)" : ")");
         for (auto& p : plan) {
             checkpoint();
-            if (cl->select(p.f.raw)!=p.uv) throw std::runtime_error("UIDVALIDITY changed");
+            if (retry("",0,false,3,[&]{ return cl->select(p.f.raw); })!=p.uv) throw std::runtime_error("UIDVALIDITY changed");
             ctx.log("cartella " + p.f.name + ": " + std::to_string(p.uids.size()) + " nuovi");
             for (size_t i = 0; i < p.uids.size(); i += 25) {
                 checkpoint(p.f.raw,p.uv);
+                refresh(p.f.raw,p.uv,false);
                 std::vector<int64_t> chunk(p.uids.begin() + i, p.uids.begin() + std::min(p.uids.size(), i + 25));
-                auto fetched = cl->fetch(chunk, items);
+                auto fetched = retry(p.f.raw,p.uv,false,6,[&]{ return cl->fetch(chunk, items); });
                 db::Tx tx;
                 for (auto& it : fetched) {
                     if (!it.has_body) { ++n_err; continue; }
@@ -1151,6 +1211,7 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                         acc.id, p.f.raw, p.uv, chunk.back());
                 tx.commit();
                 processed += (int64_t)chunk.size();
+                failures=0;
                 ctx.update(processed, {}, "nuove " + std::to_string(n_new) + ", già presenti " + std::to_string(n_dup) + ", errori " + std::to_string(n_err));
             }
         }
@@ -1169,7 +1230,9 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
             const std::string how=" Per procedere alza «Massimo email da cancellare per volta» in Account IMAP";
             // Archived positions can be stale: ask the server which messages it still has.
             std::map<std::string,std::vector<int64_t>> pending;
-            int64_t old=0,gone=0;
+            int64_t old=0,gone=0,candidates=0;
+            phase="Pulizia IMAP";
+            status=[&]{ return "Pulizia IMAP: "+std::to_string(std::min(candidates,old))+"/"+std::to_string(old)+" email controllate"; };
             for (const auto& p:plan) {
                 const auto& folder=p.f.raw;
                 if (p.uv<=0 || (trash && folder==trash->raw) || p.f.flags.count("\\trash") ||
@@ -1179,9 +1242,9 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                     "AND l.uidvalidity=? AND l.internal_date<? AND l.uid IS NOT NULL AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL "
                     "AND e.skel IS NOT NULL ORDER BY l.uid",acc.id,folder,p.uv,cutoff);
                 if (known.empty()) continue;
-                if (cl->select(folder)!=p.uv) { ++skipped; continue; }
+                if (retry("",0,false,3,[&]{ return cl->select(folder); })!=p.uv) { ++skipped; continue; }
                 // Two days of margin: SEARCH compares whole days in the server time zone.
-                auto found=cl->uid_search("BEFORE "+imap_date(cutoff+2*86400));
+                auto found=retry(folder,p.uv,false,3,[&]{ return cl->uid_search("BEFORE "+imap_date(cutoff+2*86400)); });
                 const std::set<int64_t> live(found.begin(),found.end());
                 auto& uids=pending[folder];
                 for (auto& r:known) {
@@ -1193,7 +1256,6 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
             if (gone) ctx.log("Pulizia IMAP: "+std::to_string(gone)+" email archiviate non visibili sul server, ignorate");
             if(old>maximum)
                 throw std::runtime_error(std::to_string(old)+" email più vecchie di "+std::to_string(days)+" giorni da togliere, soglia "+std::to_string(maximum)+". Nessuna tolta."+how);
-            int64_t candidates=0;
             auto report=[&](bool force=false) {
                 ctx.update(std::min(candidates,old),old,"Pulizia IMAP: "+std::to_string(candidates)+"/"+std::to_string(old)+
                            " email controllate, "+std::to_string(moved+removed)+" tolte dal server, "+std::to_string(skipped)+" saltate",force);
@@ -1240,7 +1302,8 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                     if (page.empty()) continue;
                     if((candidates+=page.size())>maximum)
                         throw std::runtime_error("soglia "+std::to_string(maximum)+" raggiunta, email già tolte: "+std::to_string(moved+removed)+"."+how);
-                    if (!last && cl->select_rw(folder)!=p.uv) { ++skipped; break; }
+                    if (!last && retry(folder,p.uv,true,0,[&]{ return cl->select_rw(folder); })!=p.uv) { ++skipped; break; }
+                    refresh(folder,p.uv,true);
                     std::vector<int64_t> ids;
                     for (auto& r:page) ids.push_back(r["uid"].get<int64_t>());
                     last=ids.back();
@@ -1248,8 +1311,9 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                     std::map<int64_t,std::string> gmailHashes;
                     const bool gmailPurge=permanent && cl->is_gmail();
                     std::set<int64_t> answered;
-                    for (auto& item:cl->fetch(ids,gmailPurge ? "(UID INTERNALDATE X-GM-MSGID BODY.PEEK[])" :
-                                                       "(UID INTERNALDATE BODY.PEEK[])")) {
+                    auto items=retry(folder,p.uv,true,0,[&]{ return cl->fetch(ids,gmailPurge ? "(UID INTERNALDATE X-GM-MSGID BODY.PEEK[])" :
+                                                                                        "(UID INTERNALDATE BODY.PEEK[])"); });
+                    for (auto& item:items) {
                         if (!item.has_body || !item.internal_date) continue;
                         for (auto& r:page) if (r["uid"]==item.uid) {
                             const char* why=nullptr;
@@ -1278,41 +1342,73 @@ std::pair<json, std::string> sync_job(jobs::Ctx& ctx) {
                         if (!db::scalar("SELECT count(*) FROM accounts WHERE id=? AND retention_days=? AND retention_mode=? "
                         "AND (retention_scope='all' OR retention_scope=?) AND host=? AND username=?",acc.id,days,mode,
                         ctx.params.value("automatic",false)?"automatic":"manual",acc.host,acc.username))
-                        throw std::runtime_error("IMAP configuration changed");
+                        throw Stop("IMAP configuration changed");
                     };
-                    checkPolicy();
+                    auto record=[&](const std::vector<std::string>& uids) {
+                        for (auto& uid:uids)
+                            db::run("UPDATE email_locations SET remote_deleted_at=? WHERE account_id=? AND folder=? "
+                                    "AND uidvalidity=? AND uid=?",util::now(),acc.id,folder,p.uv,int64_t(std::stoll(uid)));
+                        (viaTrash ? moved : removed)+=int(uids.size());
+                    };
                     // Never use unqualified EXPUNGE: other clients may have marked unrelated mail.
                     auto erase=[&](const std::string& uids) {
                         cl->must("UID STORE "+uids+" +FLAGS.SILENT (\\Deleted)");
                         cl->must("UID EXPUNGE "+uids);
                     };
-                    if (!viaTrash) {
-                        erase(util::join(valid,","));
-                        removed+=int(valid.size());
-                    } else {
-                        cl->must("UID MOVE "+util::join(valid,",")+" "+quote(trash->raw));
-                        moved+=int(valid.size());
-                        if (gmailPurge) {
-                            // Gmail removes labels outside Trash. Re-identify each message in Trash.
-                            if (!cl->select_rw(trash->raw)) throw std::runtime_error("Trash UIDVALIDITY unavailable");
+                    auto left=valid;
+                    for (int refused=0;!left.empty();) {
+                        checkPolicy();
+                        std::string why;
+                        try {
+                            if (viaTrash) cl->must("UID MOVE "+util::join(left,",")+" "+quote(trash->raw));
+                            else erase(util::join(left,","));
+                            record(left);
+                            left.clear();
+                            failures=0;
+                            break;
+                        } catch (const jobs::Cancelled&) { throw; }
+                          catch (const std::exception& e) { why=e.what(); }
+                        reconnect(why,folder,p.uv,true);
+                        // The server may have carried out all or part of the command before failing.
+                        auto found=retry(folder,p.uv,true,0,[&]{ return cl->uid_search("UID "+util::join(left,",")); });
+                        const std::set<int64_t> present(found.begin(),found.end());
+                        std::vector<std::string> done,rest;
+                        for (auto& uid:left) (present.count(std::stoll(uid)) ? rest : done).push_back(uid);
+                        record(done);
+                        left=rest;
+                        if (++refused<3) continue;
+                        for (auto& uid:left) for (auto& r:page) if (r["uid"]==std::stoll(uid)) reasons.add("il server rifiuta la rimozione",r["email_id"]);
+                        skipped+=int(left.size());
+                        break;
+                    }
+                    if (gmailPurge) {
+                        // Gmail removes labels outside Trash. Re-identify each message in Trash.
+                        std::set<int64_t> handled;
+                        bool again=false;
+                        for (auto& item:items) for (auto& uid:left) if (std::to_string(item.uid)==uid) handled.insert(item.gm_msgid);
+                        retry(folder,p.uv,true,0,[&] {
+                            const bool repeated=again;
+                            again=true;
+                            if (!cl->select_rw(trash->raw)) throw Stop("Trash UIDVALIDITY unavailable");
                             for (const auto& entry:gmailHashes) {
-                                auto candidates=cl->uid_search("X-GM-MSGID "+std::to_string(entry.first));
-                                if (candidates.size()!=1) { ++skipped; continue; }
-                                auto copy=cl->fetch(candidates,"(UID X-GM-MSGID BODY.PEEK[])");
-                                if (copy.size()!=1 || copy.front().uid!=candidates.front() ||
+                                if (handled.count(entry.first)) continue;
+                                auto found=cl->uid_search("X-GM-MSGID "+std::to_string(entry.first));
+                                if (found.empty() && repeated) { handled.insert(entry.first); --moved; ++removed; continue; }
+                                if (found.size()!=1) { handled.insert(entry.first); ++skipped; continue; }
+                                auto copy=cl->fetch(found,"(UID X-GM-MSGID BODY.PEEK[])");
+                                if (copy.size()!=1 || copy.front().uid!=found.front() ||
                                     copy.front().gm_msgid!=entry.first || !copy.front().has_body ||
-                                    util::sha256_hex(copy.front().body)!=entry.second) { ++skipped; continue; }
+                                    util::sha256_hex(copy.front().body)!=entry.second) { handled.insert(entry.first); ++skipped; continue; }
                                 checkPolicy();
-                                erase(std::to_string(candidates.front()));
+                                erase(std::to_string(found.front()));
+                                handled.insert(entry.first);
                                 --moved;
                                 ++removed;
                             }
-                            if (cl->select_rw(folder)!=p.uv) throw std::runtime_error("UIDVALIDITY changed");
-                        }
+                            return true;
+                        });
+                        if (retry(folder,p.uv,true,0,[&]{ return cl->select_rw(folder); })!=p.uv) throw Stop("UIDVALIDITY changed");
                     }
-                    for (auto& uid:valid)
-                        db::run("UPDATE email_locations SET remote_deleted_at=? WHERE account_id=? AND folder=? "
-                                "AND uidvalidity=? AND uid=?",util::now(),acc.id,folder,p.uv,int64_t(std::stoll(uid)));
                     report();
                 }
             }
